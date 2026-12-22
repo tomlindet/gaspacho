@@ -54,8 +54,8 @@ export function fetchAdminAssets(
   )
 }
 
-export function adminLogout(): Promise<Result<{ authenticated: boolean }, string>> {
-  return requestAdminJson('/api/admin/logout', z.object({ authenticated: z.boolean() }), {
+export function adminLogout(): Promise<Result<{ ok: boolean }, string>> {
+  return requestAdminJson('/api/admin/logout', z.object({ ok: z.boolean() }), {
     method: 'POST'
   })
 }

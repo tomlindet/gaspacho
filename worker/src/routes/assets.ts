@@ -212,10 +212,7 @@ adminAssetRoutes.patch('/:id', async (c) => {
     return c.json({ error: 'Asset not found', code: 'NOT_FOUND' }, 404)
   }
 
-  const nextMeta =
-    parsed.data.meta === undefined
-      ? parseLegacyMetaJson(existing.metaJson)
-      : { ...parseLegacyMetaJson(existing.metaJson), ...parsed.data.meta }
+  const nextMeta = parsed.data.meta ?? parseLegacyMetaJson(existing.metaJson)
   const nextDeletedAt =
     parsed.data.archived === undefined
       ? existing.deletedAt

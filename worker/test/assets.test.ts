@@ -30,6 +30,8 @@ type TestEnv = {
   r2Objects: Map<string, StoredR2Object>
 }
 
+const TEST_ADMIN_PASSCODE = 'gaspacho-test-pin'
+
 function createTestEnv(): TestEnv {
   const sqlite = new DatabaseSync(':memory:')
   for (const statement of MIGRATION_SQL.split('--> statement-breakpoint')) {
@@ -44,10 +46,26 @@ function createTestEnv(): TestEnv {
   const media = createR2Mock(r2Objects)
 
   return {
-    bindings: { DB: db, MEDIA: media },
+    bindings: { ADMIN_PASSCODE: TEST_ADMIN_PASSCODE, DB: db, MEDIA: media },
     sqlite,
     r2Objects
   }
+}
+
+async function loginAsAdmin(env: TestEnv): Promise<string> {
+  const response = await app.request(
+    '/api/admin/login',
+    {
+      method: 'POST',
+      headers: { 'content-type': 'application/json' },
+      body: JSON.stringify({ passcode: TEST_ADMIN_PASSCODE })
+    },
+    env.bindings
+  )
+  expect(response.status).toBe(200)
+  const setCookie = response.headers.get('set-cookie')
+  expect(setCookie).toBeTruthy()
+  return (setCookie ?? '').split(';')[0] ?? ''
 }
 
 function createD1Shim(sqlite: DatabaseSync): D1Database {
@@ -215,12 +233,14 @@ function buildUploadForm(options?: {
 
 async function uploadSampleAsset(
   env: TestEnv,
+  adminCookie: string,
   overrides?: Parameters<typeof buildUploadForm>[0]
 ): Promise<Asset> {
   const response = await app.request(
     '/api/admin/assets',
     {
       method: 'POST',
+      headers: { cookie: adminCookie },
       body: buildUploadForm({
         name: '  Super Dragon  ',
         category: 'enemy',
@@ -237,9 +257,23 @@ async function uploadSampleAsset(
 }
 
 describe('asset routes', () => {
+  it('rejects unauthenticated requests to /api/admin/assets with 401', async () => {
+    const env = createTestEnv()
+    const listRes = await app.request('/api/admin/assets', undefined, env.bindings)
+    expect(listRes.status).toBe(401)
+
+    const uploadRes = await app.request(
+      '/api/admin/assets',
+      { method: 'POST', body: buildUploadForm() },
+      env.bindings
+    )
+    expect(uploadRes.status).toBe(401)
+  })
+
   it('uploads raw and sprite to R2, persists row in D1, and returns valid Asset', async () => {
     const env = createTestEnv()
-    const asset = await uploadSampleAsset(env)
+    const adminCookie = await loginAsAdmin(env)
+    const asset = await uploadSampleAsset(env, adminCookie)
 
     expect(asset.name).toBe('Super Dragon')
     expect(asset.category).toBe('enemy')
@@ -263,10 +297,12 @@ describe('asset routes', () => {
 
   it('reuses sprite bytes as raw backup when raw file is omitted', async () => {
     const env = createTestEnv()
+    const adminCookie = await loginAsAdmin(env)
     const response = await app.request(
       '/api/admin/assets',
       {
         method: 'POST',
+        headers: { cookie: adminCookie },
         body: buildUploadForm({
           category: 'food',
           metaJson: JSON.stringify({ foodEffect: 'giant' })
@@ -284,6 +320,7 @@ describe('asset routes', () => {
 
   it('rejects oversized uploads with 413', async () => {
     const env = createTestEnv()
+    const adminCookie = await loginAsAdmin(env)
     const oversized = new File([new Uint8Array(UPLOAD_BYTES_MAX + 1)], 'huge.png', {
       type: 'image/png'
     })
@@ -292,6 +329,7 @@ describe('asset routes', () => {
       '/api/admin/assets',
       {
         method: 'POST',
+        headers: { cookie: adminCookie },
         body: buildUploadForm({ sprite: oversized })
       },
       env.bindings
@@ -303,12 +341,14 @@ describe('asset routes', () => {
 
   it('rejects invalid MIME types with 400', async () => {
     const env = createTestEnv()
+    const adminCookie = await loginAsAdmin(env)
     const svg = new File(['<svg></svg>'], 'bad.svg', { type: 'image/svg+xml' })
 
     const response = await app.request(
       '/api/admin/assets',
       {
         method: 'POST',
+        headers: { cookie: adminCookie },
         body: buildUploadForm({ sprite: svg })
       },
       env.bindings
@@ -320,10 +360,12 @@ describe('asset routes', () => {
 
   it('rejects invalid metaJson with 400', async () => {
     const env = createTestEnv()
+    const adminCookie = await loginAsAdmin(env)
     const response = await app.request(
       '/api/admin/assets',
       {
         method: 'POST',
+        headers: { cookie: adminCookie },
         body: buildUploadForm({ metaJson: JSON.stringify({ enemyHp: 999 }) })
       },
       env.bindings
@@ -335,7 +377,8 @@ describe('asset routes', () => {
 
   it('soft-deletes without removing R2 objects, hides from public list, and restores cleanly', async () => {
     const env = createTestEnv()
-    const asset = await uploadSampleAsset(env)
+    const adminCookie = await loginAsAdmin(env)
+    const asset = await uploadSampleAsset(env, adminCookie)
     const spriteKey = `sprites/${asset.id}.webp`
     const rawKey = `raw/${asset.id}.jpg`
 
@@ -343,7 +386,7 @@ describe('asset routes', () => {
       `/api/admin/assets/${asset.id}`,
       {
         method: 'PATCH',
-        headers: { 'content-type': 'application/json' },
+        headers: { 'content-type': 'application/json', cookie: adminCookie },
         body: JSON.stringify({ archived: true, meta: { solid: true } })
       },
       env.bindings
@@ -351,7 +394,7 @@ describe('asset routes', () => {
     expect(archiveResponse.status).toBe(200)
     const archived = assetResponseSchema.parse(await archiveResponse.json()).asset
     expect(archived.deletedAt).not.toBeNull()
-    expect(archived.meta).toEqual({ enemyHp: 4, solid: true })
+    expect(archived.meta).toEqual({ solid: true })
 
     // R2 drawings must stay intact after archiving.
     expect(env.r2Objects.has(spriteKey)).toBe(true)
@@ -363,13 +406,19 @@ describe('asset routes', () => {
     expect(publicAfterArchive.assets).toHaveLength(0)
 
     const adminDefault = assetsResponseSchema.parse(
-      await (await app.request('/api/admin/assets', undefined, env.bindings)).json()
+      await (
+        await app.request('/api/admin/assets', { headers: { cookie: adminCookie } }, env.bindings)
+      ).json()
     )
     expect(adminDefault.assets).toHaveLength(0)
 
     const adminWithArchived = assetsResponseSchema.parse(
       await (
-        await app.request('/api/admin/assets?includeArchived=true', undefined, env.bindings)
+        await app.request(
+          '/api/admin/assets?includeArchived=true',
+          { headers: { cookie: adminCookie } },
+          env.bindings
+        )
       ).json()
     )
     expect(adminWithArchived.assets).toHaveLength(1)
@@ -379,7 +428,7 @@ describe('asset routes', () => {
       `/api/admin/assets/${asset.id}`,
       {
         method: 'PATCH',
-        headers: { 'content-type': 'application/json' },
+        headers: { 'content-type': 'application/json', cookie: adminCookie },
         body: JSON.stringify({ archived: false, name: 'Friendly Dragon' })
       },
       env.bindings
@@ -397,11 +446,12 @@ describe('asset routes', () => {
 
   it('returns 404 when patching a missing asset', async () => {
     const env = createTestEnv()
+    const adminCookie = await loginAsAdmin(env)
     const response = await app.request(
       '/api/admin/assets/missing-id',
       {
         method: 'PATCH',
-        headers: { 'content-type': 'application/json' },
+        headers: { 'content-type': 'application/json', cookie: adminCookie },
         body: JSON.stringify({ archived: true })
       },
       env.bindings
@@ -439,7 +489,8 @@ describe('asset routes', () => {
 
   it('streams R2 media with immutable cache headers and rejects traversal/missing keys', async () => {
     const env = createTestEnv()
-    const asset = await uploadSampleAsset(env)
+    const adminCookie = await loginAsAdmin(env)
+    const asset = await uploadSampleAsset(env, adminCookie)
 
     const mediaResponse = await app.request(asset.spriteUrl, undefined, env.bindings)
     expect(mediaResponse.status).toBe(200)
