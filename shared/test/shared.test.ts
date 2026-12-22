@@ -1,8 +1,13 @@
 // Unit tests for shared deterministic math, chunk generation, and zod boundary schemas.
 import { describe, expect, it } from 'vitest'
 
+import type { Asset } from '../src/index.ts'
+
 import {
+  applyKnockbackAndDamping,
+  CHUNK_SIZE_PX,
   clampDt,
+  computeSwingHitbox,
   createPlayerInputSchema,
   createPrng,
   DT_SECONDS_MAX,
@@ -11,21 +16,118 @@ import {
   hashCoords,
   partitionAssetCatalog,
   rectsOverlap,
-  resolveAabbOverlap
+  resolveAabbOverlap,
+  worldToChunkCoords
 } from '../src/index.ts'
 
+function makeAsset(id: string, category: Asset['category']): Asset {
+  return {
+    id,
+    name: id,
+    category,
+    spriteUrl: `/media/sprites/${id}.webp`,
+    rawUrl: `/media/raw/${id}.webp`,
+    widthPx: 64,
+    heightPx: 64,
+    meta: {},
+    createdAt: 0,
+    deletedAt: null
+  }
+}
+
 describe('prng & world-gen determinism', () => {
-  it('produces identical chunks for the same worldSeed and coordinates', () => {
+  it('produces identical chunks for the same worldSeed and negative or large coordinates', () => {
     const emptyCatalog = partitionAssetCatalog([])
-    const first = generateChunk(42, 3, -2, emptyCatalog)
-    const second = generateChunk(42, 3, -2, emptyCatalog)
-    expect(first).toEqual(second)
+    const cases: readonly [number, number][] = [
+      [0, 0],
+      [-3, -2],
+      [-10000, 99999]
+    ]
+    for (const [chunkX, chunkY] of cases) {
+      const first = generateChunk(42, chunkX, chunkY, emptyCatalog)
+      const second = generateChunk(42, chunkX, chunkY, emptyCatalog)
+      expect(first).toEqual(second)
+    }
   })
 
   it('produces distinct streams for distinct coordinates', () => {
     const a = createPrng(hashCoords(99, 0, 0))()
     const b = createPrng(hashCoords(99, 1, 0))()
     expect(a).not.toBe(b)
+  })
+
+  it('varies biome deterministically across chunk regions', () => {
+    const emptyCatalog = partitionAssetCatalog([])
+    const biomes = new Set<string>()
+    for (let x = -6; x <= 6; x += 3) {
+      for (let y = -6; y <= 6; y += 3) {
+        const chunk = generateChunk(1234, x, y, emptyCatalog)
+        biomes.add(chunk.biome)
+        // Neighboring chunk inside the same 3x3 region shares the same biome.
+        const neighbor = generateChunk(1234, x + 1, y + 1, emptyCatalog)
+        expect(neighbor.biome).toBe(chunk.biome)
+      }
+    }
+    expect(biomes.size).toBeGreaterThan(1)
+  })
+
+  it('keeps origin spawn clear of hazards and guarantees a reachable starter weapon', () => {
+    const catalog = partitionAssetCatalog([
+      makeAsset('tree-1', 'decor'),
+      makeAsset('blob-1', 'enemy'),
+      makeAsset('sword-1', 'weapon'),
+      makeAsset('apple-1', 'food'),
+      makeAsset('grass-1', 'ground')
+    ])
+    const centerX = CHUNK_SIZE_PX / 2
+    const centerY = CHUNK_SIZE_PX / 2
+
+    for (const seed of [1, 7, 42, 999]) {
+      const chunk = generateChunk(seed, 0, 0, catalog)
+      const starterWeapons = chunk.spawns.filter(
+        (spawn) => spawn.kind === 'weapon' && spawn.spawnId === '0:0:weapon:starter'
+      )
+      expect(starterWeapons).toHaveLength(1)
+      const starter = starterWeapons[0]
+      expect(starter).toBeDefined()
+      if (starter) {
+        const distance = Math.hypot(starter.x - centerX, starter.y - centerY)
+        expect(distance).toBeGreaterThan(40)
+        expect(distance).toBeLessThan(160)
+        expect(starter.assetId).toBe('sword-1')
+      }
+
+      const otherSpawns = chunk.spawns.filter((spawn) => spawn.spawnId !== '0:0:weapon:starter')
+      for (const spawn of otherSpawns) {
+        expect(Math.hypot(spawn.x - centerX, spawn.y - centerY)).toBeGreaterThanOrEqual(160)
+      }
+    }
+  })
+
+  it('prevents spawns from stacking on top of each other', () => {
+    const emptyCatalog = partitionAssetCatalog([])
+    for (const [chunkX, chunkY] of [
+      [0, 0],
+      [2, -3],
+      [-5, 4]
+    ] as const) {
+      const chunk = generateChunk(31415, chunkX, chunkY, emptyCatalog)
+      for (let i = 0; i < chunk.spawns.length; i++) {
+        for (let j = i + 1; j < chunk.spawns.length; j++) {
+          const a = chunk.spawns[i]
+          const b = chunk.spawns[j]
+          if (!a || !b) continue
+          expect(Math.hypot(a.x - b.x, a.y - b.y)).toBeGreaterThanOrEqual(96)
+        }
+      }
+    }
+  })
+
+  it('falls back to null assetId when catalog categories are empty', () => {
+    const emptyCatalog = partitionAssetCatalog([])
+    const chunk = generateChunk(7, 1, -1, emptyCatalog)
+    expect(chunk.groundPatches.every((patch) => patch.assetId === null)).toBe(true)
+    expect(chunk.spawns.every((spawn) => spawn.assetId === null)).toBe(true)
   })
 })
 
@@ -49,6 +151,56 @@ describe('AABB geometry & dt clamping', () => {
     const wall = { h: 20, w: 20, x: 25, y: 0 }
     expect(rectsOverlap(mover, wall)).toBe(false)
     expect(resolveAabbOverlap(mover, wall)).toBeNull()
+  })
+
+  it('computes directional swing hitboxes and defaults zero facing to right', () => {
+    expect(computeSwingHitbox(100, 100, 1, 0, 60, 40)).toEqual({
+      x: 100,
+      y: 80,
+      w: 60,
+      h: 40
+    })
+    expect(computeSwingHitbox(100, 100, 0, 0, 60, 40)).toEqual({
+      x: 100,
+      y: 80,
+      w: 60,
+      h: 40
+    })
+    expect(computeSwingHitbox(100, 100, 0, -2, 60, 40)).toEqual({
+      x: 80,
+      y: 40,
+      w: 40,
+      h: 60
+    })
+    const negativeBox = computeSwingHitbox(Number.NaN, 50, -1, 0, -10, Number.POSITIVE_INFINITY)
+    expect(negativeBox).toEqual({ x: 0, y: 50, w: 0, h: 0 })
+  })
+
+  it('applies knockback damping safely across clamped and non-finite inputs', () => {
+    const damped = applyKnockbackAndDamping(200, -100, 10, 0.05)
+    expect(damped.x).toBeGreaterThan(0)
+    expect(damped.x).toBeLessThan(200)
+    expect(damped.y).toBeLessThan(0)
+    expect(damped.y).toBeGreaterThan(-100)
+
+    // Huge dt is clamped to DT_SECONDS_MAX so output matches DT_SECONDS_MAX step.
+    expect(applyKnockbackAndDamping(200, 0, 10, 999)).toEqual(
+      applyKnockbackAndDamping(200, 0, 10, DT_SECONDS_MAX)
+    )
+
+    // Non-finite velocity, damping, or dt never produces NaN/Infinity.
+    const invalid = applyKnockbackAndDamping(Number.NaN, Number.POSITIVE_INFINITY, Number.NaN, -5)
+    expect(invalid).toEqual({ x: 0, y: 0 })
+  })
+
+  it('converts positive, negative, and non-finite world coords to chunk coords', () => {
+    expect(worldToChunkCoords(0, 0)).toEqual({ chunkX: 0, chunkY: 0 })
+    expect(worldToChunkCoords(CHUNK_SIZE_PX - 1, CHUNK_SIZE_PX)).toEqual({ chunkX: 0, chunkY: 1 })
+    expect(worldToChunkCoords(-1, -CHUNK_SIZE_PX - 1)).toEqual({ chunkX: -1, chunkY: -2 })
+    expect(worldToChunkCoords(Number.NaN, Number.POSITIVE_INFINITY)).toEqual({
+      chunkX: 0,
+      chunkY: 0
+    })
   })
 })
 
