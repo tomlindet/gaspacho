@@ -180,6 +180,7 @@
   border: 3.5px solid var(--ink);
   background: var(--paper-card);
   box-shadow: 0 4px 0 var(--ink);
+  object-fit: cover;
   filter: none;
 }
 

@@ -1,19 +1,20 @@
-// Fixed 4-slot players & coins management panel for /admin with pre-set happy DiceBear avatars.
+// Fixed 4-slot players & coins management panel for /admin with custom photo upload + palette fallback.
 import {
   type Asset,
   FR,
   type Player,
-  PLAYER_SLOT_AVATAR_URLS,
+  PLAYER_SLOT_COLORS,
   PLAYER_SLOTS_MAX,
   SESSION_MINUTES_DEFAULT,
   SESSION_MINUTES_MAX,
   SESSION_MINUTES_MIN
 } from '@gaspacho/shared'
 
-import { grantCoins, updatePlayer } from '../api/client.ts'
-import { clearAndAppend, el } from './dom.ts'
+import { deletePlayerAvatar, grantCoins, updatePlayer, uploadPlayerAvatar } from '../api/client.ts'
+import { clearAndAppend, el, getInitial } from './dom.ts'
 
 const COIN_DELTAS = [1, 3, 5, -1] as const
+const AVATAR_EXPORT_PX = 384
 
 export type PlayersPanelCallbacks = {
   onPlayersChange: (players: Player[]) => void
@@ -54,13 +55,67 @@ function clampInt(raw: string, min: number, max: number, fallback: number): numb
   return Math.min(max, Math.max(min, parsed))
 }
 
-function buildSlotAvatarNode(playerName: string, slotIndex: number): HTMLElement {
-  const avatarUrl =
-    PLAYER_SLOT_AVATAR_URLS[slotIndex % PLAYER_SLOT_AVATAR_URLS.length] ?? '/avatars/slot-1.svg'
-  const img = el('img', 'admin-player-avatar')
-  img.src = avatarUrl
-  img.alt = playerName
-  return img
+function buildSlotAvatarNode(player: Player, slotIndex: number): HTMLElement {
+  if (player.avatarUrl) {
+    const img = el('img', 'admin-player-avatar')
+    img.src = player.avatarUrl
+    img.alt = player.name
+    return img
+  }
+  const color = PLAYER_SLOT_COLORS[slotIndex % PLAYER_SLOT_COLORS.length] ?? '#f5c423'
+  const badge = el('span', 'admin-player-initial', getInitial(player.name))
+  badge.style.backgroundColor = color
+  return badge
+}
+
+async function prepareAvatarBlob(file: File): Promise<{ blob: Blob; fileName: string }> {
+  const objectUrl = URL.createObjectURL(file)
+  try {
+    const img = await new Promise<HTMLImageElement>((resolve, reject) => {
+      const node = new Image()
+      node.onload = () => {
+        resolve(node)
+      }
+      node.onerror = () => {
+        reject(new Error('LOAD_FAILED'))
+      }
+      node.src = objectUrl
+    })
+
+    const srcW = Math.max(1, img.naturalWidth)
+    const srcH = Math.max(1, img.naturalHeight)
+    const side = Math.min(srcW, srcH)
+    const sx = (srcW - side) / 2
+    const sy = (srcH - side) / 2
+    const outSize = Math.min(AVATAR_EXPORT_PX, side)
+
+    const canvas = document.createElement('canvas')
+    canvas.width = outSize
+    canvas.height = outSize
+    const ctx = canvas.getContext('2d')
+    if (!ctx) {
+      throw new Error('CANVAS_UNAVAILABLE')
+    }
+    ctx.imageSmoothingEnabled = true
+    ctx.imageSmoothingQuality = 'high'
+    ctx.drawImage(img, sx, sy, side, side, 0, 0, outSize, outSize)
+
+    const webpBlob = await new Promise<Blob | null>((resolve) => {
+      canvas.toBlob(resolve, 'image/webp', 0.88)
+    })
+    if (webpBlob?.type === 'image/webp') {
+      return { blob: webpBlob, fileName: 'avatar.webp' }
+    }
+    const jpegBlob = await new Promise<Blob | null>((resolve) => {
+      canvas.toBlob(resolve, 'image/jpeg', 0.88)
+    })
+    if (jpegBlob) {
+      return { blob: jpegBlob, fileName: 'avatar.jpg' }
+    }
+    throw new Error('ENCODE_FAILED')
+  } finally {
+    URL.revokeObjectURL(objectUrl)
+  }
 }
 
 export function renderPlayersPanel(
@@ -95,7 +150,7 @@ export function renderPlayersPanel(
     const card = el('article', 'admin-player-card')
 
     const top = el('div', 'admin-player-top')
-    top.append(buildSlotAvatarNode(player.name, slotIndex))
+    top.append(buildSlotAvatarNode(player, slotIndex))
 
     const meta = el('div', 'admin-player-meta')
     meta.append(el('h3', 'admin-player-name', player.name))
@@ -228,6 +283,74 @@ export function renderPlayersPanel(
     }
 
     const actions = el('div', 'admin-card-actions')
+
+    const uploadLabel = el('label', 'admin-btn admin-btn-sm admin-avatar-upload-btn')
+    uploadLabel.append(el('span', undefined, `📷 ${FR.admin.avatarUploadButton}`))
+    const fileInput = el('input', 'admin-avatar-file-input')
+    fileInput.type = 'file'
+    fileInput.accept = 'image/*'
+    fileInput.disabled = isBusy
+    fileInput.addEventListener('change', () => {
+      const file = fileInput.files?.[0]
+      fileInput.value = ''
+      if (!file) return
+      state.busyPlayerId = player.id
+      rerender()
+      void (async () => {
+        try {
+          const prepared = await prepareAvatarBlob(file)
+          const result = await uploadPlayerAvatar(player.id, prepared.blob, prepared.fileName)
+          state.busyPlayerId = null
+          if (!result.ok) {
+            callbacks.onNotify('error', result.error)
+            rerender()
+            return
+          }
+          state.players = state.players.map((item) =>
+            item.id === player.id ? result.value.player : item
+          )
+          callbacks.onPlayersChange(state.players)
+          callbacks.onNotify('success', FR.admin.avatarUpdated(result.value.player.name))
+        } catch {
+          state.busyPlayerId = null
+          callbacks.onNotify('error', FR.admin.avatarUploadError)
+        }
+        rerender()
+      })()
+    })
+    uploadLabel.append(fileInput)
+    actions.append(uploadLabel)
+
+    if (player.avatarUrl) {
+      const removePhotoBtn = el(
+        'button',
+        'admin-btn admin-btn-ghost admin-btn-sm',
+        FR.admin.avatarRemoveButton
+      )
+      removePhotoBtn.type = 'button'
+      removePhotoBtn.disabled = isBusy
+      removePhotoBtn.addEventListener('click', () => {
+        state.busyPlayerId = player.id
+        rerender()
+        void (async () => {
+          const result = await deletePlayerAvatar(player.id)
+          state.busyPlayerId = null
+          if (!result.ok) {
+            callbacks.onNotify('error', result.error)
+            rerender()
+            return
+          }
+          state.players = state.players.map((item) =>
+            item.id === player.id ? result.value.player : item
+          )
+          callbacks.onPlayersChange(state.players)
+          callbacks.onNotify('success', FR.admin.avatarRemoved(result.value.player.name))
+          rerender()
+        })()
+      })
+      actions.append(removePhotoBtn)
+    }
+
     const editBtn = el('button', 'admin-btn admin-btn-sm', FR.admin.editPlayer)
     editBtn.type = 'button'
     editBtn.disabled = isBusy

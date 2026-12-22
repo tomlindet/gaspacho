@@ -1,5 +1,11 @@
 // Tests for asset upload, R2 backup persistence, soft-delete, and /media streaming.
-import { type Asset, assetSchema, sourcePhotoSchema, UPLOAD_BYTES_MAX } from '@gaspacho/shared'
+import {
+  type Asset,
+  assetSchema,
+  playerSchema,
+  sourcePhotoSchema,
+  UPLOAD_BYTES_MAX
+} from '@gaspacho/shared'
 import { readdirSync, readFileSync } from 'node:fs'
 import { resolve } from 'node:path'
 import { DatabaseSync, type SQLInputValue } from 'node:sqlite'
@@ -753,5 +759,55 @@ describe('asset routes', () => {
         await (await app.request(updated.rawUrl, undefined, env.bindings)).arrayBuffer()
       )
     ).toEqual(new Uint8Array([6, 6, 6]))
+  })
+
+  it('uploads, streams, and clears custom player avatars while keeping R2 files safe', async () => {
+    const env = createTestEnv()
+    const adminCookie = await loginAsAdmin(env)
+
+    const listRes = await app.request(
+      '/api/admin/players',
+      { headers: { cookie: adminCookie } },
+      env.bindings
+    )
+    const playersBody = z.object({ players: z.array(playerSchema) }).parse(await listRes.json())
+    const slot1 = playersBody.players[0]
+    expect(slot1).toBeDefined()
+    expect(slot1?.avatarUrl).toBeNull()
+    if (!slot1) return
+
+    const form = new FormData()
+    form.set(
+      'avatar',
+      new File([new Uint8Array([42, 43, 44])], 'portrait.webp', { type: 'image/webp' })
+    )
+
+    const uploadRes = await app.request(
+      `/api/admin/players/${slot1.id}/avatar`,
+      { body: form, headers: { cookie: adminCookie }, method: 'POST' },
+      env.bindings
+    )
+    expect(uploadRes.status).toBe(200)
+    const { player: withAvatar } = z
+      .object({ player: playerSchema })
+      .parse(await uploadRes.json())
+    expect(withAvatar.avatarUrl?.startsWith(`/media/avatars/${slot1.id}-`)).toBe(true)
+
+    const mediaRes = await app.request(withAvatar.avatarUrl ?? '', undefined, env.bindings)
+    expect(mediaRes.status).toBe(200)
+    expect(mediaRes.headers.get('content-type')).toBe('image/webp')
+    expect(new Uint8Array(await mediaRes.arrayBuffer())).toEqual(new Uint8Array([42, 43, 44]))
+
+    const clearRes = await app.request(
+      `/api/admin/players/${slot1.id}/avatar`,
+      { headers: { cookie: adminCookie }, method: 'DELETE' },
+      env.bindings
+    )
+    expect(clearRes.status).toBe(200)
+    const { player: cleared } = z.object({ player: playerSchema }).parse(await clearRes.json())
+    expect(cleared.avatarUrl).toBeNull()
+
+    // R2 object stays safe even after clearing the player's avatar reference.
+    expect((await app.request(withAvatar.avatarUrl ?? '', undefined, env.bindings)).status).toBe(200)
   })
 })

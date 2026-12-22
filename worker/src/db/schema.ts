@@ -19,6 +19,7 @@ export const players = sqliteTable('players', {
   id: text('id').primaryKey(),
   name: text('name').notNull(),
   avatarAssetId: text('avatar_asset_id').references(() => assets.id),
+  avatarR2Key: text('avatar_r2_key'),
   coins: integer('coins').notNull().default(0),
   sessionMinutes: integer('session_minutes').notNull().default(SESSION_MINUTES_DEFAULT),
   createdAt: integer('created_at').notNull(),

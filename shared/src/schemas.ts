@@ -66,6 +66,7 @@ export const playerSchema = z.object({
   id: z.string().min(1),
   name: z.string().min(1).max(40),
   avatarAssetId: z.string().min(1).nullable(),
+  avatarUrl: z.string().min(1).nullable().default(null),
   coins: z.number().int().min(0),
   sessionMinutes: z.number().int().min(SESSION_MINUTES_MIN).max(SESSION_MINUTES_MAX),
   createdAt: z.number().int(),

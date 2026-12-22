@@ -15,6 +15,13 @@
       "when": 1797955133194,
       "tag": "0001_add_source_photos",
       "breakpoints": true
+    },
+    {
+      "idx": 2,
+      "version": "6",
+      "when": 1797982303875,
+      "tag": "0002_add_player_avatar_r2_key",
+      "breakpoints": true
     }
   ]
 }

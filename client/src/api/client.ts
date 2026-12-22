@@ -122,6 +122,31 @@ export function grantCoins(
   )
 }
 
+export function uploadPlayerAvatar(
+  playerId: string,
+  blob: Blob,
+  fileName: string
+): Promise<Result<{ player: Player }, string>> {
+  const formData = new FormData()
+  formData.append('avatar', blob, fileName)
+  return requestJson(
+    `/api/admin/players/${encodeURIComponent(playerId)}/avatar`,
+    z.object({ player: playerSchema }),
+    {
+      body: formData,
+      method: 'POST'
+    }
+  )
+}
+
+export function deletePlayerAvatar(playerId: string): Promise<Result<{ player: Player }, string>> {
+  return requestJson(
+    `/api/admin/players/${encodeURIComponent(playerId)}/avatar`,
+    z.object({ player: playerSchema }),
+    { method: 'DELETE' }
+  )
+}
+
 export function updateAsset(
   assetId: string,
   input: AssetUpdateInput

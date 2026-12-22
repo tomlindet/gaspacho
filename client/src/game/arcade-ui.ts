@@ -4,7 +4,7 @@ import {
   type Asset,
   FR,
   type Player,
-  PLAYER_SLOT_AVATAR_URLS,
+  PLAYER_SLOT_COLORS,
   PLAYER_SLOTS_MAX
 } from '@gaspacho/shared'
 
@@ -235,19 +235,24 @@ export function createArcadeUi(options: {
     container.hidden = true
   }
 
-  function getSlotAvatarUrl(slotIndex: number): string {
-    return (
-      PLAYER_SLOT_AVATAR_URLS[Math.max(0, slotIndex) % PLAYER_SLOT_AVATAR_URLS.length] ??
-      '/avatars/slot-1.svg'
-    )
-  }
-
   function buildPlayerAvatarElement(player: Player, slotIndex: number, large = false): HTMLElement {
-    const img = document.createElement('img')
-    img.className = large ? 'player-avatar is-slot-avatar is-large' : 'player-avatar is-slot-avatar'
-    img.src = getSlotAvatarUrl(slotIndex)
-    img.alt = player.name
-    return img
+    if (player.avatarUrl) {
+      const img = document.createElement('img')
+      img.className = large
+        ? 'player-avatar is-slot-avatar is-large'
+        : 'player-avatar is-slot-avatar'
+      img.src = player.avatarUrl
+      img.alt = player.name
+      return img
+    }
+    const badge = document.createElement('div')
+    badge.className = large ? 'player-avatar-initial is-large' : 'player-avatar-initial'
+    const color =
+      PLAYER_SLOT_COLORS[Math.max(0, slotIndex) % PLAYER_SLOT_COLORS.length] ?? '#f5c423'
+    badge.style.backgroundColor = color
+    const trimmed = player.name.trim()
+    badge.textContent = trimmed.length > 0 ? trimmed.charAt(0).toUpperCase() : '?'
+    return badge
   }
 
   function renderCornerTools(): HTMLElement {

@@ -21,7 +21,7 @@ import { requireAdmin } from './auth.ts'
 const CACHE_CONTROL_IMMUTABLE = 'public, max-age=31536000, immutable'
 const ASSET_NAME_MAX_LENGTH = 60
 const MEDIA_PREFIX = '/media/'
-const MEDIA_KEY_PATTERN = /^(raw|sprites|sheets)\/[a-zA-Z0-9_-]+\.(webp|png|jpg|jpeg)$/
+const MEDIA_KEY_PATTERN = /^(raw|sprites|sheets|avatars)\/[a-zA-Z0-9_-]+\.(webp|png|jpg|jpeg)$/
 
 const adminListQuerySchema = z.object({
   includeArchived: z.enum(['true', 'false']).optional()

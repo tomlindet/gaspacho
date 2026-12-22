@@ -1,6 +1,6 @@
 // Integration tests for admin auth cookie gate, players, coin ledger, and arcade sessions.
 import { activeSessionSchema, playerSchema } from '@gaspacho/shared'
-import { readFileSync } from 'node:fs'
+import { readdirSync, readFileSync } from 'node:fs'
 import { resolve } from 'node:path'
 import { DatabaseSync, type SQLInputValue } from 'node:sqlite'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
@@ -10,8 +10,11 @@ import type { WorkerBindings } from '../src/env.ts'
 import { app } from '../src/index.ts'
 
 const TEST_PASSCODE = 'test-family-code'
-const MIGRATION_PATH = resolve(import.meta.dirname, '../migrations/0000_init_gaspacho.sql')
-const MIGRATION_SQL = readFileSync(MIGRATION_PATH, 'utf8')
+const MIGRATIONS_DIR = resolve(import.meta.dirname, '../migrations')
+const MIGRATION_FILES = readdirSync(MIGRATIONS_DIR)
+  .filter((name) => name.endsWith('.sql'))
+  .sort()
+  .map((name) => readFileSync(resolve(MIGRATIONS_DIR, name), 'utf8'))
 
 type SqliteD1Result = {
   results: Record<string, unknown>[]
@@ -110,11 +113,14 @@ function createTestEnv(adminPasscode?: string): {
 } {
   const db = new DatabaseSync(':memory:')
   db.exec('PRAGMA foreign_keys = ON;')
-  const statements = MIGRATION_SQL.split('--> statement-breakpoint')
-    .map((part) => part.trim())
-    .filter((part) => part.length > 0)
-  for (const statement of statements) {
-    db.exec(statement)
+  for (const sql of MIGRATION_FILES) {
+    const statements = sql
+      .split('--> statement-breakpoint')
+      .map((part) => part.trim())
+      .filter((part) => part.length > 0)
+    for (const statement of statements) {
+      db.exec(statement)
+    }
   }
 
   const d1Shim = {

@@ -5,7 +5,8 @@ import {
   type Player,
   PLAYER_SLOTS_MAX,
   SESSION_MINUTES_DEFAULT,
-  updatePlayerInputSchema
+  updatePlayerInputSchema,
+  UPLOAD_BYTES_MAX
 } from '@gaspacho/shared'
 import { asc, eq, isNull } from 'drizzle-orm'
 import { Hono } from 'hono'
@@ -16,11 +17,13 @@ import { type AppDb, assets, coinEvents, createDb, players } from '../db/index.t
 import { requireAdmin } from './auth.ts'
 
 const DEFAULT_SLOT_NAMES = ['Joueur 1', 'Joueur 2', 'Joueur 3', 'Joueur 4'] as const
+const MEDIA_PREFIX = '/media/'
 
 type PlayerRowRaw = {
   id: string
   name: string
   avatar_asset_id: string | null
+  avatar_r2_key: string | null
   coins: number
   session_minutes: number
   created_at: number
@@ -86,6 +89,7 @@ adminPlayerRoutes.post('/', async (c) => {
     id: playerId,
     name: parsed.data.name,
     avatarAssetId,
+    avatarUrl: null,
     coins: parsed.data.coins,
     sessionMinutes: parsed.data.sessionMinutes,
     createdAt: nowMs,
@@ -167,7 +171,7 @@ adminPlayerRoutes.post('/:id/coins', async (c) => {
     `UPDATE players
      SET coins = MAX(0, coins + ?)
      WHERE id = ?
-     RETURNING id, name, avatar_asset_id, coins, session_minutes, created_at, archived_at`
+     RETURNING id, name, avatar_asset_id, avatar_r2_key, coins, session_minutes, created_at, archived_at`
   ).bind(delta, playerId)
 
   const [, updateResult] = await c.env.DB.batch([insertEventStatement, updatePlayerStatement])
@@ -177,6 +181,93 @@ adminPlayerRoutes.post('/:id/coins', async (c) => {
   }
 
   return c.json({ player: rawRowToPlayer(updatedRow) })
+})
+
+adminPlayerRoutes.post('/:id/avatar', async (c) => {
+  const playerId = c.req.param('id').trim()
+  if (playerId.length === 0) {
+    return c.json({ error: 'Invalid player id', code: 'INVALID_ID' }, 400)
+  }
+
+  let formData: FormData
+  try {
+    formData = await c.req.formData()
+  } catch {
+    return c.json({ error: 'Invalid multipart form data', code: 'INVALID_FORM_DATA' }, 400)
+  }
+
+  const avatarEntry = formData.get('avatar')
+  if (!(avatarEntry instanceof File) || avatarEntry.size === 0) {
+    return c.json({ error: 'Avatar image file is required', code: 'MISSING_AVATAR' }, 400)
+  }
+  if (avatarEntry.size > UPLOAD_BYTES_MAX) {
+    return c.json({ error: 'Uploaded file exceeds size limit', code: 'FILE_TOO_LARGE' }, 413)
+  }
+
+  const ext = extensionForMime(avatarEntry.type)
+  if (!ext) {
+    return c.json(
+      { error: 'Unsupported image type (expected webp, png, or jpeg)', code: 'INVALID_MIME' },
+      400
+    )
+  }
+
+  const db = createDb(c.env.DB)
+  const [existing] = await db.select().from(players).where(eq(players.id, playerId)).limit(1)
+  if (!existing) {
+    return c.json({ error: 'Player not found', code: 'NOT_FOUND' }, 404)
+  }
+
+  // Write to a new versioned key so immutable browser caches update immediately while keeping
+  // previous portraits untouched in R2.
+  const versionToken = crypto.randomUUID().slice(0, 8)
+  const nextR2Key = `avatars/${playerId}-${versionToken}.${ext}`
+  const bytes = await avatarEntry.arrayBuffer()
+
+  try {
+    await c.env.MEDIA.put(nextR2Key, bytes, {
+      httpMetadata: { contentType: avatarEntry.type }
+    })
+  } catch (error) {
+    console.warn('Failed to store player avatar in R2', { error, nextR2Key })
+    return c.json({ error: 'Failed to store avatar image', code: 'STORAGE_ERROR' }, 500)
+  }
+
+  try {
+    const [updated] = await db
+      .update(players)
+      .set({ avatarR2Key: nextR2Key })
+      .where(eq(players.id, playerId))
+      .returning()
+    if (!updated) {
+      await c.env.MEDIA.delete(nextR2Key).catch(() => undefined)
+      return c.json({ error: 'Player not found', code: 'NOT_FOUND' }, 404)
+    }
+    return c.json({ player: toPlayer(updated) }, 200)
+  } catch (error) {
+    console.warn('Failed to save player avatar key in D1', { error, playerId })
+    await c.env.MEDIA.delete(nextR2Key).catch(() => undefined)
+    return c.json({ error: 'Failed to update player avatar', code: 'DB_ERROR' }, 500)
+  }
+})
+
+adminPlayerRoutes.delete('/:id/avatar', async (c) => {
+  const playerId = c.req.param('id').trim()
+  if (playerId.length === 0) {
+    return c.json({ error: 'Invalid player id', code: 'INVALID_ID' }, 400)
+  }
+
+  const db = createDb(c.env.DB)
+  // Soft-clear only removes the D1 reference; R2 image stays safe.
+  const [updated] = await db
+    .update(players)
+    .set({ avatarR2Key: null })
+    .where(eq(players.id, playerId))
+    .returning()
+  if (!updated) {
+    return c.json({ error: 'Player not found', code: 'NOT_FOUND' }, 404)
+  }
+  return c.json({ player: toPlayer(updated) }, 200)
 })
 
 /**
@@ -238,11 +329,25 @@ async function assetExists(db: AppDb, assetId: string): Promise<boolean> {
   return row !== undefined
 }
 
+function extensionForMime(mimeType: string): string | null {
+  switch (mimeType) {
+    case 'image/webp':
+      return 'webp'
+    case 'image/png':
+      return 'png'
+    case 'image/jpeg':
+      return 'jpg'
+    default:
+      return null
+  }
+}
+
 function toPlayer(row: typeof players.$inferSelect): Player {
   return {
     id: row.id,
     name: row.name,
     avatarAssetId: row.avatarAssetId,
+    avatarUrl: row.avatarR2Key ? `${MEDIA_PREFIX}${row.avatarR2Key}` : null,
     coins: row.coins,
     sessionMinutes: row.sessionMinutes,
     createdAt: row.createdAt,
@@ -255,6 +360,7 @@ function rawRowToPlayer(row: PlayerRowRaw): Player {
     id: row.id,
     name: row.name,
     avatarAssetId: row.avatar_asset_id,
+    avatarUrl: row.avatar_r2_key ? `${MEDIA_PREFIX}${row.avatar_r2_key}` : null,
     coins: row.coins,
     sessionMinutes: row.session_minutes,
     createdAt: row.created_at,

@@ -1,0 +1,1 @@
+ALTER TABLE `players` ADD `avatar_r2_key` text;
