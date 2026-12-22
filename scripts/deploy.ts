@@ -1,5 +1,5 @@
 /// <reference types="node" />
-// Gated production deployment script for Gaspacho on Cloudflare Workers (workers.dev + D1 + R2).
+// Gated production deployment script for Gaspacho on Cloudflare Workers (custom domain + D1 + R2).
 // Usage:
 //   pnpm deploy -- --dry-run               # Run every check + local Wrangler dry-run (safe)
 //   pnpm deploy -- --dry-run --allow-dirty # Dry-run with uncommitted local edits
@@ -59,8 +59,20 @@ const workerConfigSchema = z.object({
     )
     .default([]),
   name: z.string(),
+  preview_urls: z.boolean().optional(),
   r2_buckets: z
     .array(z.object({ binding: z.string(), bucket_name: z.string().optional() }))
+    .default([]),
+  routes: z
+    .array(
+      z.union([
+        z.string(),
+        z.object({
+          custom_domain: z.boolean().optional(),
+          pattern: z.string()
+        })
+      ])
+    )
     .default([]),
   workers_dev: z.boolean().optional()
 })
@@ -155,10 +167,28 @@ function hasRealDatabaseId(config: WorkerConfig): boolean {
   return Boolean(db?.database_id && !PLACEHOLDER_DB_IDS.has(db.database_id))
 }
 
+function getCustomDomainHost(config: WorkerConfig): string | null {
+  for (const route of config.routes) {
+    if (typeof route === 'object' && route.custom_domain === true && route.pattern.length > 0) {
+      return route.pattern
+    }
+  }
+  return null
+}
+
 function checkConfiguration(config: WorkerConfig): void {
   const problems: string[] = []
-  if (config.workers_dev !== true) {
-    problems.push('workers_dev must be true in worker/wrangler.jsonc')
+  const customDomain = getCustomDomainHost(config)
+  if (!customDomain) {
+    problems.push(
+      'A custom_domain route (e.g. gaspacho.lindet.fr) must be set in worker/wrangler.jsonc'
+    )
+  }
+  if (config.workers_dev !== false) {
+    problems.push('workers_dev must be false in worker/wrangler.jsonc')
+  }
+  if (config.preview_urls !== false) {
+    problems.push('preview_urls must be false in worker/wrangler.jsonc')
   }
   if (!hasRealDatabaseId(config)) {
     problems.push(
@@ -185,11 +215,11 @@ function checkBuiltAssets(): void {
   }
 }
 
-async function confirmDeploy(name: string, commit: string): Promise<void> {
+async function confirmDeploy(name: string, commit: string, targetHost: string): Promise<void> {
   const rl = createInterface({ input: process.stdin, output: process.stdout })
   try {
     const answer = await rl.question(
-      `\nDeploy ${name} (${commit}) to Cloudflare workers.dev? [y/N] `
+      `\nDeploy ${name} (${commit}) to https://${targetHost}? [y/N] `
     )
     if (answer.trim().toLowerCase() !== 'y') {
       console.log('Cancelled.')
@@ -321,7 +351,8 @@ async function main(): Promise<void> {
     return
   }
 
-  await confirmDeploy(config.name, commit)
+  const targetHost = getCustomDomainHost(config) ?? 'workers.dev'
+  await confirmDeploy(config.name, commit, targetHost)
 
   await gate(`Apply remote D1 migrations (${dbName})`, () => {
     runStream(
@@ -345,7 +376,10 @@ async function main(): Promise<void> {
   })
 
   const subject = gitTry(['log', '-1', '--format=%s']) ?? 'deploy'
-  const deployResult: { url: string | null } = { url: null }
+  const customDomain = getCustomDomainHost(config)
+  const deployResult: { url: string | null } = {
+    url: customDomain ? `https://${customDomain}` : null
+  }
 
   await gate(`Deploy ${config.name} Worker + static assets`, () => {
     const output = runCapture(
@@ -367,7 +401,7 @@ async function main(): Promise<void> {
       wranglerEnv
     )
     process.stdout.write(output)
-    deployResult.url = extractDeployedUrl(output)
+    deployResult.url ??= extractDeployedUrl(output)
   })
 
   if (deployResult.url) {
