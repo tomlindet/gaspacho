@@ -51,6 +51,7 @@ export const ADMIN_MESSAGES = {
   playersTitle: 'Les 4 joueurs & leurs pièces',
   playerSlotBadge: (slotNumber: number) => `Joueur ${String(slotNumber)}`,
   playerUpdated: (name: string) => `${name} mis à jour.`,
+  quickRenameHint: 'Cliquer pour renommer (Entrée pour valider)',
   refresh: 'Actualiser',
   restore: 'Restaurer',
   savedAsset: (name: string) => `Dessin « ${name} » enregistré.`,

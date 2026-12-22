@@ -320,6 +320,23 @@ describe('decor scale & amount generator hints', () => {
     expect(uniqueCount).toBe(1)
     expect(lotsCount).toBeGreaterThan(fewCount * 2)
   })
+
+  it('gives large and wide decor extra clearance so big drawings do not crowd each other', () => {
+    const catalog = partitionAssetCatalog([
+      makeDecor('wide-castle', { decorScale: 'large', solid: true, wide: true })
+    ])
+    const chunk = generateChunk(888, 1, 2, catalog)
+    const decors = chunk.spawns.filter((s) => s.kind === 'decor')
+    expect(decors.length).toBeGreaterThan(1)
+    for (let i = 0; i < decors.length; i++) {
+      for (let j = i + 1; j < decors.length; j++) {
+        const a = decors[i]
+        const b = decors[j]
+        if (!a || !b) continue
+        expect(Math.hypot(a.x - b.x, a.y - b.y)).toBeGreaterThanOrEqual(249)
+      }
+    }
+  })
 })
 
 describe('weapon partitioning & unique story landmarks', () => {
@@ -373,7 +390,7 @@ describe('weapon partitioning & unique story landmarks', () => {
     expect(catalog.mounts.map((m) => m.id)).toEqual(['dino-1'])
 
     const chunk = generateChunk(55, 0, 0, catalog)
-    expect(chunk.spawns.filter((s) => s.kind === 'animal')).toHaveLength(2)
+    expect(chunk.spawns.filter((s) => s.kind === 'animal')).toHaveLength(1)
     expect(chunk.spawns.filter((s) => s.kind === 'mount')).toHaveLength(1)
   })
 })

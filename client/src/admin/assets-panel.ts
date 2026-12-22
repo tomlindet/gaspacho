@@ -33,6 +33,7 @@ export type AssetsPanelState = {
   categoryFilter: AssetCategory | 'all'
   showArchived: boolean
   editingAssetId: string | null
+  renamingAssetId?: string | null
   busyAssetId: string | null
 }
 
@@ -185,6 +186,7 @@ export function renderAssetsPanel(
     const isArchived = asset.deletedAt !== null
     const isBusy = state.busyAssetId === asset.id
     const isEditing = state.editingAssetId === asset.id
+    const isRenaming = state.renamingAssetId === asset.id
 
     const card = el('article', isArchived ? 'admin-asset-card is-archived' : 'admin-asset-card')
 
@@ -197,7 +199,78 @@ export function renderAssetsPanel(
     card.append(thumbWrap)
 
     const body = el('div', 'admin-asset-body')
-    body.append(el('h3', 'admin-asset-name', asset.name))
+    if (isRenaming) {
+      const renameInput = el('input', 'admin-asset-name-input')
+      renameInput.type = 'text'
+      renameInput.maxLength = 60
+      renameInput.value = asset.name
+      renameInput.disabled = isBusy
+      renameInput.setAttribute('aria-label', FR.admin.nameLabel)
+
+      let finished = false
+      const cancelRename = (): void => {
+        if (finished) return
+        finished = true
+        state.renamingAssetId = null
+        rerender()
+      }
+      const commitRename = (): void => {
+        if (finished) return
+        const nextName = renameInput.value.trim()
+        if (!nextName || nextName === asset.name) {
+          cancelRename()
+          return
+        }
+        finished = true
+        state.busyAssetId = asset.id
+        rerender()
+        void (async () => {
+          const result = await updateAsset(asset.id, { name: nextName })
+          state.busyAssetId = null
+          state.renamingAssetId = null
+          if (!result.ok) {
+            callbacks.onNotify('error', result.error)
+            rerender()
+            return
+          }
+          state.assets = state.assets.map((item) =>
+            item.id === asset.id ? result.value.asset : item
+          )
+          callbacks.onAssetsChange(state.assets)
+          callbacks.onNotify('success', FR.admin.savedAsset(result.value.asset.name))
+          rerender()
+        })()
+      }
+
+      renameInput.addEventListener('keydown', (event) => {
+        if (event.key === 'Enter') {
+          event.preventDefault()
+          commitRename()
+        } else if (event.key === 'Escape') {
+          event.preventDefault()
+          cancelRename()
+        }
+      })
+      renameInput.addEventListener('blur', () => {
+        cancelRename()
+      })
+
+      body.append(renameInput)
+      queueMicrotask(() => {
+        renameInput.focus()
+        renameInput.select()
+      })
+    } else {
+      const nameBtn = el('button', 'admin-asset-name admin-asset-name-btn', asset.name)
+      nameBtn.type = 'button'
+      nameBtn.disabled = isBusy
+      nameBtn.title = FR.admin.quickRenameHint
+      nameBtn.addEventListener('click', () => {
+        state.renamingAssetId = asset.id
+        rerender()
+      })
+      body.append(nameBtn)
+    }
 
     const badges = el('div', 'admin-badges')
     badges.append(el('span', 'admin-badge', FR.labels.category[asset.category]))

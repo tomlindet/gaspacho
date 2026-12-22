@@ -72,7 +72,14 @@ const GROUND_PATCH_COUNT = 4
 const ORIGIN_CLEAR_RADIUS_PX = 160
 const STARTER_WEAPON_DISTANCE_PX = 96
 const SPAWN_MIN_SPACING_PX = 96
-const SPAWN_ATTEMPTS_PER_ITEM_MAX = 12
+const BASE_SPAWN_RADIUS_PX = SPAWN_MIN_SPACING_PX / 2
+const SPAWN_ATTEMPTS_PER_ITEM_MAX = 18
+
+type PlacedSpawn = {
+  x: number
+  y: number
+  radiusPx: number
+}
 
 const DECOR_SCALE_MULTIPLIER: Record<DecorScaleHint, number> = {
   large: 1.65,
@@ -230,6 +237,7 @@ export function generateChunk(
   }
 
   const spawns: WorldSpawn[] = []
+  const placed: PlacedSpawn[] = []
   const isOriginChunk = chunkX === 0 && chunkY === 0
   const centerX = CHUNK_SIZE_PX / 2
   const centerY = CHUNK_SIZE_PX / 2
@@ -239,14 +247,17 @@ export function generateChunk(
     const angle = rng() * Math.PI * 2
     const starterWeapon = pickRandom(catalog.weapons, rng)
     if (starterWeapon) {
+      const sx = centerX + Math.cos(angle) * STARTER_WEAPON_DISTANCE_PX
+      const sy = centerY + Math.sin(angle) * STARTER_WEAPON_DISTANCE_PX
       spawns.push({
         assetId: starterWeapon.id,
         kind: 'weapon',
         scale: 1,
         spawnId: '0:0:weapon:starter',
-        x: centerX + Math.cos(angle) * STARTER_WEAPON_DISTANCE_PX,
-        y: centerY + Math.sin(angle) * STARTER_WEAPON_DISTANCE_PX
+        x: sx,
+        y: sy
       })
+      placed.push({ radiusPx: BASE_SPAWN_RADIUS_PX, x: sx, y: sy })
     }
   }
 
@@ -259,7 +270,8 @@ export function generateChunk(
         isOriginChunk,
         centerX,
         centerY,
-        spawns,
+        placed,
+        BASE_SPAWN_RADIUS_PX,
         rng
       )
       if (!position) continue
@@ -273,6 +285,7 @@ export function generateChunk(
         x: position.x,
         y: position.y
       })
+      placed.push({ radiusPx: BASE_SPAWN_RADIUS_PX, x: position.x, y: position.y })
     }
   }
 
@@ -287,13 +300,14 @@ export function generateChunk(
     centerY,
     catalog.decors,
     spawns,
+    placed,
     rng
   )
-  addSpawns('food', catalog.foods, 3)
+  addSpawns('food', catalog.foods, 2)
   addSpawns('weapon', catalog.weapons, 1)
   addSpawns('enemy', catalog.enemies, isOriginChunk ? 2 : 3)
-  addSpawns('animal', catalog.animals, 2)
-  addSpawns('mount', catalog.mounts, isOriginChunk || rng() < 0.65 ? 1 : 0)
+  addSpawns('animal', catalog.animals, isOriginChunk || rng() < 0.7 ? 1 : 0)
+  addSpawns('mount', catalog.mounts, isOriginChunk || rng() < 0.3 ? 1 : 0)
 
   return { chunkX, chunkY, biome, groundPatches, spawns }
 }
@@ -327,6 +341,7 @@ function addDecorSpawns(
   centerY: number,
   decors: readonly Asset[],
   spawns: WorldSpawn[],
+  placed: PlacedSpawn[],
   rng: () => number
 ): void {
   const uniqueDecors: Asset[] = []
@@ -345,13 +360,15 @@ function addDecorSpawns(
     if (home.chunkX !== chunkX || home.chunkY !== chunkY) {
       continue
     }
+    const radiusPx = computeDecorFootprintRadius(asset)
     const position = findSpawnPosition(
       originX,
       originY,
       isOriginChunk,
       centerX,
       centerY,
-      spawns,
+      placed,
+      radiusPx,
       rng
     )
     if (!position) continue
@@ -363,6 +380,7 @@ function addDecorSpawns(
       x: position.x,
       y: position.y
     })
+    placed.push({ radiusPx, x: position.x, y: position.y })
   }
 
   // Only spawn user-uploaded decor elements; never spawn procedural fallback decor.
@@ -372,17 +390,19 @@ function addDecorSpawns(
 
   const decorCount = computeChunkDecorCount(repeatableDecors)
   for (let i = 0; i < decorCount; i++) {
+    const asset = pickWeightedDecor(repeatableDecors, rng)
+    const radiusPx = computeDecorFootprintRadius(asset)
     const position = findSpawnPosition(
       originX,
       originY,
       isOriginChunk,
       centerX,
       centerY,
-      spawns,
+      placed,
+      radiusPx,
       rng
     )
     if (!position) continue
-    const asset = pickWeightedDecor(repeatableDecors, rng)
     spawns.push({
       assetId: asset?.id ?? null,
       kind: 'decor',
@@ -391,7 +411,16 @@ function addDecorSpawns(
       x: position.x,
       y: position.y
     })
+    placed.push({ radiusPx, x: position.x, y: position.y })
   }
+}
+
+function computeDecorFootprintRadius(asset: Asset | undefined): number {
+  const isLarge = asset?.meta.decorScale === 'large'
+  const isWide = asset?.meta.wide === true
+  if (isLarge && isWide) return 125
+  if (isLarge || isWide) return 95
+  return BASE_SPAWN_RADIUS_PX
 }
 
 function computeDecorScale(asset: Asset | undefined, rng: () => number): number {
@@ -461,19 +490,21 @@ function findSpawnPosition(
   isOriginChunk: boolean,
   centerX: number,
   centerY: number,
-  existingSpawns: readonly WorldSpawn[],
+  existingSpawns: readonly PlacedSpawn[],
+  radiusPx: number,
   rng: () => number
 ): { x: number; y: number } | null {
+  const margin = Math.max(TILE_SIZE_PX, Math.min(140, radiusPx))
   for (let attempt = 0; attempt < SPAWN_ATTEMPTS_PER_ITEM_MAX; attempt++) {
-    const localX = TILE_SIZE_PX + rng() * (CHUNK_SIZE_PX - TILE_SIZE_PX * 2)
-    const localY = TILE_SIZE_PX + rng() * (CHUNK_SIZE_PX - TILE_SIZE_PX * 2)
+    const localX = margin + rng() * (CHUNK_SIZE_PX - margin * 2)
+    const localY = margin + rng() * (CHUNK_SIZE_PX - margin * 2)
     const x = originX + localX
     const y = originY + localY
     // Keep the center of the starting chunk clear for the player spawn.
     if (isOriginChunk && Math.hypot(x - centerX, y - centerY) < ORIGIN_CLEAR_RADIUS_PX) {
       continue
     }
-    if (!isFarEnoughFromSpawns(x, y, existingSpawns, SPAWN_MIN_SPACING_PX)) {
+    if (!isFarEnoughFromSpawns(x, y, existingSpawns, radiusPx)) {
       continue
     }
     return { x, y }
@@ -484,11 +515,11 @@ function findSpawnPosition(
 function isFarEnoughFromSpawns(
   x: number,
   y: number,
-  spawns: readonly WorldSpawn[],
-  minSpacingPx: number
+  spawns: readonly PlacedSpawn[],
+  radiusPx: number
 ): boolean {
   for (const spawn of spawns) {
-    if (Math.hypot(x - spawn.x, y - spawn.y) < minSpacingPx) {
+    if (Math.hypot(x - spawn.x, y - spawn.y) < radiusPx + spawn.radiusPx) {
       return false
     }
   }
