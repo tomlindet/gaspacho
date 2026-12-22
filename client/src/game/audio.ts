@@ -7,8 +7,13 @@ export type SoundName =
   | 'enemyPop'
   | 'eventFanfare'
   | 'foodCrunch'
+  | 'gagBonk'
+  | 'letterDoink'
+  | 'magicChime'
+  | 'misfire'
   | 'powerUp'
   | 'sessionEnd'
+  | 'shootPop'
   | 'sillyHonk'
   | 'stepHop'
   | 'timerWarn'
@@ -75,6 +80,48 @@ export function playSound(name: SoundName): void {
   for (const spec of specs) {
     triggerTone(audioCtx, spec, baseTime + (spec.delaySec ?? 0))
   }
+}
+
+const WOOD_PENTATONIC_HZ = [523.25, 587.33, 659.25, 783.99, 880, 1046.5, 1174.66, 1318.51] as const
+const LULLABY_NOTES_HZ = [659.25, 587.33, 523.25, 440, 392, 440, 523.25] as const
+
+export function playWoodNote(stepIndex: number): void {
+  if (muted || audioCtx?.state !== 'running') return
+  const freq = WOOD_PENTATONIC_HZ[Math.abs(stepIndex) % WOOD_PENTATONIC_HZ.length] ?? 523.25
+  const now = audioCtx.currentTime
+  triggerTone(
+    audioCtx,
+    {
+      durationSec: 0.14,
+      freqEnd: freq * 0.98,
+      freqStart: freq * 1.03,
+      volume: 0.52,
+      wave: 'triangle'
+    },
+    now
+  )
+  triggerTone(
+    audioCtx,
+    {
+      durationSec: 0.045,
+      freqEnd: freq * 2,
+      freqStart: freq * 2.4,
+      noiseMix: 0.25,
+      volume: 0.28,
+      wave: 'sine'
+    },
+    now
+  )
+}
+
+export function playLullabyNote(stepIndex: number): void {
+  if (muted || audioCtx?.state !== 'running') return
+  const freq = LULLABY_NOTES_HZ[Math.abs(stepIndex) % LULLABY_NOTES_HZ.length] ?? 523.25
+  triggerTone(
+    audioCtx,
+    { durationSec: 0.42, freqEnd: freq, freqStart: freq * 1.005, volume: 0.34, wave: 'sine' },
+    audioCtx.currentTime
+  )
 }
 
 function triggerTone(ctx: AudioContext, spec: ToneSpec, startTime: number): void {
@@ -213,6 +260,77 @@ const SOUND_RECIPES: Record<SoundName, readonly ToneSpec[]> = {
       wave: 'triangle'
     }
   ],
+  gagBonk: [
+    {
+      durationSec: 0.12,
+      freqEnd: 130,
+      freqStart: 360,
+      noiseMix: 0.3,
+      volume: 0.72,
+      wave: 'square'
+    },
+    {
+      delaySec: 0.06,
+      durationSec: 0.34,
+      freqEnd: 740,
+      freqStart: 190,
+      volume: 0.62,
+      wave: 'sine',
+      wobbleDepth: 55,
+      wobbleHz: 20
+    }
+  ],
+  letterDoink: [
+    {
+      durationSec: 0.2,
+      freqEnd: 680,
+      freqStart: 320,
+      volume: 0.48,
+      wave: 'triangle',
+      wobbleDepth: 35,
+      wobbleHz: 24
+    }
+  ],
+  magicChime: [
+    { durationSec: 0.16, freqEnd: 587, freqStart: 587, volume: 0.45, wave: 'sine' },
+    { delaySec: 0.08, durationSec: 0.18, freqEnd: 784, freqStart: 784, volume: 0.48, wave: 'sine' },
+    {
+      delaySec: 0.16,
+      durationSec: 0.2,
+      freqEnd: 988,
+      freqStart: 988,
+      volume: 0.5,
+      wave: 'triangle'
+    },
+    {
+      delaySec: 0.24,
+      durationSec: 0.36,
+      freqEnd: 1175,
+      freqStart: 1175,
+      volume: 0.55,
+      wave: 'sine'
+    }
+  ],
+  misfire: [
+    {
+      durationSec: 0.16,
+      freqEnd: 85,
+      freqStart: 190,
+      noiseMix: 0.65,
+      volume: 0.52,
+      wave: 'sawtooth',
+      wobbleDepth: 28,
+      wobbleHz: 24
+    },
+    {
+      delaySec: 0.1,
+      durationSec: 0.14,
+      freqEnd: 310,
+      freqStart: 140,
+      volume: 0.38,
+      wave: 'sine'
+    }
+  ],
   powerUp: [
     { durationSec: 0.1, freqEnd: 460, freqStart: 392, volume: 0.5, wave: 'triangle' },
     {
@@ -234,6 +352,16 @@ const SOUND_RECIPES: Record<SoundName, readonly ToneSpec[]> = {
       freqEnd: 349,
       freqStart: 392,
       volume: 0.52,
+      wave: 'triangle'
+    }
+  ],
+  shootPop: [
+    {
+      durationSec: 0.09,
+      freqEnd: 240,
+      freqStart: 780,
+      noiseMix: 0.35,
+      volume: 0.55,
       wave: 'triangle'
     }
   ],

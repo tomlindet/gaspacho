@@ -5,16 +5,22 @@ import type { Asset } from '../src/index.ts'
 
 import {
   applyKnockbackAndDamping,
+  assetMetaSchema,
   CHUNK_SIZE_PX,
   clampDt,
   computeSwingHitbox,
   createPlayerInputSchema,
   createPrng,
   DT_SECONDS_MAX,
+  FOOD_EFFECTS,
   generateChunk,
+  generateRandomAssetName,
+  generateStoryWorldPlan,
+  getUniqueDecorHomeChunk,
   grantCoinsInputSchema,
   hashCoords,
   partitionAssetCatalog,
+  pickRandomFoodEffect,
   rectsOverlap,
   resolveAabbOverlap,
   worldToChunkCoords
@@ -219,5 +225,151 @@ describe('zod boundary schemas', () => {
       false
     )
     expect(grantCoinsInputSchema.safeParse({ delta: 0 }).success).toBe(false)
+  })
+
+  it('validates weaponKind, ammoAssetId, storyRole, and decor hint metadata', () => {
+    expect(
+      assetMetaSchema.safeParse({ ammoAssetId: 'rock-1', weaponKind: 'shooting' }).success
+    ).toBe(true)
+    expect(assetMetaSchema.safeParse({ storyRole: 'crystal_cave' }).success).toBe(true)
+    expect(assetMetaSchema.safeParse({ storyRole: 'splash_tomato' }).success).toBe(true)
+    expect(assetMetaSchema.safeParse({ storyRole: 'arcade_coin' }).success).toBe(true)
+    expect(
+      assetMetaSchema.safeParse({ decorAmount: 'unique', decorScale: 'large', solid: true }).success
+    ).toBe(true)
+    expect(assetMetaSchema.safeParse({ weaponKind: 'laser_bazooka' }).success).toBe(false)
+    expect(assetMetaSchema.safeParse({ storyRole: 'dragon_king' }).success).toBe(false)
+    expect(assetMetaSchema.safeParse({ decorScale: 'colossal' }).success).toBe(false)
+    expect(assetMetaSchema.safeParse({ decorAmount: 'infinite' }).success).toBe(false)
+  })
+})
+
+describe('decor scale & amount generator hints', () => {
+  const makeDecor = (id: string, meta: Asset['meta']): Asset => ({
+    category: 'decor',
+    createdAt: 1,
+    deletedAt: null,
+    heightPx: 64,
+    id,
+    meta,
+    name: id,
+    rawUrl: `/media/raw/${id}.jpg`,
+    spriteUrl: `/media/sprites/${id}.webp`,
+    widthPx: 64
+  })
+
+  it('nudges decor spawn scale according to small / medium / large hint', () => {
+    const smallCatalog = partitionAssetCatalog([makeDecor('flower', { decorScale: 'small' })])
+    const mediumCatalog = partitionAssetCatalog([makeDecor('bush', { decorScale: 'medium' })])
+    const largeCatalog = partitionAssetCatalog([makeDecor('castle', { decorScale: 'large' })])
+
+    const avgScale = (catalog: ReturnType<typeof partitionAssetCatalog>) => {
+      const chunk = generateChunk(101, 1, 1, catalog)
+      const scales = chunk.spawns.filter((s) => s.kind === 'decor').map((s) => s.scale)
+      return scales.reduce((acc, value) => acc + value, 0) / scales.length
+    }
+
+    expect(avgScale(smallCatalog)).toBeLessThan(0.8)
+    expect(avgScale(mediumCatalog)).toBeGreaterThan(0.85)
+    expect(avgScale(mediumCatalog)).toBeLessThan(1.15)
+    expect(avgScale(largeCatalog)).toBeGreaterThan(1.4)
+  })
+
+  it('spawns unique decor strictly once in its deterministic home chunk and weights lots > few', () => {
+    const catalog = partitionAssetCatalog([
+      makeDecor('unique-volcano', { decorAmount: 'unique', decorScale: 'large' }),
+      makeDecor('few-pond', { decorAmount: 'few' }),
+      makeDecor('lots-grass', { decorAmount: 'lots' })
+    ])
+
+    const home = getUniqueDecorHomeChunk(4242, 'unique-volcano')
+    let uniqueCount = 0
+    let fewCount = 0
+    let lotsCount = 0
+
+    for (let cx = -2; cx <= 2; cx++) {
+      for (let cy = -2; cy <= 2; cy++) {
+        const chunk = generateChunk(4242, cx, cy, catalog)
+        for (const spawn of chunk.spawns) {
+          if (spawn.assetId === 'unique-volcano') {
+            expect(cx).toBe(home.chunkX)
+            expect(cy).toBe(home.chunkY)
+            uniqueCount += 1
+          }
+          if (spawn.assetId === 'few-pond') fewCount += 1
+          if (spawn.assetId === 'lots-grass') lotsCount += 1
+        }
+      }
+    }
+
+    expect(uniqueCount).toBe(1)
+    expect(lotsCount).toBeGreaterThan(fewCount * 2)
+  })
+})
+
+describe('weapon partitioning & unique story landmarks', () => {
+  const makeAsset = (
+    id: string,
+    category: Asset['category'],
+    meta: Asset['meta'],
+    createdAt = 1
+  ): Asset => ({
+    category,
+    createdAt,
+    deletedAt: null,
+    heightPx: 64,
+    id,
+    meta,
+    name: id,
+    rawUrl: `/media/raw/${id}.jpg`,
+    spriteUrl: `/media/sprites/${id}.webp`,
+    widthPx: 64
+  })
+
+  it('keeps throwable weapons out of map weapon spawns and isolates story assets', () => {
+    const assets: Asset[] = [
+      makeAsset('sword', 'weapon', { weaponKind: 'blunt', weaponReachPx: 72 }),
+      makeAsset('slingshot', 'weapon', { ammoAssetId: 'pebble', weaponKind: 'shooting' }),
+      makeAsset('pebble', 'weapon', { weaponKind: 'throwable' }),
+      makeAsset('my-fairy', 'story', { storyRole: 'fairy' }, 10),
+      makeAsset('my-cave', 'story', { storyRole: 'crystal_cave' }, 20),
+      makeAsset('my-crystal', 'story', { storyRole: 'crystal' }, 30)
+    ]
+
+    const catalog = partitionAssetCatalog(assets)
+    expect(catalog.weapons.map((w) => w.id)).toEqual(['sword', 'slingshot'])
+    expect(catalog.throwables.map((t) => t.id)).toEqual(['pebble'])
+    expect(catalog.stories.map((s) => s.id)).toEqual(['my-fairy', 'my-cave', 'my-crystal'])
+
+    const plan = generateStoryWorldPlan(777, catalog)
+    expect(plan).toEqual(generateStoryWorldPlan(777, catalog))
+    expect(plan.fairy.assetId).toBe('my-fairy')
+    expect(plan.magician.assetId).toBeNull()
+    expect(plan.crystalCave.assetId).toBe('my-cave')
+    expect(plan.crystalAssetId).toBe('my-crystal')
+  })
+})
+
+describe('random asset name generator & food effect picker', () => {
+  it('generates distinct type-geared French names and avoids immediate repeats when requested', () => {
+    const firstChar = generateRandomAssetName('character', undefined, () => 0)
+    const nextChar = generateRandomAssetName('character', { avoid: firstChar }, () => 0)
+    expect(firstChar.length).toBeGreaterThan(0)
+    expect(nextChar).not.toBe(firstChar)
+
+    const blunt = generateRandomAssetName('weapon', { weaponKind: 'blunt' }, () => 0.1)
+    const shooting = generateRandomAssetName('weapon', { weaponKind: 'shooting' }, () => 0.1)
+    const throwable = generateRandomAssetName('weapon', { weaponKind: 'throwable' }, () => 0.1)
+    expect(new Set([blunt, shooting, throwable]).size).toBe(3)
+
+    expect(generateRandomAssetName('story', { storyRole: 'splash_tomato' })).toBe(
+      'Tomate du générique'
+    )
+    expect(generateRandomAssetName('story', { storyRole: 'arcade_coin' })).toBe('Pièce d’arcade')
+  })
+
+  it('picks a valid FoodEffect from FOOD_EFFECTS', () => {
+    expect(FOOD_EFFECTS).toContain(pickRandomFoodEffect(() => 0))
+    expect(FOOD_EFFECTS).toContain(pickRandomFoodEffect(() => 0.99))
   })
 })

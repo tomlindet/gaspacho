@@ -1,14 +1,15 @@
-// Browser <canvas> helpers for loading phone photos, cropping, running the pure cutout engine,
-// padding/downscaling to SPRITE_DIM_PX_MAX, and encoding WebP/PNG upload blobs.
-import { SPRITE_DIM_PX_MAX, UPLOAD_BYTES_MAX } from '@gaspacho/shared'
+// Browser <canvas> helpers for loading phone photos (immediately downscaled to avoid mobile RAM
+// crashes), loading saved R2 raw drawings, cropping, running the cutout + finger-edit engine,
+// and encoding WebP/PNG upload blobs.
+import { SPRITE_DIM_PX_MAX } from '@gaspacho/shared'
 
 import {
+  applyCutoutEdits,
   applyStickerBorder,
   computeScaledDimensions,
   computeTrimBounds,
+  type CutoutEdit,
   type CutoutOptions,
-  eraseConnectedRegion,
-  type ErasePoint,
   hasOpaquePixels,
   removePaperBackground
 } from './cutout.ts'
@@ -21,7 +22,8 @@ export type NormalizedCrop = {
 }
 
 export type LoadedPhoto = {
-  source: CanvasImageSource
+  source: HTMLCanvasElement
+  previewUrl: string
   width: number
   height: number
   cleanup: () => void
@@ -42,32 +44,34 @@ export type ExportedSprite = {
   extension: string
 }
 
+// Raw phone camera shots (e.g. 48 MP HEIC/JPEG) can exceed 10 MB before downscaling; accept up to
+// 50 MB locally and immediately downscale to RAW_EXPORT_DIM_PX_MAX before storing or displaying.
+const CAMERA_INPUT_BYTES_MAX = 50 * 1024 * 1024
 const WORKING_DIM_PX_MAX = 768
-const RAW_EXPORT_DIM_PX_MAX = 1280
+const RAW_EXPORT_DIM_PX_MAX = 1600
 const TRIM_PADDING_PX = 2
 const WEBP_QUALITY = 0.9
-const JPEG_QUALITY = 0.85
+const JPEG_QUALITY = 0.86
 
 export const DEFAULT_CROP: NormalizedCrop = { h: 0.85, w: 0.85, x: 0.075, y: 0.075 }
+export const FULL_CROP: NormalizedCrop = { h: 1, w: 1, x: 0, y: 0 }
 
 /**
- * Decodes a selected image file honoring phone EXIF orientation when supported.
+ * Decodes a selected image file honoring phone EXIF orientation and immediately downscales to a
+ * single bounded canvas so mobile Safari/Chrome never runs out of memory after camera capture.
  */
 export async function loadPhotoFromFile(file: File): Promise<LoadedPhoto> {
-  if (file.size > UPLOAD_BYTES_MAX) {
+  if (file.size > CAMERA_INPUT_BYTES_MAX) {
     throw new Error('FILE_TOO_LARGE')
   }
 
   if (typeof createImageBitmap === 'function') {
     try {
       const bitmap = await createImageBitmap(file, { imageOrientation: 'from-image' })
-      return {
-        cleanup: () => {
-          bitmap.close()
-        },
-        height: bitmap.height,
-        source: bitmap,
-        width: bitmap.width
+      try {
+        return await downscaleIntoLoadedPhoto(bitmap, bitmap.width, bitmap.height)
+      } finally {
+        bitmap.close()
       }
     } catch {
       // Fall back to HTMLImageElement if createImageBitmap fails for this file.
@@ -77,17 +81,41 @@ export async function loadPhotoFromFile(file: File): Promise<LoadedPhoto> {
   const objectUrl = URL.createObjectURL(file)
   try {
     const img = await loadHtmlImage(objectUrl)
-    return {
-      cleanup: () => {
-        URL.revokeObjectURL(objectUrl)
-      },
-      height: img.naturalHeight,
-      source: img,
-      width: img.naturalWidth
-    }
-  } catch (error) {
+    return await downscaleIntoLoadedPhoto(img, img.naturalWidth, img.naturalHeight)
+  } finally {
     URL.revokeObjectURL(objectUrl)
-    throw error
+  }
+}
+
+/**
+ * Loads an already-uploaded raw drawing or batch sheet photo URL from /media/*.
+ */
+export async function loadPhotoFromUrl(url: string): Promise<LoadedPhoto> {
+  const img = await loadHtmlImage(url)
+  return downscaleIntoLoadedPhoto(img, img.naturalWidth, img.naturalHeight)
+}
+
+/**
+ * Downscales a raw photo file for batch sheet upload, returning a bounded JPEG/PNG blob and pixel
+ * dimensions while immediately releasing temporary bitmaps to stay safe on mobile RAM.
+ */
+export async function prepareSourcePhotoUpload(file: File): Promise<{
+  blob: Blob
+  extension: string
+  widthPx: number
+  heightPx: number
+}> {
+  const loaded = await loadPhotoFromFile(file)
+  try {
+    const exported = await exportRawCropBlob(loaded, FULL_CROP)
+    return {
+      blob: exported.blob,
+      extension: exported.extension,
+      heightPx: loaded.height,
+      widthPx: loaded.width
+    }
+  } finally {
+    loaded.cleanup()
   }
 }
 
@@ -163,24 +191,15 @@ export async function exportRawCropBlob(
 export async function buildFinalSprite(
   cropped: CroppedBuffer,
   options: CutoutOptions,
-  erasePoints: readonly ErasePoint[]
+  edits: readonly CutoutEdit[]
 ): Promise<ExportedSprite | null> {
-  let cutRgba = removePaperBackground(
+  const baseCutout = removePaperBackground(
     cropped.rgba,
     cropped.width,
     cropped.height,
     options.tolerance
   )
-  for (const point of erasePoints) {
-    cutRgba = eraseConnectedRegion(
-      cutRgba,
-      cropped.width,
-      cropped.height,
-      point.x,
-      point.y,
-      point.tolerance
-    )
-  }
+  const cutRgba = applyCutoutEdits(baseCutout, cropped.rgba, cropped.width, cropped.height, edits)
 
   if (!hasOpaquePixels(cutRgba)) {
     return null
@@ -271,6 +290,46 @@ export function paintRgbaToCanvas(
   ctx.putImageData(imageData, 0, 0)
 }
 
+async function downscaleIntoLoadedPhoto(
+  source: CanvasImageSource,
+  sourceWidth: number,
+  sourceHeight: number
+): Promise<LoadedPhoto> {
+  const scaled = computeScaledDimensions(sourceWidth, sourceHeight, RAW_EXPORT_DIM_PX_MAX)
+  const canvas = document.createElement('canvas')
+  canvas.width = scaled.w
+  canvas.height = scaled.h
+  const ctx = canvas.getContext('2d')
+  if (!ctx) {
+    throw new Error('CANVAS_UNAVAILABLE')
+  }
+  ctx.fillStyle = '#ffffff'
+  ctx.fillRect(0, 0, scaled.w, scaled.h)
+  ctx.imageSmoothingEnabled = true
+  ctx.imageSmoothingQuality = 'high'
+  ctx.drawImage(source, 0, 0, scaled.w, scaled.h)
+
+  const previewBlob = await canvasToBlob(canvas, 'image/jpeg', JPEG_QUALITY)
+  const previewUrl = previewBlob
+    ? URL.createObjectURL(previewBlob)
+    : canvas.toDataURL('image/jpeg', JPEG_QUALITY)
+  const isObjectUrl = previewBlob !== null
+
+  return {
+    cleanup: () => {
+      if (isObjectUrl) {
+        URL.revokeObjectURL(previewUrl)
+      }
+      canvas.width = 1
+      canvas.height = 1
+    },
+    height: scaled.h,
+    previewUrl,
+    source: canvas,
+    width: scaled.w
+  }
+}
+
 function clampCrop(crop: NormalizedCrop): NormalizedCrop {
   const w = Math.max(0.1, Math.min(1, crop.w))
   const h = Math.max(0.1, Math.min(1, crop.h))
@@ -282,6 +341,7 @@ function clampCrop(crop: NormalizedCrop): NormalizedCrop {
 function loadHtmlImage(url: string): Promise<HTMLImageElement> {
   return new Promise((resolve, reject) => {
     const img = new Image()
+    img.crossOrigin = 'anonymous'
     img.onload = () => {
       resolve(img)
     }

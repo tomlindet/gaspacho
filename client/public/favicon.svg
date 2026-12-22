@@ -1,0 +1,54 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 64 64">
+  <!-- Warm cut-paper sticker backing -->
+  <circle cx="32" cy="36" r="27" fill="#faf5e8" />
+  <path
+    d="M32 6 L24 16 L18 14 L22 21 L42 21 L46 14 L40 16 Z"
+    fill="#faf5e8"
+    stroke="#faf5e8"
+    stroke-width="6"
+    stroke-linejoin="round"
+  />
+  <!-- Plump felt-tip vermilion tomato -->
+  <ellipse
+    cx="32"
+    cy="37"
+    rx="23.5"
+    ry="21.5"
+    fill="#df3b2c"
+    stroke="#2b292d"
+    stroke-width="3.5"
+  />
+  <!-- Soft coral sheen -->
+  <path
+    d="M17 31 C18 24, 23 20, 29 20"
+    fill="none"
+    stroke="#ff8b78"
+    stroke-width="3"
+    stroke-linecap="round"
+  />
+  <!-- Meadow marker green tomato leaf crown -->
+  <path
+    d="M32 9 L27.5 16.5 L20 14.5 L24.5 21.5 L32 19 L39.5 21.5 L44 14.5 L36.5 16.5 Z"
+    fill="#4fa444"
+    stroke="#2b292d"
+    stroke-width="3"
+    stroke-linejoin="round"
+  />
+  <!-- Chunky sunlit yellow letter G -->
+  <path
+    d="M42 32.5 C40.5 27.5, 36.5 25, 31.5 25 C24.5 25, 20 30, 20 37.5 C20 45, 24.8 49.5, 32 49.5 C38.5 49.5, 42.8 45.8, 43.2 38.5 L32.5 38.5"
+    fill="none"
+    stroke="#2b292d"
+    stroke-width="9.5"
+    stroke-linecap="round"
+    stroke-linejoin="round"
+  />
+  <path
+    d="M42 32.5 C40.5 27.5, 36.5 25, 31.5 25 C24.5 25, 20 30, 20 37.5 C20 45, 24.8 49.5, 32 49.5 C38.5 49.5, 42.8 45.8, 43.2 38.5 L32.5 38.5"
+    fill="none"
+    stroke="#f5c423"
+    stroke-width="4.8"
+    stroke-linecap="round"
+    stroke-linejoin="round"
+  />
+</svg>

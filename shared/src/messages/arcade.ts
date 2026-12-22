@@ -35,9 +35,22 @@ export const ARCADE_MESSAGES = {
   sessionError: 'Oups, la pièce est coincée ! Réessaie.',
   soundMuted: 'Son coupé',
   soundToggle: 'Son',
+  splashSkipHint: 'Appuie sur Espace ou clique pour passer',
   startPlay: 'Jouer !',
+  story: {
+    boonFairy: '✨ Bénédiction de la Fée !',
+    boonMagician: '🪄 Pouvoir du Magicien !',
+    caveEntered: '💎 Grotte de cristal !',
+    crystalCollected: '💎 Cristal magique trouvé !',
+    exitCave: 'Sortie ↑'
+  },
   swapKeyHint: 'Arme',
   swingKeyHint: 'Taper',
+  teaserClosingMode: 'Soirée 🌙',
+  teaserOpeningMode: 'Début ☀️',
+  teaserReplay: 'Rejouer !',
+  teaserSubtitle: 'Touche les lettres !',
+  teaserTitle: 'Gaspacho — Bientôt !',
   timerLabel: 'Temps restant de la partie',
   title: 'Gaspacho Arcade'
 } as const

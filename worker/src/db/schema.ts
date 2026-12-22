@@ -45,3 +45,14 @@ export const sessions = sqliteTable('sessions', {
   endsAt: integer('ends_at').notNull(),
   endedAt: integer('ended_at')
 })
+
+export const sourcePhotos = sqliteTable('source_photos', {
+  id: text('id').primaryKey(),
+  label: text('label').notNull(),
+  r2Key: text('r2_key').notNull(),
+  widthPx: integer('width_px').notNull(),
+  heightPx: integer('height_px').notNull(),
+  elementsCount: integer('elements_count').notNull().default(0),
+  createdAt: integer('created_at').notNull(),
+  archivedAt: integer('archived_at')
+})

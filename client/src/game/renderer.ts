@@ -8,7 +8,14 @@ import {
   triggerChaos
 } from './chaos.ts'
 import {
+  CAVE_CRYSTAL_X,
+  CAVE_CRYSTAL_Y,
+  CAVE_EXIT_X,
+  CAVE_EXIT_Y,
+  CAVE_HALF_H,
+  CAVE_HALF_W,
   type CritterEntity,
+  type CrystalCaveState,
   type DecorEntity,
   type EnemyEntity,
   type FallingDrop,
@@ -17,9 +24,17 @@ import {
   getPlayerScale,
   type GroundFood,
   type GroundWeapon,
-  type SandboxEventKind
+  type ProjectileEntity,
+  type StoryNpcState
 } from './simulation.ts'
-import { getAssetSprite, getHeroSprite, type SpriteCache } from './sprites.ts'
+import {
+  getAssetSprite,
+  getBiomeGroundSprite,
+  getHeroSprite,
+  getStorySprite,
+  getThrowableSprite,
+  type SpriteCache
+} from './sprites.ts'
 
 export type GameRenderer = {
   resize: () => void
@@ -36,7 +51,16 @@ type DrawableEntry = {
 
 const PAPER_TILE_SIZE = 180
 const BASE_ENTITY_PX = 82
-const RAINBOW_AURA_COLORS = ['#ff595e', '#ffca3a', '#8ac926', '#1982c4', '#9b5de5'] as const
+const INK_HEX = '#2b292d'
+const RAINBOW_AURA_COLORS = [
+  '#df3b2c',
+  '#f28c1b',
+  '#f5c423',
+  '#4fa444',
+  '#29a3d6',
+  '#7e3b8c',
+  '#ec88b2'
+] as const
 
 export function createGameRenderer(canvas: HTMLCanvasElement, sprites: SpriteCache): GameRenderer {
   const ctx = canvas.getContext('2d')
@@ -91,103 +115,163 @@ export function createGameRenderer(canvas: HTMLCanvasElement, sprites: SpriteCac
     const camLeft = sim.cameraX - viewW / 2 + shakeX
     const camTop = sim.cameraY - viewH / 2 + shakeY
 
-    // Base warm paper background.
-    ctx.fillStyle = '#f5eedc'
+    // Base warm sketch paper background (or deep starry Crystal Cave backdrop).
+    ctx.fillStyle = sim.story.location === 'cave' ? '#15122b' : '#faf5e8'
     ctx.fillRect(0, 0, viewW, viewH)
 
     ctx.save()
     ctx.translate(-camLeft, -camTop)
 
-    // Subtle scrolling paper grain texture.
-    if (paperPattern) {
-      ctx.fillStyle = paperPattern
-      const pad = PAPER_TILE_SIZE
-      ctx.fillRect(
-        Math.floor(camLeft / pad) * pad - pad,
-        Math.floor(camTop / pad) * pad - pad,
-        viewW + pad * 2,
-        viewH + pad * 2
-      )
+    if (sim.story.location === 'cave') {
+      drawCrystalCaveInterior(ctx, sim, sprites, camLeft, camTop, viewW, viewH)
+    } else {
+      // Subtle scrolling paper grain texture.
+      if (paperPattern) {
+        ctx.fillStyle = paperPattern
+        const pad = PAPER_TILE_SIZE
+        ctx.fillRect(
+          Math.floor(camLeft / pad) * pad - pad,
+          Math.floor(camTop / pad) * pad - pad,
+          viewW + pad * 2,
+          viewH + pad * 2
+        )
+      }
+
+      // Ground patches from streamed chunks.
+      drawGroundPatches(ctx, sim, sprites)
+
+      // Subtle world grid stitch lines (very faint, like craft graph paper).
+      drawGraphPaperGrid(ctx, camLeft, camTop, viewW, viewH)
     }
-
-    // Ground patches from streamed chunks.
-    drawGroundPatches(ctx, sim, sprites)
-
-    // Subtle world grid stitch lines (very faint, like craft graph paper).
-    drawGraphPaperGrid(ctx, camLeft, camTop, viewW, viewH)
 
     // Collect Y-sorted drawables so the hero walks naturally behind & in front of scenery.
     const drawables: DrawableEntry[] = []
 
-    for (const decor of sim.decors) {
+    if (sim.story.location === 'cave') {
+      if (!sim.story.crystalCave.crystalCollected) {
+        drawables.push({
+          draw: () => {
+            drawCaveCrystal(ctx, sprites, sim.story.crystalCave, sim.elapsedSec)
+          },
+          reason: 'draw-cave-crystal',
+          sortY: CAVE_CRYSTAL_Y,
+          x: CAVE_CRYSTAL_X,
+          y: CAVE_CRYSTAL_Y
+        })
+      }
+    } else {
       drawables.push({
         draw: () => {
-          drawDecor(ctx, sprites, decor, sim.elapsedSec)
+          drawStoryNpc(ctx, sprites, sim.story.fairy, sim.elapsedSec)
         },
-        reason: 'draw-decor',
-        sortY: decor.y,
-        x: decor.x,
-        y: decor.y
+        reason: 'draw-fairy',
+        sortY: sim.story.fairy.y,
+        x: sim.story.fairy.x,
+        y: sim.story.fairy.y
       })
+
+      drawables.push({
+        draw: () => {
+          drawStoryNpc(ctx, sprites, sim.story.magician, sim.elapsedSec)
+        },
+        reason: 'draw-magician',
+        sortY: sim.story.magician.y,
+        x: sim.story.magician.x,
+        y: sim.story.magician.y
+      })
+
+      drawables.push({
+        draw: () => {
+          drawCrystalCaveExterior(ctx, sprites, sim.story.crystalCave, sim.elapsedSec)
+        },
+        reason: 'draw-crystal-cave',
+        sortY: sim.story.crystalCave.y,
+        x: sim.story.crystalCave.x,
+        y: sim.story.crystalCave.y
+      })
+
+      for (const decor of sim.decors) {
+        drawables.push({
+          draw: () => {
+            drawDecor(ctx, sprites, decor, sim.elapsedSec)
+          },
+          reason: 'draw-decor',
+          sortY: decor.y,
+          x: decor.x,
+          y: decor.y
+        })
+      }
+
+      for (const food of sim.foods) {
+        drawables.push({
+          draw: () => {
+            drawFood(ctx, sprites, food)
+          },
+          reason: 'draw-food',
+          sortY: food.y,
+          x: food.x,
+          y: food.y
+        })
+      }
+
+      for (const weapon of sim.weapons) {
+        drawables.push({
+          draw: () => {
+            drawGroundWeapon(ctx, sprites, weapon)
+          },
+          reason: 'draw-weapon',
+          sortY: weapon.y,
+          x: weapon.x,
+          y: weapon.y
+        })
+      }
+
+      for (const enemy of sim.enemies) {
+        drawables.push({
+          draw: () => {
+            drawEnemy(ctx, sprites, enemy, drawSpriteTinted)
+          },
+          reason: 'draw-enemy',
+          sortY: enemy.y,
+          x: enemy.x,
+          y: enemy.y
+        })
+      }
+
+      for (const critter of sim.critters) {
+        drawables.push({
+          draw: () => {
+            drawCritter(ctx, sprites, critter)
+          },
+          reason: 'draw-critter',
+          sortY: critter.y,
+          x: critter.x,
+          y: critter.y
+        })
+      }
+
+      for (const drop of sim.fallingDrops) {
+        drawables.push({
+          draw: () => {
+            drawFallingDrop(ctx, sprites, drop)
+          },
+          reason: 'draw-drop',
+          sortY: drop.y,
+          x: drop.x,
+          y: drop.y
+        })
+      }
     }
 
-    for (const food of sim.foods) {
+    for (const proj of sim.projectiles) {
       drawables.push({
         draw: () => {
-          drawFood(ctx, sprites, food)
+          drawProjectile(ctx, sprites, proj)
         },
-        reason: 'draw-food',
-        sortY: food.y,
-        x: food.x,
-        y: food.y
-      })
-    }
-
-    for (const weapon of sim.weapons) {
-      drawables.push({
-        draw: () => {
-          drawGroundWeapon(ctx, sprites, weapon)
-        },
-        reason: 'draw-weapon',
-        sortY: weapon.y,
-        x: weapon.x,
-        y: weapon.y
-      })
-    }
-
-    for (const enemy of sim.enemies) {
-      drawables.push({
-        draw: () => {
-          drawEnemy(ctx, sprites, enemy, drawSpriteTinted)
-        },
-        reason: 'draw-enemy',
-        sortY: enemy.y,
-        x: enemy.x,
-        y: enemy.y
-      })
-    }
-
-    for (const critter of sim.critters) {
-      drawables.push({
-        draw: () => {
-          drawCritter(ctx, sprites, critter)
-        },
-        reason: 'draw-critter',
-        sortY: critter.y,
-        x: critter.x,
-        y: critter.y
-      })
-    }
-
-    for (const drop of sim.fallingDrops) {
-      drawables.push({
-        draw: () => {
-          drawFallingDrop(ctx, sprites, drop)
-        },
-        reason: 'draw-drop',
-        sortY: drop.y,
-        x: drop.x,
-        y: drop.y
+        reason: 'draw-projectile',
+        sortY: proj.y + 18,
+        x: proj.x,
+        y: proj.y
       })
     }
 
@@ -250,19 +334,12 @@ function drawGroundPatches(
       if (patch.assetId) {
         const sprite = getAssetSprite(sprites, patch.assetId, 'ground', i)
         ctx.save()
-        ctx.globalAlpha = 0.65
+        ctx.globalAlpha = 0.68
         ctx.drawImage(sprite, patch.x, patch.y, patch.w, patch.h)
         ctx.restore()
       } else {
-        ctx.save()
-        ctx.fillStyle = patch.tint
-        ctx.beginPath()
-        ctx.roundRect(patch.x, patch.y, patch.w, patch.h, 36)
-        ctx.fill()
-        ctx.strokeStyle = 'rgba(130, 120, 96, 0.16)'
-        ctx.lineWidth = 2
-        ctx.stroke()
-        ctx.restore()
+        const sprite = getBiomeGroundSprite(sprites, chunk.biome, i, patch.tint)
+        ctx.drawImage(sprite, patch.x, patch.y, patch.w, patch.h)
       }
     }
   }
@@ -502,11 +579,11 @@ function drawPlayer(
   drawTinted(ctx, heroSprite, size, size, p.hitFlashSec > 0)
   ctx.restore()
 
-  // Draw equipped weapon floating beside the hero & swinging in a chunky cartoon arc!
+  // Draw equipped weapon floating beside the hero (melee swing arc OR shooting recoil!).
   if (p.weapon) {
     const weaponSprite = getAssetSprite(sprites, p.weapon.assetId, 'weapon', p.weapon.variantIndex)
     const wSize = 58 * scale
-    if (p.swingTimerSec > 0) {
+    if (p.swingTimerSec > 0 && p.weapon.kind === 'blunt') {
       const progress = 1 - p.swingTimerSec / 0.24
       const sweepOffset = -1.25 + progress * 2.5
       const drawAngle = p.swingAngle + sweepOffset
@@ -515,14 +592,19 @@ function drawPlayer(
       // Cartoon swoosh arc!
       ctx.save()
       ctx.translate(p.x, p.y - 26 * scale - p.hopHeight)
-      ctx.strokeStyle = 'rgba(255, 253, 240, 0.85)'
+      ctx.strokeStyle = p.hasMagicianBoon
+        ? 'rgba(186, 148, 255, 0.88)'
+        : 'rgba(255, 253, 240, 0.85)'
       ctx.lineWidth = 14 * (1 - progress * 0.5)
       ctx.lineCap = 'round'
       ctx.beginPath()
       ctx.arc(
         0,
         0,
-        p.weapon.reachPx * 0.82 * (p.foodEffect === 'giant' ? 1.2 : 1),
+        p.weapon.reachPx *
+          0.82 *
+          (p.foodEffect === 'giant' ? 1.2 : 1) *
+          (p.hasMagicianBoon ? 1.2 : 1),
         p.swingAngle - 1.1,
         drawAngle
       )
@@ -538,13 +620,14 @@ function drawPlayer(
       ctx.drawImage(weaponSprite, -wSize / 2, -wSize * 0.8, wSize, wSize)
       ctx.restore()
     } else {
+      const recoil = p.swingTimerSec > 0 && p.weapon.kind === 'shooting' ? -10 * scale : 0
       ctx.save()
       ctx.translate(
-        p.x + p.facingX * size * 0.44,
+        p.x + p.facingX * (size * 0.44 + recoil),
         p.y - p.hopHeight - size * 0.28 + Math.sin(sim.elapsedSec * 4) * 3
       )
       ctx.scale(p.facingX, 1)
-      ctx.rotate(0.22 + walkTilt * 0.8)
+      ctx.rotate((p.weapon.kind === 'shooting' ? -0.06 : 0.22) + walkTilt * 0.8)
       ctx.drawImage(weaponSprite, -wSize / 2, -wSize * 0.72, wSize, wSize)
       ctx.restore()
     }
@@ -647,10 +730,23 @@ function drawScreenHud(
 ): void {
   const p = sim.player
 
-  // Active food power badge (top-left, icon + draining ring).
+  // Active food power badge + permanent Fairy / Magician / Crystal boon icons (top-left).
+  let badgeX = 44
   if (p.foodEffect) {
     const ratio = Math.max(0, p.foodEffectTimerSec / p.foodEffectDurationSec)
-    drawPowerBadge(ctx, 44, 44, p.foodEffect, ratio)
+    drawPowerBadge(ctx, badgeX, 44, p.foodEffect, ratio)
+    badgeX += 64
+  }
+  if (p.hasFairyBoon) {
+    drawPermanentBoonBadge(ctx, badgeX, 44, '🧚', '#ff85b3')
+    badgeX += 56
+  }
+  if (p.hasMagicianBoon) {
+    drawPermanentBoonBadge(ctx, badgeX, 44, '🪄', '#9775fa')
+    badgeX += 56
+  }
+  if (p.hasCrystal) {
+    drawPermanentBoonBadge(ctx, badgeX, 44, '💎', '#3bc9db')
   }
 
   // Equipped weapon mini-sticker (bottom-left).
@@ -671,16 +767,227 @@ function drawScreenHud(
   // Compact visual keycap hints (bottom-right, icon-first).
   drawKeyHints(ctx, viewW, viewH)
 
-  // Playful sandbox event banner (top-center under timer bar).
+  // Playful sandbox or story event banner (top-center under timer bar).
   if (sim.activeEvent) {
     drawEventBanner(
       ctx,
       viewW,
-      sim.activeEvent.kind,
+      sim.activeEvent.icon,
       sim.activeEvent.label,
       sim.activeEvent.remainingSec
     )
   }
+}
+
+function drawPermanentBoonBadge(
+  ctx: CanvasRenderingContext2D,
+  cx: number,
+  cy: number,
+  emoji: string,
+  ringColor: string
+): void {
+  ctx.save()
+  ctx.fillStyle = '#fffdf7'
+  ctx.strokeStyle = '#221f1a'
+  ctx.lineWidth = 3
+  ctx.beginPath()
+  ctx.arc(cx, cy, 24, 0, Math.PI * 2)
+  ctx.fill()
+  ctx.stroke()
+
+  ctx.strokeStyle = ringColor
+  ctx.lineWidth = 4
+  ctx.beginPath()
+  ctx.arc(cx, cy, 19, 0, Math.PI * 2)
+  ctx.stroke()
+
+  ctx.font = '20px system-ui, sans-serif'
+  ctx.textAlign = 'center'
+  ctx.textBaseline = 'middle'
+  ctx.fillText(emoji, cx, cy + 1)
+  ctx.restore()
+}
+
+function drawProjectile(
+  ctx: CanvasRenderingContext2D,
+  sprites: SpriteCache,
+  proj: ProjectileEntity
+): void {
+  const sprite = getThrowableSprite(sprites, proj.assetId, proj.variantIndex)
+  const size = proj.isDud ? 26 : proj.powerCharged ? 42 : 34
+  drawShadow(ctx, proj.x, proj.y + 16, size * 0.32)
+  ctx.save()
+  ctx.translate(proj.x, proj.y)
+  ctx.rotate(proj.spinAngle)
+  ctx.drawImage(sprite, -size / 2, -size / 2, size, size)
+  ctx.restore()
+}
+
+function drawStoryNpc(
+  ctx: CanvasRenderingContext2D,
+  sprites: SpriteCache,
+  npc: StoryNpcState,
+  elapsedSec: number
+): void {
+  const sprite = getStorySprite(sprites, npc.assetId, npc.role)
+  const size = 104
+  const bob = Math.sin(npc.bobPhase) * (npc.role === 'fairy' ? 12 : 5)
+  const glowColor = npc.role === 'fairy' ? 'rgba(255, 133, 179, 0.32)' : 'rgba(151, 117, 250, 0.32)'
+
+  ctx.save()
+  ctx.fillStyle = glowColor
+  const pulse = 1 + Math.sin(elapsedSec * 4 + npc.bobPhase) * 0.1
+  ctx.beginPath()
+  ctx.ellipse(npc.x, npc.y, 52 * pulse, 22 * pulse, 0, 0, Math.PI * 2)
+  ctx.fill()
+  ctx.restore()
+
+  drawShadow(ctx, npc.x, npc.y, 34)
+  ctx.save()
+  ctx.translate(npc.x, npc.y - 12 + bob)
+  ctx.rotate(Math.sin(npc.bobPhase * 0.6) * 0.06)
+  ctx.drawImage(sprite, -size / 2, -size, size, size)
+  ctx.restore()
+
+  if (!npc.boonGranted) {
+    drawStarShape(
+      ctx,
+      npc.x,
+      npc.y - size - 16 + Math.sin(elapsedSec * 5) * 6,
+      11,
+      npc.role === 'fairy' ? '#ff85b3' : '#ffd43b'
+    )
+  }
+}
+
+function drawCrystalCaveExterior(
+  ctx: CanvasRenderingContext2D,
+  sprites: SpriteCache,
+  cave: CrystalCaveState,
+  elapsedSec: number
+): void {
+  const sprite = getStorySprite(sprites, cave.assetId, 'crystal_cave')
+  const size = 248
+  const pulse = 0.65 + 0.35 * Math.sin(elapsedSec * 3.5)
+
+  ctx.save()
+  ctx.fillStyle = `rgba(59, 201, 219, ${(0.28 * pulse).toFixed(3)})`
+  ctx.beginPath()
+  ctx.ellipse(cave.x, cave.y + 8, 92, 34, 0, 0, Math.PI * 2)
+  ctx.fill()
+  ctx.strokeStyle = '#3bc9db'
+  ctx.lineWidth = 3.5
+  ctx.setLineDash([8, 6])
+  ctx.beginPath()
+  ctx.ellipse(cave.x, cave.y + 6, 48, 20, 0, 0, Math.PI * 2)
+  ctx.stroke()
+  ctx.restore()
+
+  drawShadow(ctx, cave.x, cave.y + 4, 108)
+  ctx.save()
+  ctx.translate(cave.x, cave.y + 12)
+  ctx.drawImage(sprite, -size / 2, -size * 0.92, size, size)
+  ctx.restore()
+}
+
+function drawCrystalCaveInterior(
+  ctx: CanvasRenderingContext2D,
+  sim: GameSimulation,
+  _sprites: SpriteCache,
+  camLeft: number,
+  camTop: number,
+  viewW: number,
+  viewH: number
+): void {
+  ctx.fillStyle = '#15122b'
+  ctx.fillRect(camLeft - 32, camTop - 32, viewW + 64, viewH + 64)
+
+  const floorGrad = ctx.createRadialGradient(0, -20, 30, 0, 0, CAVE_HALF_W * 1.15)
+  floorGrad.addColorStop(0, '#32265c')
+  floorGrad.addColorStop(1, '#1d163b')
+  ctx.fillStyle = floorGrad
+  ctx.strokeStyle = '#1f8a7b'
+  ctx.lineWidth = 7
+  ctx.beginPath()
+  ctx.roundRect(-CAVE_HALF_W, -CAVE_HALF_H, CAVE_HALF_W * 2, CAVE_HALF_H * 2, 56)
+  ctx.fill()
+  ctx.stroke()
+
+  // Rainbow polka-dot crystal gems echoing Gaspard's hand-drawn Crystal Cave (doc/art.md).
+  for (let i = 0; i < 18; i++) {
+    const angle = (Math.PI * 2 * i) / 18
+    const ringFactor = i % 2 === 0 ? 0.92 : 0.78
+    const rx = Math.cos(angle) * (CAVE_HALF_W * ringFactor)
+    const ry = Math.sin(angle) * (CAVE_HALF_H * ringFactor)
+    if (ry > CAVE_HALF_H - 64 && Math.abs(rx) < 100) continue
+    const twinkle = 0.55 + 0.45 * Math.sin(sim.elapsedSec * 3.2 + i * 0.9)
+    const gemColor = RAINBOW_AURA_COLORS[i % RAINBOW_AURA_COLORS.length] ?? '#29a3d6'
+    ctx.save()
+    ctx.globalAlpha = twinkle
+    ctx.fillStyle = gemColor
+    ctx.beginPath()
+    ctx.ellipse(rx, ry, 8, 12, angle + 0.4, 0, Math.PI * 2)
+    ctx.fill()
+    ctx.restore()
+  }
+
+  ctx.save()
+  ctx.fillStyle = 'rgba(41, 163, 214, 0.24)'
+  ctx.beginPath()
+  ctx.ellipse(CAVE_CRYSTAL_X, CAVE_CRYSTAL_Y + 8, 62, 26, 0, 0, Math.PI * 2)
+  ctx.fill()
+  ctx.strokeStyle = '#29a3d6'
+  ctx.lineWidth = 3.5
+  ctx.stroke()
+  ctx.restore()
+
+  ctx.save()
+  const exitPulse = 0.75 + 0.25 * Math.sin(sim.elapsedSec * 4)
+  ctx.fillStyle = `rgba(245, 196, 35, ${(0.34 * exitPulse).toFixed(3)})`
+  ctx.strokeStyle = '#f5c423'
+  ctx.lineWidth = 4
+  ctx.beginPath()
+  ctx.ellipse(CAVE_EXIT_X, CAVE_EXIT_Y, 64, 24, 0, 0, Math.PI * 2)
+  ctx.fill()
+  ctx.stroke()
+
+  ctx.fillStyle = '#fffdf7'
+  ctx.font = '800 15px system-ui, sans-serif'
+  ctx.textAlign = 'center'
+  ctx.textBaseline = 'middle'
+  ctx.fillText(FR.arcade.story.exitCave, CAVE_EXIT_X, CAVE_EXIT_Y)
+  ctx.restore()
+}
+
+function drawCaveCrystal(
+  ctx: CanvasRenderingContext2D,
+  sprites: SpriteCache,
+  cave: CrystalCaveState,
+  elapsedSec: number
+): void {
+  const sprite = getStorySprite(sprites, cave.crystalAssetId, 'crystal')
+  const bob = Math.sin(cave.crystalBobPhase) * 10
+  const size = 96
+
+  ctx.save()
+  ctx.fillStyle = 'rgba(102, 217, 232, 0.35)'
+  ctx.beginPath()
+  ctx.arc(
+    CAVE_CRYSTAL_X,
+    CAVE_CRYSTAL_Y - 40 + bob,
+    56 + Math.sin(elapsedSec * 5) * 6,
+    0,
+    Math.PI * 2
+  )
+  ctx.fill()
+  ctx.restore()
+
+  drawShadow(ctx, CAVE_CRYSTAL_X, CAVE_CRYSTAL_Y + 6, 30)
+  ctx.save()
+  ctx.translate(CAVE_CRYSTAL_X, CAVE_CRYSTAL_Y - 12 + bob)
+  ctx.rotate(Math.sin(cave.crystalBobPhase * 0.7) * 0.08)
+  ctx.drawImage(sprite, -size / 2, -size, size, size)
+  ctx.restore()
 }
 
 function drawPowerBadge(
@@ -691,11 +998,11 @@ function drawPowerBadge(
   ratio: number
 ): void {
   const colors: Record<FoodEffect, string> = {
-    bouncy: '#69db7c',
-    giant: '#ff8787',
-    rainbow: '#da77f2',
-    tiny: '#74c0fc',
-    turbo: '#ffd43b'
+    bouncy: '#4fa444',
+    giant: '#df3b2c',
+    rainbow: '#7e3b8c',
+    tiny: '#29a3d6',
+    turbo: '#f5c423'
   }
   const icons: Record<FoodEffect, string> = {
     bouncy: '⤒',
@@ -707,7 +1014,7 @@ function drawPowerBadge(
 
   ctx.save()
   ctx.fillStyle = '#fffdf7'
-  ctx.strokeStyle = '#221f1a'
+  ctx.strokeStyle = INK_HEX
   ctx.lineWidth = 3
   ctx.beginPath()
   ctx.arc(cx, cy, 28, 0, Math.PI * 2)
@@ -720,7 +1027,7 @@ function drawPowerBadge(
   ctx.arc(cx, cy, 22, -Math.PI / 2, -Math.PI / 2 + Math.PI * 2 * ratio)
   ctx.stroke()
 
-  ctx.fillStyle = '#221f1a'
+  ctx.fillStyle = INK_HEX
   ctx.font = 'bold 20px system-ui, sans-serif'
   ctx.textAlign = 'center'
   ctx.textBaseline = 'middle'
@@ -731,12 +1038,10 @@ function drawPowerBadge(
 function drawEventBanner(
   ctx: CanvasRenderingContext2D,
   viewW: number,
-  kind: SandboxEventKind,
+  icon: string,
   label: string,
   remainingSec: number
 ): void {
-  const icon =
-    kind === 'foodRain' ? '🍩' : kind === 'megaMonster' ? '👾' : kind === 'weaponPile' ? '🎁' : '🐾'
   const fade = Math.min(1, remainingSec / 0.6)
   ctx.save()
   ctx.globalAlpha = fade

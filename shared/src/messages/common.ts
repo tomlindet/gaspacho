@@ -1,5 +1,12 @@
 // Shared French labels and common UI copy used across arcade, scanner, and admin views.
-import type { AssetCategory, FoodEffect } from '../constants.ts'
+import type {
+  AssetCategory,
+  DecorAmountHint,
+  DecorScaleHint,
+  FoodEffect,
+  StoryRole,
+  WeaponKind
+} from '../constants.ts'
 
 export const ASSET_CATEGORY_LABELS: Record<AssetCategory, string> = {
   character: 'Personnage',
@@ -7,7 +14,21 @@ export const ASSET_CATEGORY_LABELS: Record<AssetCategory, string> = {
   enemy: 'Monstre',
   food: 'Nourriture',
   ground: 'Sol',
+  letter: 'Lettre',
+  story: 'Histoire',
   weapon: 'Arme'
+}
+
+export const DECOR_SCALE_LABELS: Record<DecorScaleHint, string> = {
+  large: 'Grand',
+  medium: 'Moyen',
+  small: 'Petit'
+}
+
+export const DECOR_AMOUNT_LABELS: Record<DecorAmountHint, string> = {
+  few: 'Quelques-uns',
+  lots: 'Beaucoup',
+  unique: 'Unique'
 }
 
 export const FOOD_EFFECT_LABELS: Record<FoodEffect, string> = {
@@ -16,6 +37,21 @@ export const FOOD_EFFECT_LABELS: Record<FoodEffect, string> = {
   rainbow: 'Traînée arc-en-ciel',
   tiny: 'Mode mini',
   turbo: 'Turbo fusée'
+}
+
+export const WEAPON_KIND_LABELS: Record<WeaponKind, string> = {
+  blunt: 'Corps à corps',
+  shooting: 'Tir (munitions infinies)',
+  throwable: 'Projectile (munitions)'
+}
+
+export const STORY_ROLE_LABELS: Record<StoryRole, string> = {
+  arcade_coin: 'Pièce d’arcade',
+  crystal: 'Cristal',
+  crystal_cave: 'Grotte de cristal',
+  fairy: 'Fée',
+  magician: 'Magicien',
+  splash_tomato: 'Tomate du générique'
 }
 
 export const COMMON_MESSAGES = {

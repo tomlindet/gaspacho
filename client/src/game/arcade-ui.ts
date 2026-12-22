@@ -18,7 +18,8 @@ export type ArcadeLaunchPayload = {
 }
 
 export type ArcadeUiController = {
-  openHome: () => Promise<void>
+  openHome: (opts?: { keepHidden?: boolean }) => Promise<void>
+  reveal: () => void
   showFarewell: (hero: HeroOption, sprites: SpriteCache) => void
   hide: () => void
   refreshAssetsCallback: (assets: Asset[]) => void
@@ -76,9 +77,12 @@ export function createArcadeUi(options: {
     return screenSeq
   }
 
-  async function openHome(): Promise<void> {
+  async function openHome(opts?: { keepHidden?: boolean }): Promise<void> {
     clearFarewellTimer()
-    container.hidden = false
+    container.classList.remove('is-farewell-mode')
+    if (!opts?.keepHidden) {
+      container.hidden = false
+    }
     const seq = setScreen({ phase: 'loading' })
     render()
 
@@ -97,6 +101,11 @@ export function createArcadeUi(options: {
       setScreen({ errorText: FR.arcade.loadError, phase: 'players' })
     }
     render()
+  }
+
+  function reveal(): void {
+    container.classList.remove('is-farewell-mode')
+    container.hidden = false
   }
 
   function selectPlayer(player: Player): void {
@@ -202,16 +211,18 @@ export function createArcadeUi(options: {
 
   function showFarewell(hero: HeroOption): void {
     clearFarewellTimer()
+    container.classList.add('is-farewell-mode')
     container.hidden = false
     setScreen({ hero, phase: 'farewell' })
     render()
     farewellTimeoutId = window.setTimeout(() => {
       options.onReturnToArcade()
-    }, 6500)
+    }, 14_000)
   }
 
   function hide(): void {
     clearFarewellTimer()
+    container.classList.remove('is-farewell-mode')
     container.hidden = true
   }
 
@@ -250,6 +261,23 @@ export function createArcadeUi(options: {
     return bar
   }
 
+  function getCustomCoinUrl(): string | null {
+    let best: Asset | null = null
+    for (const asset of assets) {
+      if (
+        asset.deletedAt !== null ||
+        asset.category !== 'story' ||
+        asset.meta.storyRole !== 'arcade_coin'
+      ) {
+        continue
+      }
+      if (!best || asset.createdAt >= best.createdAt) {
+        best = asset
+      }
+    }
+    return best?.spriteUrl ?? null
+  }
+
   function renderCoinStack(coins: number): HTMLElement {
     const wrap = document.createElement('div')
     wrap.className = 'coin-stack'
@@ -263,12 +291,22 @@ export function createArcadeUi(options: {
       empty.textContent = '🫙'
       wrap.append(empty)
     } else {
+      const customCoinUrl = getCustomCoinUrl()
       for (let i = 0; i < shown; i++) {
-        const coin = document.createElement('span')
-        coin.className = 'gold-coin'
-        coin.style.animationDelay = `${String(i * 60)}ms`
-        coin.textContent = '★'
-        wrap.append(coin)
+        if (customCoinUrl) {
+          const img = document.createElement('img')
+          img.className = 'gold-coin-sprite'
+          img.src = customCoinUrl
+          img.alt = ''
+          img.style.animationDelay = `${String(i * 60)}ms`
+          wrap.append(img)
+        } else {
+          const coin = document.createElement('span')
+          coin.className = 'gold-coin'
+          coin.style.animationDelay = `${String(i * 60)}ms`
+          coin.textContent = '★'
+          wrap.append(coin)
+        }
       }
       if (coins > shown) {
         const more = document.createElement('span')
@@ -407,7 +445,18 @@ export function createArcadeUi(options: {
         coinBtn.type = 'button'
         coinBtn.className = 'big-arcade-btn is-gold is-pulsing'
         coinBtn.disabled = screen.busy
-        coinBtn.textContent = `🪙 ${FR.arcade.insertCoin}`
+        const customCoinUrl = getCustomCoinUrl()
+        if (customCoinUrl) {
+          const icon = document.createElement('img')
+          icon.className = 'big-arcade-btn-icon'
+          icon.src = customCoinUrl
+          icon.alt = ''
+          const text = document.createElement('span')
+          text.textContent = FR.arcade.insertCoin
+          coinBtn.append(icon, text)
+        } else {
+          coinBtn.textContent = `🪙 ${FR.arcade.insertCoin}`
+        }
         coinBtn.addEventListener('click', () => {
           void handleStartOrResume()
         })
@@ -511,6 +560,7 @@ export function createArcadeUi(options: {
     hide,
     openHome,
     refreshAssetsCallback,
+    reveal,
     showFarewell
   }
 }

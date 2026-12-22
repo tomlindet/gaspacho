@@ -15,9 +15,22 @@
   align-items: center;
   justify-content: space-between;
   gap: 12px;
-  padding: 16px 20px;
-  background: var(--paper-card);
-  border: 2px solid var(--ink);
+  padding: 20px 20px 16px;
+  background-color: var(--paper-card);
+  background-image: linear-gradient(
+    90deg,
+    var(--accent-red) 0% 14%,
+    var(--accent-orange) 14% 28%,
+    var(--accent-gold) 28% 43%,
+    var(--accent-green) 43% 57%,
+    var(--accent-blue) 57% 72%,
+    var(--accent-purple) 72% 86%,
+    var(--accent-pink) 86% 100%
+  );
+  background-size: 100% 7px;
+  background-repeat: no-repeat;
+  background-position: top center;
+  border: 2.5px solid var(--ink);
   border-radius: 18px;
   box-shadow: 0 4px 0 var(--border);
 }
@@ -85,19 +98,19 @@
 }
 
 .admin-btn-primary:hover:not(:disabled) {
-  background: #ffc826;
+  background: #ffcf33;
 }
 
 .admin-btn-danger {
-  background: #fff5f5;
+  background: #fff3f2;
   border-color: var(--accent-red);
-  color: #9b2c2c;
-  box-shadow: 0 2px 0 #c53030;
+  color: #8f2219;
+  box-shadow: 0 2px 0 var(--accent-red);
 }
 
 .admin-btn-danger:hover:not(:disabled) {
-  background: #fed7d7;
-  box-shadow: 0 3px 0 #c53030;
+  background: #ffd8d4;
+  box-shadow: 0 3px 0 var(--accent-red);
 }
 
 .admin-btn-ghost {
@@ -409,27 +422,34 @@
   gap: 10px;
   padding: 10px 14px;
   border-radius: 14px;
-  background: #fff8db;
-  border: 2px solid #d69e2e;
+  background: #fff7cf;
+  border: 2px solid var(--accent-orange);
 }
 
 .admin-coin-count-wrap {
   display: flex;
-  align-items: baseline;
+  align-items: center;
   gap: 6px;
+}
+
+.admin-coin-sprite {
+  width: 30px;
+  height: 30px;
+  object-fit: contain;
+  flex-shrink: 0;
 }
 
 .admin-coin-count {
   font-size: 1.9rem;
   font-weight: 900;
   line-height: 1;
-  color: #975a16;
+  color: var(--accent-wood);
 }
 
 .admin-coin-label {
   font-size: 0.85rem;
   font-weight: 700;
-  color: #975a16;
+  color: var(--accent-wood);
 }
 
 .admin-coin-actions {

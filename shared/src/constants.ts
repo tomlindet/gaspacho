@@ -6,7 +6,10 @@ export const SESSION_MINUTES_DEFAULT = 12
 
 export const UPLOAD_BYTES_MAX = 10 * 1024 * 1024
 export const SPRITE_DIM_PX_MAX = 512
+export const SOURCE_PHOTO_DIM_PX_MAX = 4096
 export const ASSETS_PER_PAGE_MAX = 200
+export const SOURCE_PHOTOS_PER_PAGE_MAX = 200
+export const BATCH_UPLOAD_FILES_MAX = 100
 export const COINS_GRANT_MAX = 50
 
 export const DT_SECONDS_MAX = 0.05
@@ -15,10 +18,42 @@ export const TILE_SIZE_PX = 64
 export const CHUNK_SIZE_PX = CHUNK_TILES * TILE_SIZE_PX
 export const PLAYERS_PER_ROOM_MAX = 4
 
-export const ASSET_CATEGORIES = ['character', 'enemy', 'weapon', 'food', 'decor', 'ground'] as const
+export const ASSET_CATEGORIES = [
+  'character',
+  'enemy',
+  'weapon',
+  'food',
+  'decor',
+  'ground',
+  'letter',
+  'story'
+] as const
 
 export type AssetCategory = (typeof ASSET_CATEGORIES)[number]
 
 export const FOOD_EFFECTS = ['giant', 'turbo', 'rainbow', 'bouncy', 'tiny'] as const
 
 export type FoodEffect = (typeof FOOD_EFFECTS)[number]
+
+export const WEAPON_KINDS = ['blunt', 'throwable', 'shooting'] as const
+
+export type WeaponKind = (typeof WEAPON_KINDS)[number]
+
+export const STORY_ROLES = [
+  'fairy',
+  'magician',
+  'crystal_cave',
+  'crystal',
+  'splash_tomato',
+  'arcade_coin'
+] as const
+
+export type StoryRole = (typeof STORY_ROLES)[number]
+
+export const DECOR_SCALE_HINTS = ['small', 'medium', 'large'] as const
+
+export type DecorScaleHint = (typeof DECOR_SCALE_HINTS)[number]
+
+export const DECOR_AMOUNT_HINTS = ['unique', 'few', 'lots'] as const
+
+export type DecorAmountHint = (typeof DECOR_AMOUNT_HINTS)[number]

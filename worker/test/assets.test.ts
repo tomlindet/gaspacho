@@ -1,6 +1,6 @@
 // Tests for asset upload, R2 backup persistence, soft-delete, and /media streaming.
-import { type Asset, assetSchema, UPLOAD_BYTES_MAX } from '@gaspacho/shared'
-import { readFileSync } from 'node:fs'
+import { type Asset, assetSchema, sourcePhotoSchema, UPLOAD_BYTES_MAX } from '@gaspacho/shared'
+import { readdirSync, readFileSync } from 'node:fs'
 import { resolve } from 'node:path'
 import { DatabaseSync, type SQLInputValue } from 'node:sqlite'
 import { describe, expect, it } from 'vitest'
@@ -10,13 +10,16 @@ import type { WorkerBindings } from '../src/env.ts'
 
 import { app } from '../src/index.ts'
 
-const MIGRATION_SQL = readFileSync(
-  resolve(import.meta.dirname, '../migrations/0000_init_gaspacho.sql'),
-  'utf8'
-)
+const MIGRATIONS_DIR = resolve(import.meta.dirname, '../migrations')
+const MIGRATION_FILES = readdirSync(MIGRATIONS_DIR)
+  .filter((name) => name.endsWith('.sql'))
+  .sort()
+  .map((name) => readFileSync(resolve(MIGRATIONS_DIR, name), 'utf8'))
 
 const assetResponseSchema = z.object({ asset: assetSchema })
 const assetsResponseSchema = z.object({ assets: z.array(assetSchema) })
+const sourcePhotoResponseSchema = z.object({ photo: sourcePhotoSchema })
+const sourcePhotosResponseSchema = z.object({ photos: z.array(sourcePhotoSchema) })
 
 type StoredR2Object = {
   bytes: Uint8Array
@@ -34,10 +37,12 @@ const TEST_ADMIN_PASSCODE = 'gaspacho-test-pin'
 
 function createTestEnv(): TestEnv {
   const sqlite = new DatabaseSync(':memory:')
-  for (const statement of MIGRATION_SQL.split('--> statement-breakpoint')) {
-    const trimmed = statement.trim()
-    if (trimmed.length > 0) {
-      sqlite.exec(trimmed)
+  for (const sql of MIGRATION_FILES) {
+    for (const statement of sql.split('--> statement-breakpoint')) {
+      const trimmed = statement.trim()
+      if (trimmed.length > 0) {
+        sqlite.exec(trimmed)
+      }
     }
   }
 
@@ -517,5 +522,150 @@ describe('asset routes', () => {
       const response = await app.request(path, undefined, env.bindings)
       expect([400, 404]).toContain(response.status)
     }
+  })
+
+  it('fetches an individual admin asset and replaces its sprite while keeping raw backup intact', async () => {
+    const env = createTestEnv()
+    const adminCookie = await loginAsAdmin(env)
+    const original = await uploadSampleAsset(env, adminCookie)
+
+    const getRes = await app.request(
+      `/api/admin/assets/${original.id}`,
+      { headers: { cookie: adminCookie } },
+      env.bindings
+    )
+    expect(getRes.status).toBe(200)
+    expect(assetResponseSchema.parse(await getRes.json()).asset.id).toBe(original.id)
+
+    const updatedForm = new FormData()
+    updatedForm.set(
+      'sprite',
+      new File([new Uint8Array([7, 7, 7, 7])], 'v2.png', { type: 'image/png' })
+    )
+    updatedForm.set('widthPx', '200')
+    updatedForm.set('heightPx', '180')
+    updatedForm.set('name', 'Super Dragon V2')
+
+    const putRes = await app.request(
+      `/api/admin/assets/${original.id}/sprite`,
+      {
+        method: 'PUT',
+        headers: { cookie: adminCookie },
+        body: updatedForm
+      },
+      env.bindings
+    )
+    expect(putRes.status).toBe(200)
+    const { asset: updated } = assetResponseSchema.parse(await putRes.json())
+    expect(updated.rawUrl).toBe(original.rawUrl)
+    expect(updated.spriteUrl).not.toBe(original.spriteUrl)
+    expect(updated.spriteUrl.startsWith(`/media/sprites/${original.id}-`)).toBe(true)
+    expect(updated.widthPx).toBe(200)
+    expect(updated.heightPx).toBe(180)
+    expect(updated.name).toBe('Super Dragon V2')
+
+    // Original raw photo stays accessible, and the new sprite streams with immutable headers.
+    const rawRes = await app.request(original.rawUrl, undefined, env.bindings)
+    expect(rawRes.status).toBe(200)
+    const newSpriteRes = await app.request(updated.spriteUrl, undefined, env.bindings)
+    expect(newSpriteRes.status).toBe(200)
+    expect(newSpriteRes.headers.get('content-type')).toBe('image/png')
+    expect(new Uint8Array(await newSpriteRes.arrayBuffer())).toEqual(new Uint8Array([7, 7, 7, 7]))
+  })
+
+  it('uploads batch source photos, tracks elements cut from them, streams /media/sheets/*, and soft-archives safely', async () => {
+    const env = createTestEnv()
+    const unauthRes = await app.request('/api/admin/source-photos', undefined, env.bindings)
+    expect(unauthRes.status).toBe(401)
+
+    const adminCookie = await loginAsAdmin(env)
+    const formData = new FormData()
+    formData.set(
+      'photo',
+      new File([new Uint8Array([11, 22, 33, 44])], 'feuille-01.jpg', { type: 'image/jpeg' })
+    )
+    formData.set('label', 'Feuille 1')
+    formData.set('widthPx', '1600')
+    formData.set('heightPx', '1200')
+
+    const uploadRes = await app.request(
+      '/api/admin/source-photos',
+      { body: formData, headers: { cookie: adminCookie }, method: 'POST' },
+      env.bindings
+    )
+    expect(uploadRes.status).toBe(201)
+    const { photo } = sourcePhotoResponseSchema.parse(await uploadRes.json())
+    expect(photo.label).toBe('Feuille 1')
+    expect(photo.elementsCount).toBe(0)
+    expect(photo.archivedAt).toBeNull()
+    expect(photo.url).toBe(`/media/sheets/${photo.id}.jpg`)
+
+    // Stream the sheet photo back through /media/sheets/*.
+    const mediaRes = await app.request(photo.url, undefined, env.bindings)
+    expect(mediaRes.status).toBe(200)
+    expect(mediaRes.headers.get('content-type')).toBe('image/jpeg')
+    expect(new Uint8Array(await mediaRes.arrayBuffer())).toEqual(new Uint8Array([11, 22, 33, 44]))
+
+    // Creating an asset with sourcePhotoId increments elementsCount.
+    const assetForm = buildUploadForm({
+      category: 'decor',
+      metaJson: JSON.stringify({ decorAmount: 'lots', decorScale: 'small', solid: false }),
+      name: 'Petite fleur'
+    })
+    assetForm.set('sourcePhotoId', photo.id)
+    const assetRes = await app.request(
+      '/api/admin/assets',
+      { body: assetForm, headers: { cookie: adminCookie }, method: 'POST' },
+      env.bindings
+    )
+    expect(assetRes.status).toBe(201)
+
+    const listAfterCut = sourcePhotosResponseSchema.parse(
+      await (
+        await app.request(
+          '/api/admin/source-photos',
+          { headers: { cookie: adminCookie } },
+          env.bindings
+        )
+      ).json()
+    )
+    expect(listAfterCut.photos).toHaveLength(1)
+    expect(listAfterCut.photos[0]?.elementsCount).toBe(1)
+
+    // Soft-archiving hides from default list while keeping the R2 object intact.
+    const archiveRes = await app.request(
+      `/api/admin/source-photos/${photo.id}`,
+      {
+        body: JSON.stringify({ archived: true }),
+        headers: { 'content-type': 'application/json', cookie: adminCookie },
+        method: 'PATCH'
+      },
+      env.bindings
+    )
+    expect(archiveRes.status).toBe(200)
+    expect(sourcePhotoResponseSchema.parse(await archiveRes.json()).photo.archivedAt).not.toBeNull()
+    expect(env.r2Objects.has(`sheets/${photo.id}.jpg`)).toBe(true)
+
+    const activeOnly = sourcePhotosResponseSchema.parse(
+      await (
+        await app.request(
+          '/api/admin/source-photos',
+          { headers: { cookie: adminCookie } },
+          env.bindings
+        )
+      ).json()
+    )
+    expect(activeOnly.photos).toHaveLength(0)
+
+    const withArchived = sourcePhotosResponseSchema.parse(
+      await (
+        await app.request(
+          '/api/admin/source-photos?includeArchived=true',
+          { headers: { cookie: adminCookie } },
+          env.bindings
+        )
+      ).json()
+    )
+    expect(withArchived.photos).toHaveLength(1)
   })
 })

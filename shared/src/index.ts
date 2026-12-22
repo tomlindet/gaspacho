@@ -1,6 +1,7 @@
 export * from './constants.ts'
 export * from './geometry.ts'
 export * from './messages/fr.ts'
+export * from './messages/names.ts'
 export * from './prng.ts'
 export * from './result.ts'
 export * from './schemas.ts'

@@ -4,9 +4,17 @@ import {
   ASSET_CATEGORIES,
   type AssetCategory,
   type AssetMeta,
+  DECOR_AMOUNT_HINTS,
+  DECOR_SCALE_HINTS,
+  type DecorAmountHint,
+  type DecorScaleHint,
   FOOD_EFFECTS,
   type FoodEffect,
-  FR
+  FR,
+  STORY_ROLES,
+  type StoryRole,
+  WEAPON_KINDS,
+  type WeaponKind
 } from '@gaspacho/shared'
 
 import { updateAsset } from '../api/client.ts'
@@ -44,18 +52,48 @@ function isAssetCategory(value: string): value is AssetCategory {
   return (ASSET_CATEGORIES as readonly string[]).includes(value)
 }
 
+function isWeaponKind(value: string): value is WeaponKind {
+  return (WEAPON_KINDS as readonly string[]).includes(value)
+}
+
+function isStoryRole(value: string): value is StoryRole {
+  return (STORY_ROLES as readonly string[]).includes(value)
+}
+
+function isDecorScaleHint(value: string): value is DecorScaleHint {
+  return (DECOR_SCALE_HINTS as readonly string[]).includes(value)
+}
+
+function isDecorAmountHint(value: string): value is DecorAmountHint {
+  return (DECOR_AMOUNT_HINTS as readonly string[]).includes(value)
+}
+
 function buildMetaSummaryBadge(asset: Asset): string | null {
   switch (asset.category) {
-    case 'decor':
-      return asset.meta.solid ? FR.admin.solidLabel : null
+    case 'decor': {
+      const parts: string[] = []
+      if (asset.meta.solid) parts.push(FR.admin.solidLabel)
+      if (asset.meta.decorScale) parts.push(FR.labels.decorScale[asset.meta.decorScale])
+      if (asset.meta.decorAmount) parts.push(FR.labels.decorAmount[asset.meta.decorAmount])
+      return parts.length > 0 ? parts.join(' · ') : null
+    }
     case 'enemy':
       return `${FR.admin.enemyHpLabel}: ${String(asset.meta.enemyHp ?? ENEMY_HP_DEFAULT)}`
-    case 'weapon':
-      return `${String(asset.meta.weaponReachPx ?? WEAPON_REACH_DEFAULT_PX)} px`
+    case 'weapon': {
+      const kind = asset.meta.weaponKind ?? 'blunt'
+      const kindLabel = FR.labels.weaponKind[kind]
+      if (kind === 'blunt') {
+        return `${kindLabel} · ${String(asset.meta.weaponReachPx ?? WEAPON_REACH_DEFAULT_PX)} px`
+      }
+      return kindLabel
+    }
     case 'food':
       return asset.meta.foodEffect ? FR.labels.foodEffect[asset.meta.foodEffect] : null
+    case 'story':
+      return asset.meta.storyRole ? FR.labels.storyRole[asset.meta.storyRole] : null
     case 'character':
     case 'ground':
+    case 'letter':
       return null
   }
 }
@@ -182,7 +220,11 @@ export function renderAssetsPanel(
 
       const categoryField = el('label', 'admin-field', FR.admin.categoryLabel)
       const categorySelect = el('select', 'admin-select')
-      for (const category of ASSET_CATEGORIES) {
+      const editableCategories =
+        asset.category === 'story'
+          ? ASSET_CATEGORIES
+          : ASSET_CATEGORIES.filter((cat) => cat !== 'story')
+      for (const category of editableCategories) {
         const option = el('option', undefined, FR.labels.category[category])
         option.value = category
         if (category === asset.category) {
@@ -204,8 +246,53 @@ export function renderAssetsPanel(
             solidCheckbox.type = 'checkbox'
             solidCheckbox.checked = asset.meta.solid ?? false
             solidLabel.append(solidCheckbox, el('span', undefined, FR.admin.solidLabel))
-            metaContainer.append(solidLabel, el('p', 'admin-safety-note', FR.admin.solidHint))
-            readMeta = () => ({ solid: solidCheckbox.checked })
+
+            const scaleField = el('label', 'admin-field', FR.admin.decorScaleLabel)
+            const scaleSelect = el('select', 'admin-select')
+            const scaleNone = el('option', undefined, FR.admin.decorHintNone)
+            scaleNone.value = ''
+            scaleSelect.append(scaleNone)
+            for (const hint of DECOR_SCALE_HINTS) {
+              const option = el('option', undefined, FR.labels.decorScale[hint])
+              option.value = hint
+              if (asset.meta.decorScale === hint) {
+                option.selected = true
+              }
+              scaleSelect.append(option)
+            }
+            scaleField.append(scaleSelect)
+
+            const amountField = el('label', 'admin-field', FR.admin.decorAmountLabel)
+            const amountSelect = el('select', 'admin-select')
+            const amountNone = el('option', undefined, FR.admin.decorHintNone)
+            amountNone.value = ''
+            amountSelect.append(amountNone)
+            for (const hint of DECOR_AMOUNT_HINTS) {
+              const option = el('option', undefined, FR.labels.decorAmount[hint])
+              option.value = hint
+              if (asset.meta.decorAmount === hint) {
+                option.selected = true
+              }
+              amountSelect.append(option)
+            }
+            amountField.append(amountSelect)
+
+            metaContainer.append(
+              solidLabel,
+              el('p', 'admin-safety-note', FR.admin.solidHint),
+              scaleField,
+              amountField
+            )
+            readMeta = () => {
+              const meta: AssetMeta = { solid: solidCheckbox.checked }
+              if (isDecorScaleHint(scaleSelect.value)) {
+                meta.decorScale = scaleSelect.value
+              }
+              if (isDecorAmountHint(amountSelect.value)) {
+                meta.decorAmount = amountSelect.value
+              }
+              return meta
+            }
             break
           }
           case 'enemy': {
@@ -224,6 +311,19 @@ export function renderAssetsPanel(
             break
           }
           case 'weapon': {
+            const kindField = el('label', 'admin-field', FR.admin.weaponKindLabel)
+            const kindSelect = el('select', 'admin-select')
+            const currentKind: WeaponKind = asset.meta.weaponKind ?? 'blunt'
+            for (const kind of WEAPON_KINDS) {
+              const option = el('option', undefined, FR.labels.weaponKind[kind])
+              option.value = kind
+              if (kind === currentKind) {
+                option.selected = true
+              }
+              kindSelect.append(option)
+            }
+            kindField.append(kindSelect)
+
             const reachField = el('label', 'admin-field', FR.admin.weaponReachLabel)
             const reachInput = el('input', 'admin-input')
             reachInput.type = 'number'
@@ -232,10 +332,76 @@ export function renderAssetsPanel(
             reachInput.step = '4'
             reachInput.value = String(asset.meta.weaponReachPx ?? WEAPON_REACH_DEFAULT_PX)
             reachField.append(reachInput)
-            metaContainer.append(reachField)
-            readMeta = () => ({
-              weaponReachPx: clampInt(reachInput.value, 24, 200, WEAPON_REACH_DEFAULT_PX)
-            })
+
+            const ammoField = el('label', 'admin-field', FR.admin.weaponAmmoLabel)
+            const ammoSelect = el('select', 'admin-select')
+            const autoOpt = el('option', undefined, FR.admin.weaponAmmoAuto)
+            autoOpt.value = ''
+            ammoSelect.append(autoOpt)
+            const throwableAssets = state.assets.filter(
+              (a) =>
+                a.deletedAt === null &&
+                a.category === 'weapon' &&
+                a.meta.weaponKind === 'throwable' &&
+                a.id !== asset.id
+            )
+            for (const throwable of throwableAssets) {
+              const option = el('option', undefined, throwable.name)
+              option.value = throwable.id
+              if (asset.meta.ammoAssetId === throwable.id) {
+                option.selected = true
+              }
+              ammoSelect.append(option)
+            }
+            ammoField.append(ammoSelect)
+
+            const syncWeaponFields = (): void => {
+              const selectedKind = isWeaponKind(kindSelect.value) ? kindSelect.value : 'blunt'
+              reachField.hidden = selectedKind !== 'blunt'
+              ammoField.hidden = selectedKind !== 'shooting'
+            }
+            kindSelect.addEventListener('change', syncWeaponFields)
+            syncWeaponFields()
+
+            metaContainer.append(kindField, reachField, ammoField)
+            readMeta = () => {
+              const selectedKind = isWeaponKind(kindSelect.value) ? kindSelect.value : 'blunt'
+              if (selectedKind === 'blunt') {
+                return {
+                  weaponKind: 'blunt',
+                  weaponReachPx: clampInt(reachInput.value, 24, 200, WEAPON_REACH_DEFAULT_PX)
+                }
+              }
+              if (selectedKind === 'shooting') {
+                const chosenAmmo = ammoSelect.value.trim()
+                return chosenAmmo
+                  ? { ammoAssetId: chosenAmmo, weaponKind: 'shooting' }
+                  : { weaponKind: 'shooting' }
+              }
+              return { weaponKind: 'throwable' }
+            }
+            break
+          }
+          case 'story': {
+            const roleField = el('label', 'admin-field', FR.admin.storyRoleLabel)
+            const roleSelect = el('select', 'admin-select')
+            const noneOpt = el('option', undefined, FR.admin.storyRoleNone)
+            noneOpt.value = ''
+            roleSelect.append(noneOpt)
+            for (const role of STORY_ROLES) {
+              const option = el('option', undefined, FR.labels.storyRole[role])
+              option.value = role
+              if (asset.meta.storyRole === role) {
+                option.selected = true
+              }
+              roleSelect.append(option)
+            }
+            roleField.append(roleSelect)
+            metaContainer.append(roleField)
+            readMeta = () => {
+              const chosen = roleSelect.value
+              return isStoryRole(chosen) ? { storyRole: chosen } : {}
+            }
             break
           }
           case 'food': {
@@ -261,7 +427,8 @@ export function renderAssetsPanel(
             break
           }
           case 'character':
-          case 'ground': {
+          case 'ground':
+          case 'letter': {
             readMeta = () => ({})
             break
           }
@@ -333,6 +500,9 @@ export function renderAssetsPanel(
       rerender()
     })
 
+    const cutoutLink = el('a', 'admin-link-btn admin-btn-sm', FR.admin.editCutout)
+    cutoutLink.href = `/scan/?assetId=${encodeURIComponent(asset.id)}`
+
     const archiveBtn = el(
       'button',
       isArchived ? 'admin-btn admin-btn-sm' : 'admin-btn admin-btn-danger admin-btn-sm',
@@ -360,7 +530,7 @@ export function renderAssetsPanel(
       })()
     })
 
-    actions.append(editBtn, archiveBtn)
+    actions.append(editBtn, cutoutLink, archiveBtn)
     body.append(actions)
     card.append(body)
     grid.append(card)

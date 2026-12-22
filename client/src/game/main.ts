@@ -1,4 +1,4 @@
-// Entry point for the arcade sandbox client (/, Track F).
+// Entry point for the arcade sandbox client (/, opening & closing wooden-letter splashes).
 import { type Asset, partitionAssetCatalog } from '@gaspacho/shared'
 
 import './game.css'
@@ -13,6 +13,15 @@ import {
   stepSimulation,
   triggerFinale
 } from './simulation.ts'
+import {
+  createSplashScene,
+  drawSplashScene,
+  preloadBuiltinLetterImages,
+  resizeSplashScene,
+  type SplashScene,
+  stepSplashScene,
+  tapSplashAt
+} from './splash.ts'
 import {
   createSpriteCache,
   getHeroOptions,
@@ -55,12 +64,16 @@ function bootArcade(
   let activeSim: GameSimulation | null = null
   let activeTimer: VisualTimerState | null = null
   let activeHero: HeroOption | null = null
+  let activeSplash: SplashScene | null = null
+  let pendingLaunchPayload: ArcadeLaunchPayload | null = null
   let isPlaying = false
   let finaleTriggered = false
   let farewellShown = false
 
+  const ctx = canvas.getContext('2d')
   const input = createInputState()
   const timerHud = createTimerHud(timerContainer)
+  timerHud.hide()
 
   const sprites = createSpriteCache(loadedAssets, (assetId, url) => {
     if (activeSim) {
@@ -70,7 +83,7 @@ function bootArcade(
     }
   })
 
-  // Render a lively paper world behind the arcade start screen right away.
+  // Render a lively paper world behind the arcade start screen and splash curtains.
   let backdropSim = createGameSimulation({
     assets: loadedAssets,
     catalog: partitionAssetCatalog(loadedAssets),
@@ -81,32 +94,42 @@ function bootArcade(
 
   const renderer = createGameRenderer(canvas, sprites)
 
-  const arcadeUi = createArcadeUi({
-    container: overlay,
-    getHeroOptions: () => getHeroOptions(partitionAssetCatalog(loadedAssets), sprites),
-    getSprites: () => sprites,
-    onAssetsLoaded: (assets) => {
-      loadedAssets = assets
-      updateSpriteCacheAssets(sprites, assets)
-      if (!isPlaying) {
-        backdropSim = createGameSimulation({
-          assets: loadedAssets,
-          catalog: partitionAssetCatalog(loadedAssets),
-          heroAssetId: null,
-          heroFallbackKey: 'patate',
-          worldSeed: 1337
-        })
-      }
-    },
-    onLaunchGame: (payload) => {
-      launchSession(payload)
-    },
-    onReturnToArcade: () => {
-      returnToArcade()
-    }
+  const getViewportSize = (): { viewW: number; viewH: number } => ({
+    viewH: Math.max(240, window.innerHeight),
+    viewW: Math.max(320, window.innerWidth)
   })
 
-  function launchSession(payload: ArcadeLaunchPayload): void {
+  function startOpeningSplash(
+    mode: 'opening-boot' | 'opening-launch',
+    hero: HeroOption | null
+  ): void {
+    const { viewH, viewW } = getViewportSize()
+    activeSplash = createSplashScene({
+      assets: loadedAssets,
+      hero,
+      mode,
+      viewH,
+      viewW
+    })
+  }
+
+  function finishOpeningSplash(): void {
+    const finishedMode = activeSplash?.mode
+    activeSplash = null
+
+    if (finishedMode === 'opening-boot') {
+      arcadeUi.reveal()
+      return
+    }
+
+    if (finishedMode === 'opening-launch' && pendingLaunchPayload) {
+      const payload = pendingLaunchPayload
+      pendingLaunchPayload = null
+      beginActivePlay(payload)
+    }
+  }
+
+  function beginActivePlay(payload: ArcadeLaunchPayload): void {
     isPlaying = true
     finaleTriggered = false
     farewellShown = false
@@ -126,6 +149,7 @@ function bootArcade(
       worldSeed
     })
 
+    // Start the visual timer right as gameplay begins so the 3-second splash never eats play time.
     activeTimer =
       payload.isFreePlay || !payload.session
         ? createFreePlayTimer()
@@ -140,6 +164,8 @@ function bootArcade(
     activeSim = null
     activeTimer = null
     activeHero = null
+    activeSplash = null
+    pendingLaunchPayload = null
     finaleTriggered = false
     farewellShown = false
     input.heldCodes.clear()
@@ -147,15 +173,73 @@ function bootArcade(
     void arcadeUi.openHome()
   }
 
-  // Unlock Web Audio cleanly on any first user gesture.
-  window.addEventListener('pointerdown', unlockAudio, { passive: true })
+  const arcadeUi = createArcadeUi({
+    container: overlay,
+    getHeroOptions: () => getHeroOptions(partitionAssetCatalog(loadedAssets), sprites),
+    getSprites: () => sprites,
+    onAssetsLoaded: (assets) => {
+      loadedAssets = assets
+      updateSpriteCacheAssets(sprites, assets)
+      if (!isPlaying) {
+        backdropSim = createGameSimulation({
+          assets: loadedAssets,
+          catalog: partitionAssetCatalog(loadedAssets),
+          heroAssetId: null,
+          heroFallbackKey: 'patate',
+          worldSeed: 1337
+        })
+      }
+    },
+    onLaunchGame: (payload) => {
+      // Play the GASPARD -> GASPACHO splash curtain starring Gaspard's chosen hero!
+      pendingLaunchPayload = payload
+      arcadeUi.hide()
+      timerHud.hide()
+      startOpeningSplash('opening-launch', payload.hero)
+    },
+    onReturnToArcade: () => {
+      returnToArcade()
+    }
+  })
+
+  // Unlock Web Audio cleanly on any first user gesture and handle splash taps.
+  window.addEventListener(
+    'pointerdown',
+    (event) => {
+      unlockAudio()
+      if (!activeSplash) return
+      const rect = canvas.getBoundingClientRect()
+      const x = event.clientX - rect.left
+      const y = event.clientY - rect.top
+      const hitLetter = tapSplashAt(activeSplash, x, y)
+      // Tapping empty space during an opening splash skips right ahead; letters just boing!
+      if (!hitLetter && activeSplash.mode !== 'closing' && activeSplash.elapsedSec > 0.25) {
+        finishOpeningSplash()
+      }
+    },
+    { passive: true }
+  )
+
   window.addEventListener('resize', () => {
     renderer.resize()
+    if (activeSplash) {
+      const { viewH, viewW } = getViewportSize()
+      resizeSplashScene(activeSplash, viewW, viewH)
+    }
   })
 
   // Physical event.code bindings support French AZERTY (ZQSD) and QWERTY (WASD) natively.
   window.addEventListener('keydown', (event) => {
     unlockAudio()
+
+    if (activeSplash && activeSplash.mode !== 'closing') {
+      if (event.code === 'Space' || event.code === 'Enter' || event.code === 'Escape') {
+        event.preventDefault()
+        finishOpeningSplash()
+      }
+      return
+    }
+
     if (!isPlaying) return
 
     if (MOVEMENT_CODES.has(event.code) || event.code === 'Space' || event.code === 'Enter') {
@@ -209,22 +293,53 @@ function bootArcade(
       stepSimulation(activeSim, input, rawDtSec)
       renderer.render(activeSim, snapshot.sunsetAlpha, !finaleTriggered)
 
-      if (finaleTriggered && activeSim.finaleElapsedSec >= 2.6 && !farewellShown && activeHero) {
+      if (finaleTriggered && activeSim.finaleElapsedSec >= 2.2 && !farewellShown && activeHero) {
         farewellShown = true
         timerHud.hide()
+        const { viewH, viewW } = getViewportSize()
+        activeSplash = createSplashScene({
+          assets: loadedAssets,
+          hero: activeHero,
+          mode: 'closing',
+          viewH,
+          viewW
+        })
         arcadeUi.showFarewell(activeHero, sprites)
       }
+
+      if (activeSplash && ctx) {
+        stepSplashScene(activeSplash, rawDtSec)
+        drawSplashScene(ctx, activeSplash, sprites)
+      }
     } else {
-      // Gentle living world drift behind the arcade overlay.
+      // Gentle living world drift behind the opening splash and arcade overlay.
       backdropSim.elapsedSec += Math.min(0.05, Math.max(0, rawDtSec))
       backdropSim.cameraX = 512 + Math.sin(backdropSim.elapsedSec * 0.14) * 180
       backdropSim.cameraY = 512 + Math.cos(backdropSim.elapsedSec * 0.11) * 110
       renderer.render(backdropSim, 0, false)
+
+      if (activeSplash && ctx) {
+        stepSplashScene(activeSplash, rawDtSec)
+        drawSplashScene(ctx, activeSplash, sprites)
+        if (activeSplash.finished && activeSplash.mode !== 'closing') {
+          finishOpeningSplash()
+        }
+      }
     }
 
     window.requestAnimationFrame(loop)
   }
 
-  void arcadeUi.openHome()
+  // Preload Gaspard's static wooden letters + DB assets (capped at 600ms) before dropping the boot splash!
+  overlay.hidden = true
+  void Promise.race([
+    Promise.all([arcadeUi.openHome({ keepHidden: true }), preloadBuiltinLetterImages()]),
+    new Promise<void>((resolve) => {
+      window.setTimeout(resolve, 600)
+    })
+  ]).then(() => {
+    startOpeningSplash('opening-boot', null)
+  })
+
   window.requestAnimationFrame(loop)
 }

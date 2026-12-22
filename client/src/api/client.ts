@@ -13,6 +13,9 @@ import {
   type Player,
   playerSchema,
   type Result,
+  type SourcePhoto,
+  sourcePhotoSchema,
+  type SourcePhotoUpdateInput,
   type UpdatePlayerInput
 } from '@gaspacho/shared'
 import { z } from 'zod'
@@ -126,6 +129,49 @@ export function updateAsset(
   return requestJson(
     `/api/admin/assets/${encodeURIComponent(assetId)}`,
     z.object({ asset: assetSchema }),
+    {
+      body: JSON.stringify(input),
+      headers: { 'content-type': 'application/json' },
+      method: 'PATCH'
+    }
+  )
+}
+
+export function fetchAdminSourcePhotos(
+  includeArchived = false
+): Promise<Result<{ photos: SourcePhoto[] }, string>> {
+  const params = new URLSearchParams({ includeArchived: String(includeArchived) })
+  return requestJson(
+    `/api/admin/source-photos?${params.toString()}`,
+    z.object({ photos: z.array(sourcePhotoSchema) })
+  )
+}
+
+export function uploadSourcePhoto(input: {
+  blob: Blob
+  fileName: string
+  label: string
+  widthPx: number
+  heightPx: number
+}): Promise<Result<{ photo: SourcePhoto }, string>> {
+  const formData = new FormData()
+  formData.append('photo', input.blob, input.fileName)
+  formData.append('label', input.label)
+  formData.append('widthPx', String(input.widthPx))
+  formData.append('heightPx', String(input.heightPx))
+  return requestJson('/api/admin/source-photos', z.object({ photo: sourcePhotoSchema }), {
+    body: formData,
+    method: 'POST'
+  })
+}
+
+export function updateSourcePhoto(
+  photoId: string,
+  input: SourcePhotoUpdateInput
+): Promise<Result<{ photo: SourcePhoto }, string>> {
+  return requestJson(
+    `/api/admin/source-photos/${encodeURIComponent(photoId)}`,
+    z.object({ photo: sourcePhotoSchema }),
     {
       body: JSON.stringify(input),
       headers: { 'content-type': 'application/json' },

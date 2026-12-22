@@ -9,19 +9,19 @@ import {
   SPRITE_DIM_PX_MAX,
   UPLOAD_BYTES_MAX
 } from '@gaspacho/shared'
-import { desc, eq, isNull } from 'drizzle-orm'
+import { desc, eq, isNull, sql } from 'drizzle-orm'
 import { Hono } from 'hono'
 import { z } from 'zod'
 
 import type { AppEnv } from '../env.ts'
 
-import { assets, createDb } from '../db/index.ts'
+import { assets, createDb, sourcePhotos } from '../db/index.ts'
 import { requireAdmin } from './auth.ts'
 
 const CACHE_CONTROL_IMMUTABLE = 'public, max-age=31536000, immutable'
 const ASSET_NAME_MAX_LENGTH = 60
 const MEDIA_PREFIX = '/media/'
-const MEDIA_KEY_PATTERN = /^(raw|sprites)\/[a-zA-Z0-9_-]+\.(webp|png|jpg|jpeg)$/
+const MEDIA_KEY_PATTERN = /^(raw|sprites|sheets)\/[a-zA-Z0-9_-]+\.(webp|png|jpg|jpeg)$/
 
 const adminListQuerySchema = z.object({
   includeArchived: z.enum(['true', 'false']).optional()
@@ -32,7 +32,8 @@ const uploadFieldsSchema = z.object({
   category: assetCategorySchema,
   widthPx: z.coerce.number().int().min(1).max(SPRITE_DIM_PX_MAX),
   heightPx: z.coerce.number().int().min(1).max(SPRITE_DIM_PX_MAX),
-  metaJson: z.string().optional()
+  metaJson: z.string().optional(),
+  sourcePhotoId: z.string().trim().min(1).max(128).optional()
 })
 
 type AssetRow = typeof assets.$inferSelect
@@ -115,7 +116,8 @@ adminAssetRoutes.post('/', async (c) => {
     category: getOptionalTextField(formData, 'category'),
     widthPx: getOptionalTextField(formData, 'widthPx'),
     heightPx: getOptionalTextField(formData, 'heightPx'),
-    metaJson: getOptionalTextField(formData, 'metaJson')
+    metaJson: getOptionalTextField(formData, 'metaJson'),
+    sourcePhotoId: getOptionalTextField(formData, 'sourcePhotoId')
   })
   if (!parsedFields.success) {
     return c.json({ error: 'Invalid asset metadata fields', code: 'INVALID_FIELDS' }, 400)
@@ -180,11 +182,149 @@ adminAssetRoutes.post('/', async (c) => {
       return c.json({ error: 'Failed to create asset record', code: 'DB_ERROR' }, 500)
     }
 
+    if (parsedFields.data.sourcePhotoId) {
+      await db
+        .update(sourcePhotos)
+        .set({ elementsCount: sql`${sourcePhotos.elementsCount} + 1` })
+        .where(eq(sourcePhotos.id, parsedFields.data.sourcePhotoId))
+        .catch((error: unknown) => {
+          console.warn('Failed to increment source photo elements count', {
+            error,
+            sourcePhotoId: parsedFields.data.sourcePhotoId
+          })
+        })
+    }
+
     return c.json({ asset: mapAssetRow(inserted) }, 201)
   } catch (error) {
     console.warn('Failed to insert asset row into D1', { id, error })
     await cleanupUploadedObjects(c.env.MEDIA, [rawR2Key, spriteR2Key])
     return c.json({ error: 'Failed to save asset metadata', code: 'DB_ERROR' }, 500)
+  }
+})
+
+adminAssetRoutes.get('/:id', async (c) => {
+  const id = c.req.param('id').trim()
+  if (id.length === 0) {
+    return c.json({ error: 'Invalid asset id', code: 'INVALID_ID' }, 400)
+  }
+
+  const db = createDb(c.env.DB)
+  const [existing] = await db.select().from(assets).where(eq(assets.id, id)).limit(1)
+  if (!existing) {
+    return c.json({ error: 'Asset not found', code: 'NOT_FOUND' }, 404)
+  }
+
+  return c.json({ asset: mapAssetRow(existing) })
+})
+
+adminAssetRoutes.put('/:id/sprite', async (c) => {
+  const id = c.req.param('id').trim()
+  if (id.length === 0) {
+    return c.json({ error: 'Invalid asset id', code: 'INVALID_ID' }, 400)
+  }
+
+  let formData: FormData
+  try {
+    formData = await c.req.formData()
+  } catch {
+    return c.json({ error: 'Invalid multipart form data', code: 'INVALID_FORM_DATA' }, 400)
+  }
+
+  const spriteEntry = formData.get('sprite')
+  if (!(spriteEntry instanceof File) || spriteEntry.size === 0) {
+    return c.json({ error: 'Sprite image file is required', code: 'MISSING_SPRITE' }, 400)
+  }
+
+  if (spriteEntry.size > UPLOAD_BYTES_MAX) {
+    return c.json({ error: 'Uploaded file exceeds size limit', code: 'FILE_TOO_LARGE' }, 413)
+  }
+
+  const spriteExt = extensionForMime(spriteEntry.type)
+  if (!spriteExt) {
+    return c.json(
+      { error: 'Unsupported image type (expected webp, png, or jpeg)', code: 'INVALID_MIME' },
+      400
+    )
+  }
+
+  const parsedDimensions = z
+    .object({
+      name: z.string().trim().max(ASSET_NAME_MAX_LENGTH).optional(),
+      category: assetCategorySchema.optional(),
+      widthPx: z.coerce.number().int().min(1).max(SPRITE_DIM_PX_MAX),
+      heightPx: z.coerce.number().int().min(1).max(SPRITE_DIM_PX_MAX),
+      metaJson: z.string().optional()
+    })
+    .safeParse({
+      name: getOptionalTextField(formData, 'name'),
+      category: getOptionalTextField(formData, 'category'),
+      widthPx: getOptionalTextField(formData, 'widthPx'),
+      heightPx: getOptionalTextField(formData, 'heightPx'),
+      metaJson: getOptionalTextField(formData, 'metaJson')
+    })
+  if (!parsedDimensions.success) {
+    return c.json({ error: 'Invalid sprite metadata fields', code: 'INVALID_FIELDS' }, 400)
+  }
+
+  const parsedMeta =
+    parsedDimensions.data.metaJson === undefined
+      ? undefined
+      : parseStrictMetaJson(parsedDimensions.data.metaJson)
+  if (parsedMeta === null) {
+    return c.json({ error: 'Invalid metaJson payload', code: 'INVALID_META' }, 400)
+  }
+
+  const db = createDb(c.env.DB)
+  const [existing] = await db.select().from(assets).where(eq(assets.id, id)).limit(1)
+  if (!existing) {
+    return c.json({ error: 'Asset not found', code: 'NOT_FOUND' }, 404)
+  }
+
+  // Write to a new versioned key so immutable browser caches pick up the re-cut sprite immediately,
+  // while leaving the original raw photo untouched in R2.
+  const versionToken = crypto.randomUUID().slice(0, 8)
+  const nextSpriteR2Key = `sprites/${id}-${versionToken}.${spriteExt}`
+  const spriteBytes = await spriteEntry.arrayBuffer()
+
+  try {
+    await c.env.MEDIA.put(nextSpriteR2Key, spriteBytes, {
+      httpMetadata: { contentType: spriteEntry.type }
+    })
+  } catch (error) {
+    console.warn('Failed to store updated sprite in R2', { nextSpriteR2Key, error })
+    return c.json({ error: 'Failed to store sprite image', code: 'STORAGE_ERROR' }, 500)
+  }
+
+  const nextName =
+    parsedDimensions.data.name && parsedDimensions.data.name.length > 0
+      ? parsedDimensions.data.name
+      : existing.name
+
+  try {
+    const [updated] = await db
+      .update(assets)
+      .set({
+        name: nextName,
+        category: parsedDimensions.data.category ?? existing.category,
+        spriteR2Key: nextSpriteR2Key,
+        widthPx: parsedDimensions.data.widthPx,
+        heightPx: parsedDimensions.data.heightPx,
+        metaJson: parsedMeta === undefined ? existing.metaJson : JSON.stringify(parsedMeta)
+      })
+      .where(eq(assets.id, id))
+      .returning()
+
+    if (!updated) {
+      await cleanupUploadedObjects(c.env.MEDIA, [nextSpriteR2Key])
+      return c.json({ error: 'Asset not found', code: 'NOT_FOUND' }, 404)
+    }
+
+    return c.json({ asset: mapAssetRow(updated) }, 200)
+  } catch (error) {
+    console.warn('Failed to update sprite metadata in D1', { id, error })
+    await cleanupUploadedObjects(c.env.MEDIA, [nextSpriteR2Key])
+    return c.json({ error: 'Failed to save updated sprite', code: 'DB_ERROR' }, 500)
   }
 })
 

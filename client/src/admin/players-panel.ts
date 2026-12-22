@@ -32,6 +32,23 @@ function getActiveCharacters(assets: Asset[]): Asset[] {
   return assets.filter((asset) => asset.category === 'character' && asset.deletedAt === null)
 }
 
+function findCustomCoinAsset(assets: readonly Asset[]): Asset | null {
+  let best: Asset | null = null
+  for (const asset of assets) {
+    if (
+      asset.deletedAt !== null ||
+      asset.category !== 'story' ||
+      asset.meta.storyRole !== 'arcade_coin'
+    ) {
+      continue
+    }
+    if (!best || asset.createdAt >= best.createdAt) {
+      best = asset
+    }
+  }
+  return best
+}
+
 function clampInt(raw: string, min: number, max: number, fallback: number): number {
   const parsed = Number.parseInt(raw, 10)
   if (!Number.isFinite(parsed)) {
@@ -98,6 +115,7 @@ export function renderPlayersPanel(
 ): void {
   const section = el('section', 'admin-section')
   const activeCharacters = getActiveCharacters(state.assets)
+  const customCoinAsset = findCustomCoinAsset(state.assets)
   const assetsById = new Map(state.assets.map((asset) => [asset.id, asset]))
 
   const header = el('div', 'admin-section-header')
@@ -241,6 +259,12 @@ export function renderPlayersPanel(
     // Golden coin jar & tactile buttons.
     const jar = el('div', 'admin-coin-jar')
     const countWrap = el('div', 'admin-coin-count-wrap')
+    if (customCoinAsset) {
+      const coinImg = el('img', 'admin-coin-sprite')
+      coinImg.src = customCoinAsset.spriteUrl
+      coinImg.alt = ''
+      countWrap.append(coinImg)
+    }
     countWrap.append(
       el('span', 'admin-coin-count', String(player.coins)),
       el('span', 'admin-coin-label', FR.admin.coinsLabel)

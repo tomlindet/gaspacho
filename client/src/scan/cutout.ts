@@ -42,7 +42,7 @@ export const STICKER_BORDER_COLOR_DEFAULT: RgbColor = { b: 232, g: 245, r: 250 }
 export const TOLERANCE_MIN = 0
 export const TOLERANCE_MAX = 150
 export const TOLERANCE_DEFAULT = 52
-export const STICKER_BORDER_PX_DEFAULT = 4
+export const STICKER_BORDER_PX_DEFAULT = 7
 
 const CORNER_PATCH_FRACTION = 0.08
 const CORNER_PATCH_MIN_PX = 2
@@ -326,33 +326,50 @@ export function applyStickerBorder(
   }
 
   const radiusSq = radius * radius
-  const diskOffsets: [number, number][] = []
-  for (let dy = -radius; dy <= radius; dy++) {
-    for (let dx = -radius; dx <= radius; dx++) {
-      if (dx === 0 && dy === 0) {
-        continue
+  const inf = radius + 1
+  const horizDist = new Uint16Array(width * height)
+
+  // Precompute horizontal distance to nearest opaque pixel per row so vertical checks stay O(r).
+  for (let y = 0; y < height; y++) {
+    const rowStart = y * width
+    let dist = inf
+    for (let x = 0; x < width; x++) {
+      if ((rgba[(rowStart + x) * 4 + 3] ?? 0) > ALPHA_OPAQUE_THRESHOLD) {
+        dist = 0
+      } else if (dist < inf) {
+        dist += 1
       }
-      if (dx * dx + dy * dy <= radiusSq) {
-        diskOffsets.push([dx, dy])
+      horizDist[rowStart + x] = dist
+    }
+    dist = inf
+    for (let x = width - 1; x >= 0; x--) {
+      const idx = rowStart + x
+      const cur = horizDist[idx] ?? inf
+      if (cur === 0) {
+        dist = 0
+      } else {
+        if (dist < inf) dist += 1
+        if (dist < cur) horizDist[idx] = dist
       }
     }
   }
 
   for (let y = 0; y < height; y++) {
+    const minNy = Math.max(0, y - radius)
+    const maxNy = Math.min(height - 1, y + radius)
+    const rowStart = y * width
     for (let x = 0; x < width; x++) {
-      const offset = (y * width + x) * 4
+      const offset = (rowStart + x) * 4
       if ((rgba[offset + 3] ?? 0) > ALPHA_OPAQUE_THRESHOLD) {
         continue
       }
 
       let hasOpaqueNeighbor = false
-      for (const [dx, dy] of diskOffsets) {
-        const nx = x + dx
-        const ny = y + dy
-        if (nx < 0 || ny < 0 || nx >= width || ny >= height) {
-          continue
-        }
-        if ((rgba[(ny * width + nx) * 4 + 3] ?? 0) > ALPHA_OPAQUE_THRESHOLD) {
+      for (let ny = minNy; ny <= maxNy; ny++) {
+        const dx = horizDist[ny * width + x] ?? inf
+        if (dx > radius) continue
+        const dy = ny - y
+        if (dx * dx + dy * dy <= radiusSq) {
           hasOpaqueNeighbor = true
           break
         }
@@ -370,6 +387,150 @@ export function applyStickerBorder(
   return output
 }
 
+export type StrokePoint = {
+  x: number
+  y: number
+}
+
+export type CutoutEdit =
+  | {
+      kind: 'magic-erase'
+      x: number
+      y: number
+      tolerance: number
+    }
+  | {
+      kind: 'paint-out'
+      points: StrokePoint[]
+      radiusPx: number
+    }
+  | {
+      kind: 'paint-in'
+      points: StrokePoint[]
+      radiusPx: number
+    }
+  | {
+      kind: 'color-pen'
+      points: StrokePoint[]
+      radiusPx: number
+      color: RgbColor
+    }
+
+/**
+ * Applies a single circular brush stroke (paint-out, paint-in from source photo, or solid color pen)
+ * in place on `target` along the connected polyline `points`.
+ */
+export function applyBrushStrokeInPlace(
+  target: Uint8ClampedArray,
+  source: Uint8ClampedArray,
+  width: number,
+  height: number,
+  edit: Extract<CutoutEdit, { points: StrokePoint[] }>
+): void {
+  if (edit.points.length === 0 || width <= 0 || height <= 0) {
+    return
+  }
+  const radius = Math.max(1, Math.round(edit.radiusPx))
+  const radiusSq = radius * radius
+
+  const stampDisk = (cx: number, cy: number): void => {
+    const ix = Math.round(cx)
+    const iy = Math.round(cy)
+    const minX = Math.max(0, ix - radius)
+    const maxX = Math.min(width - 1, ix + radius)
+    const minY = Math.max(0, iy - radius)
+    const maxY = Math.min(height - 1, iy + radius)
+
+    for (let y = minY; y <= maxY; y++) {
+      const dy = y - iy
+      const dySq = dy * dy
+      for (let x = minX; x <= maxX; x++) {
+        const dx = x - ix
+        if (dx * dx + dySq > radiusSq) {
+          continue
+        }
+        const offset = (y * width + x) * 4
+        switch (edit.kind) {
+          case 'paint-out':
+            target[offset + 3] = 0
+            break
+          case 'paint-in':
+            target[offset] = source[offset] ?? 255
+            target[offset + 1] = source[offset + 1] ?? 255
+            target[offset + 2] = source[offset + 2] ?? 255
+            target[offset + 3] = 255
+            break
+          case 'color-pen':
+            target[offset] = edit.color.r
+            target[offset + 1] = edit.color.g
+            target[offset + 2] = edit.color.b
+            target[offset + 3] = 255
+            break
+        }
+      }
+    }
+  }
+
+  const first = edit.points[0]
+  if (!first) return
+  stampDisk(first.x, first.y)
+
+  // Interpolate smoothly between consecutive touch points so fast finger drags leave solid lines.
+  const stepPx = Math.max(1, radius * 0.4)
+  for (let i = 1; i < edit.points.length; i++) {
+    const prev = edit.points[i - 1]
+    const next = edit.points[i]
+    if (!prev || !next) continue
+    const dist = Math.hypot(next.x - prev.x, next.y - prev.y)
+    const steps = Math.max(1, Math.ceil(dist / stepPx))
+    for (let s = 1; s <= steps; s++) {
+      const t = s / steps
+      stampDisk(prev.x + (next.x - prev.x) * t, prev.y + (next.y - prev.y) * t)
+    }
+  }
+}
+
+/**
+ * Applies ordered finger edits (magic-erase, paint-out, paint-in, color-pen) on top of a
+ * precomputed base cutout buffer so interactive painting avoids rerunning border flood-fill.
+ */
+export function applyCutoutEdits(
+  baseCutout: Uint8ClampedArray,
+  sourceRgba: Uint8ClampedArray,
+  width: number,
+  height: number,
+  edits: readonly CutoutEdit[]
+): Uint8ClampedArray {
+  let result: Uint8ClampedArray = new Uint8ClampedArray(baseCutout)
+  for (const edit of edits) {
+    if (edit.kind === 'magic-erase') {
+      result = eraseConnectedRegion(result, width, height, edit.x, edit.y, edit.tolerance)
+    } else {
+      applyBrushStrokeInPlace(result, sourceRgba, width, height, edit)
+    }
+  }
+  return result
+}
+
+/**
+ * Runs the full pure cutout pipeline with ordered finger edits: border background removal,
+ * user edits (magic-erase, paint-out, paint-in from original, color-pen), and optional sticker rim.
+ */
+export function runCutoutPipelineWithEdits(
+  sourceRgba: Uint8ClampedArray,
+  width: number,
+  height: number,
+  options: CutoutOptions,
+  edits: readonly CutoutEdit[] = []
+): Uint8ClampedArray {
+  const base = removePaperBackground(sourceRgba, width, height, options.tolerance)
+  const edited = applyCutoutEdits(base, sourceRgba, width, height, edits)
+  if (options.stickerBorderPx > 0) {
+    return applyStickerBorder(edited, width, height, options.stickerBorderPx)
+  }
+  return edited
+}
+
 /**
  * Runs the full pure cutout pipeline: border background removal, optional tap-to-erase
  * punch-outs, and optional hand-cut sticker border applied after interior erases so
@@ -382,14 +543,18 @@ export function runCutoutPipeline(
   options: CutoutOptions,
   erasePoints: readonly ErasePoint[] = []
 ): Uint8ClampedArray {
-  let result = removePaperBackground(rgba, width, height, options.tolerance)
-  for (const point of erasePoints) {
-    result = eraseConnectedRegion(result, width, height, point.x, point.y, point.tolerance)
-  }
-  if (options.stickerBorderPx > 0) {
-    result = applyStickerBorder(result, width, height, options.stickerBorderPx)
-  }
-  return result
+  return runCutoutPipelineWithEdits(
+    rgba,
+    width,
+    height,
+    options,
+    erasePoints.map((point) => ({
+      kind: 'magic-erase' as const,
+      tolerance: point.tolerance,
+      x: point.x,
+      y: point.y
+    }))
+  )
 }
 
 /**

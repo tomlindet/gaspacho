@@ -21,3 +21,6 @@ dist/
 .idea/
 .vscode/*
 !.vscode/settings.json
+
+# Raw local phone photo scans (keep locally; processed sprites live in client/public or R2)
+doc/gaspacho/

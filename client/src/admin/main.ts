@@ -7,6 +7,7 @@ import { adminLogout, fetchAdminAssets, fetchAdminPlayers } from './admin-api.ts
 import { type AssetsPanelState, renderAssetsPanel } from './assets-panel.ts'
 import { clearAndAppend, el } from './dom.ts'
 import { type PlayersPanelState, renderPlayersPanel } from './players-panel.ts'
+import { renderStoryPanel } from './story-panel.ts'
 
 type BannerState = {
   kind: 'error' | 'info' | 'success'
@@ -51,6 +52,7 @@ async function startAdminApp(root: HTMLElement): Promise<void> {
   }
 
   const playersHost = el('div')
+  const storyHost = el('div')
   const assetsHost = el('div')
   const bannerHost = el('div')
 
@@ -94,12 +96,14 @@ async function startAdminApp(root: HTMLElement): Promise<void> {
   }
 
   const renderAssets = (): void => {
+    renderStoryPanel(storyHost, state.assetsPanel.assets)
     renderAssetsPanel(
       assetsHost,
       state.assetsPanel,
       {
         onAssetsChange: (nextAssets: Asset[]) => {
           state.assetsPanel.assets = nextAssets
+          renderStoryPanel(storyHost, nextAssets)
           renderPlayers()
         },
         onNotify: setBanner
@@ -225,7 +229,7 @@ async function startAdminApp(root: HTMLElement): Promise<void> {
     nav.append(arcadeLink, scanLink, refreshBtn, logoutBtn)
     topbar.append(brand, nav)
 
-    clearAndAppend(root, topbar, bannerHost, playersHost, assetsHost)
+    clearAndAppend(root, topbar, bannerHost, playersHost, storyHost, assetsHost)
   }
 
   clearAndAppend(root, el('div', 'admin-empty', FR.common.loading))

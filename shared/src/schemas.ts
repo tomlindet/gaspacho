@@ -4,21 +4,35 @@ import { z } from 'zod'
 import {
   ASSET_CATEGORIES,
   COINS_GRANT_MAX,
+  DECOR_AMOUNT_HINTS,
+  DECOR_SCALE_HINTS,
   FOOD_EFFECTS,
   SESSION_MINUTES_DEFAULT,
   SESSION_MINUTES_MAX,
   SESSION_MINUTES_MIN,
-  SPRITE_DIM_PX_MAX
+  SOURCE_PHOTO_DIM_PX_MAX,
+  SPRITE_DIM_PX_MAX,
+  STORY_ROLES,
+  WEAPON_KINDS
 } from './constants.ts'
 
 export const assetCategorySchema = z.enum(ASSET_CATEGORIES)
 export const foodEffectSchema = z.enum(FOOD_EFFECTS)
+export const weaponKindSchema = z.enum(WEAPON_KINDS)
+export const storyRoleSchema = z.enum(STORY_ROLES)
+export const decorScaleHintSchema = z.enum(DECOR_SCALE_HINTS)
+export const decorAmountHintSchema = z.enum(DECOR_AMOUNT_HINTS)
 
 export const assetMetaSchema = z.object({
   solid: z.boolean().optional(),
+  decorScale: decorScaleHintSchema.optional(),
+  decorAmount: decorAmountHintSchema.optional(),
   enemyHp: z.number().int().min(1).max(10).optional(),
   weaponReachPx: z.number().int().min(24).max(200).optional(),
-  foodEffect: foodEffectSchema.optional()
+  weaponKind: weaponKindSchema.optional(),
+  ammoAssetId: z.string().min(1).optional(),
+  foodEffect: foodEffectSchema.optional(),
+  storyRole: storyRoleSchema.optional()
 })
 
 export type AssetMeta = z.infer<typeof assetMetaSchema>
@@ -126,3 +140,23 @@ export const apiErrorSchema = z.object({
 })
 
 export type ApiError = z.infer<typeof apiErrorSchema>
+
+export const sourcePhotoSchema = z.object({
+  id: z.string().min(1),
+  label: z.string().min(1).max(80),
+  url: z.string().min(1),
+  widthPx: z.number().int().min(1).max(SOURCE_PHOTO_DIM_PX_MAX),
+  heightPx: z.number().int().min(1).max(SOURCE_PHOTO_DIM_PX_MAX),
+  elementsCount: z.number().int().min(0),
+  createdAt: z.number().int(),
+  archivedAt: z.number().int().nullable()
+})
+
+export type SourcePhoto = z.infer<typeof sourcePhotoSchema>
+
+export const sourcePhotoUpdateInputSchema = z.object({
+  label: z.string().trim().min(1).max(80).optional(),
+  archived: z.boolean().optional()
+})
+
+export type SourcePhotoUpdateInput = z.infer<typeof sourcePhotoUpdateInputSchema>

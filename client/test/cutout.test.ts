@@ -9,8 +9,10 @@ import {
   interpolatePaperColor,
   removePaperBackground,
   runCutoutPipeline,
+  runCutoutPipelineWithEdits,
   sampleCornerPaperColors,
-  STICKER_BORDER_COLOR_DEFAULT
+  STICKER_BORDER_COLOR_DEFAULT,
+  STICKER_BORDER_PX_DEFAULT
 } from '../src/scan/cutout.ts'
 
 function createBuffer(w: number, h: number, r: number, g: number, b: number, a = 255) {
@@ -185,6 +187,18 @@ describe('applyStickerBorder', () => {
     setPixel(rgba, 5, 2, 2, 10, 20, 30, 255)
     expect(applyStickerBorder(rgba, 5, 5, 0)).toEqual(rgba)
   })
+
+  it('uses a wider default paper sticker rim around opaque silhouettes', () => {
+    expect(STICKER_BORDER_PX_DEFAULT).toBeGreaterThanOrEqual(6)
+    const size = 21
+    const center = 10
+    const rgba = createBuffer(size, size, 0, 0, 0, 0)
+    setPixel(rgba, size, center, center, 200, 40, 30, 255)
+
+    const result = applyStickerBorder(rgba, size, size, STICKER_BORDER_PX_DEFAULT)
+    expect(getPixel(result, size, center + STICKER_BORDER_PX_DEFAULT, center).a).toBe(255)
+    expect(getPixel(result, size, center + STICKER_BORDER_PX_DEFAULT + 1, center).a).toBe(0)
+  })
 })
 
 describe('runCutoutPipeline', () => {
@@ -212,6 +226,50 @@ describe('runCutoutPipeline', () => {
     expect(getPixel(result, w, 3, 7).a).toBe(255)
     expect(getPixel(result, w, 5, 7).a).toBe(255)
     expect(getPixel(result, w, 3, 7).r).toBe(STICKER_BORDER_COLOR_DEFAULT.r)
+  })
+
+  it('supports paint-in (restoring emptied belly), paint-out, and color-pen finger edits', () => {
+    const w = 16
+    const h = 16
+    // White paper with an UNCLOSED character outline (gap on right side), so flood-fill empties
+    // the white belly inside (7, 7).
+    const source = createBuffer(w, h, 248, 248, 248)
+    for (let i = 4; i <= 11; i++) {
+      setPixel(source, w, i, 4, 20, 20, 20)
+      setPixel(source, w, i, 11, 20, 20, 20)
+      setPixel(source, w, 4, i, 20, 20, 20)
+      if (i !== 7 && i !== 8) {
+        setPixel(source, w, 11, i, 20, 20, 20)
+      }
+    }
+
+    // Without paint-in, the unclosed stomach is emptied by border flood-fill.
+    const rawCut = removePaperBackground(source, w, h, 30)
+    expect(getPixel(rawCut, w, 7, 7).a).toBe(0)
+
+    // With paint-in over the belly, paint-out on a corner, and a red color-pen dot,
+    // the stomach is restored from original RGB, erased pixels stay transparent, and pen paints RGB.
+    const edited = runCutoutPipelineWithEdits(source, w, h, { stickerBorderPx: 0, tolerance: 30 }, [
+      { kind: 'paint-in', points: [{ x: 7, y: 7 }], radiusPx: 2 },
+      { kind: 'paint-out', points: [{ x: 4, y: 4 }], radiusPx: 1 },
+      {
+        color: { b: 40, g: 50, r: 220 },
+        kind: 'color-pen',
+        points: [
+          { x: 11, y: 7 },
+          { x: 11, y: 8 }
+        ],
+        radiusPx: 1
+      }
+    ])
+
+    // Restored belly keeps original paper white from source.
+    expect(getPixel(edited, w, 7, 7)).toEqual({ a: 255, b: 248, g: 248, r: 248 })
+    // Painted-out top-left outline pixel is now transparent.
+    expect(getPixel(edited, w, 4, 4).a).toBe(0)
+    // Red pen closed the gap on the right side.
+    expect(getPixel(edited, w, 11, 7)).toEqual({ a: 255, b: 40, g: 50, r: 220 })
+    expect(getPixel(edited, w, 11, 8)).toEqual({ a: 255, b: 40, g: 50, r: 220 })
   })
 })
 

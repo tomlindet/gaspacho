@@ -1,8 +1,24 @@
-/* Tactile paper-craft arcade UI, pulsing coin buttons, and non-reader visual timer bar. */
+/* Tactile Felt-Tip Notebook Craft arcade UI, pulsing coin buttons, and non-reader visual timer. */
 
 .arcade-overlay {
-  background: radial-gradient(circle at 50% 35%, rgba(255, 248, 224, 0.72), rgba(226, 209, 174, 0.84));
+  background:
+    radial-gradient(circle at 20% 20%, rgba(245, 196, 35, 0.2), transparent 42%),
+    radial-gradient(circle at 82% 24%, rgba(41, 163, 214, 0.18), transparent 42%),
+    radial-gradient(circle at 50% 45%, rgba(250, 245, 232, 0.72), rgba(217, 207, 184, 0.86));
   backdrop-filter: blur(4px);
+}
+
+.arcade-overlay.is-farewell-mode {
+  background: transparent;
+  backdrop-filter: none;
+  align-items: flex-end;
+  padding-bottom: 28px;
+  pointer-events: none;
+}
+
+.arcade-overlay.is-farewell-mode .arcade-card,
+.arcade-overlay.is-farewell-mode .arcade-corner-tools {
+  pointer-events: auto;
 }
 
 .arcade-corner-tools {
@@ -44,16 +60,30 @@
   flex-direction: column;
   align-items: center;
   gap: 18px;
-  padding: 32px 28px;
+  padding: 36px 28px 32px;
   border: 4px solid var(--ink);
   border-radius: 30px;
-  background: var(--paper-card);
-  box-shadow: 0 10px 0 rgba(34, 31, 26, 0.16);
+  background-color: var(--paper-card);
+  background-image: linear-gradient(
+    90deg,
+    var(--accent-red) 0% 14%,
+    var(--accent-orange) 14% 28%,
+    var(--accent-gold) 28% 43%,
+    var(--accent-green) 43% 57%,
+    var(--accent-blue) 57% 72%,
+    var(--accent-purple) 72% 86%,
+    var(--accent-pink) 86% 100%
+  );
+  background-size: 100% 10px;
+  background-repeat: no-repeat;
+  background-position: top center;
+  box-shadow: 0 9px 0 var(--ink);
   text-align: center;
 }
 
 .arcade-card.is-farewell {
-  background: linear-gradient(180deg, #ffe3c2 0%, #ffb7a5 52%, #e99cc8 100%);
+  background-image: linear-gradient(180deg, #ffe6c7 0%, #f7b89c 54%, #ec88b2 100%);
+  background-size: 100% 100%;
 }
 
 .arcade-title {
@@ -115,21 +145,21 @@
   border-radius: 24px;
   background: var(--paper-bg);
   cursor: pointer;
-  box-shadow: 0 5px 0 rgba(34, 31, 26, 0.16);
+  box-shadow: 0 5px 0 var(--ink);
   transition: transform 140ms ease, box-shadow 140ms ease, background 140ms ease;
 }
 
 .player-tile:hover,
 .hero-tile:hover {
   transform: translateY(-4px) rotate(-1deg);
-  background: #fff6d1;
-  box-shadow: 0 8px 0 rgba(34, 31, 26, 0.2);
+  background: #fff4c2;
+  box-shadow: 0 8px 0 var(--ink);
 }
 
 .player-tile:active,
 .hero-tile:active {
   transform: translateY(2px);
-  box-shadow: 0 2px 0 rgba(34, 31, 26, 0.16);
+  box-shadow: 0 2px 0 var(--ink);
 }
 
 .player-avatar,
@@ -171,13 +201,13 @@
   justify-content: center;
   width: 26px;
   height: 26px;
-  border: 2.5px solid #6c4600;
+  border: 2.5px solid #7a3b28;
   border-radius: 50%;
-  background: radial-gradient(circle at 35% 30%, #fff3a6, #f5b700 68%, #d48c00);
-  color: #6c4600;
+  background: radial-gradient(circle at 35% 30%, #fff4b2, var(--accent-gold) 68%, var(--accent-orange));
+  color: #7a3b28;
   font-size: 0.78rem;
   font-weight: 900;
-  box-shadow: 0 2px 0 rgba(108, 70, 0, 0.3);
+  box-shadow: 0 2px 0 rgba(122, 59, 40, 0.35);
   animation: coinShimmer 2.6s ease-in-out infinite;
 }
 
@@ -205,7 +235,19 @@
   color: #165c33;
 }
 
+.gold-coin-sprite {
+  width: 30px;
+  height: 30px;
+  object-fit: contain;
+  filter: drop-shadow(0 2px 0 rgba(43, 41, 45, 0.2));
+  animation: coinShimmer 2.6s ease-in-out infinite;
+}
+
 .big-arcade-btn {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  gap: 10px;
   padding: 18px 34px;
   border: 4px solid var(--ink);
   border-radius: 999px;
@@ -215,6 +257,12 @@
   cursor: pointer;
   box-shadow: 0 7px 0 rgba(34, 31, 26, 0.28);
   transition: transform 120ms ease, box-shadow 120ms ease;
+}
+
+.big-arcade-btn-icon {
+  width: 34px;
+  height: 34px;
+  object-fit: contain;
 }
 
 .big-arcade-btn:hover:not(:disabled) {
@@ -232,12 +280,12 @@
 }
 
 .big-arcade-btn.is-gold {
-  background: linear-gradient(180deg, #ffe066, #f5b700);
+  background: linear-gradient(180deg, #ffe46e, var(--accent-gold));
 }
 
 .big-arcade-btn.is-green {
-  background: linear-gradient(180deg, #8ce99a, #38a169);
-  color: #0e3b22;
+  background: linear-gradient(180deg, #86d37c, var(--accent-green));
+  color: #103516;
 }
 
 .big-arcade-btn.is-pulsing {
@@ -302,7 +350,7 @@
   height: 100%;
   width: 100%;
   border-radius: 999px;
-  background: linear-gradient(90deg, #48bb78, #38bdf8);
+  background: linear-gradient(90deg, var(--accent-green), var(--accent-blue));
   transition: width 160ms linear, background 450ms ease;
 }
 
@@ -311,16 +359,16 @@
   top: 50%;
   left: 96%;
   transform: translate(-50%, -50%);
-  filter: drop-shadow(0 3px 0 rgba(34, 31, 26, 0.2));
+  filter: drop-shadow(0 3px 0 rgba(43, 41, 45, 0.22));
   transition: left 160ms linear;
 }
 
 .timer-hud.is-free-play .timer-fill {
-  background: linear-gradient(90deg, #69db7c, #74c0fc, #ffd43b);
+  background: linear-gradient(90deg, var(--accent-green), var(--accent-blue), var(--accent-gold));
 }
 
 .timer-hud.is-warm .timer-fill {
-  background: linear-gradient(90deg, #f6ad55, #ffd43b);
+  background: linear-gradient(90deg, var(--accent-orange), var(--accent-gold));
 }
 
 .timer-hud.is-urgent {
@@ -328,7 +376,7 @@
 }
 
 .timer-hud.is-urgent .timer-fill {
-  background: linear-gradient(90deg, #e53e3e, #ff7b54);
+  background: linear-gradient(90deg, var(--accent-red), var(--accent-coral));
   animation: timerRedPulse 0.65s ease-in-out infinite alternate;
 }
 

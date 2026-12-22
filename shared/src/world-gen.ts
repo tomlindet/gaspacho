@@ -1,3 +1,4 @@
+import type { DecorAmountHint, DecorScaleHint, StoryRole } from './constants.ts'
 import type { Asset } from './schemas.ts'
 
 // Deterministic chunk generation contract for the infinite 2D paper world.
@@ -38,19 +39,50 @@ export type AssetCatalog = {
   characters: Asset[]
   enemies: Asset[]
   weapons: Asset[]
+  throwables: Asset[]
   foods: Asset[]
   decors: Asset[]
   grounds: Asset[]
+  letters: Asset[]
+  stories: Asset[]
+}
+
+export type StoryLandmarkPlacement = {
+  role: 'crystal_cave' | 'fairy' | 'magician'
+  assetId: string | null
+  x: number
+  y: number
+}
+
+export type StoryWorldPlan = {
+  fairy: StoryLandmarkPlacement
+  magician: StoryLandmarkPlacement
+  crystalCave: StoryLandmarkPlacement
+  crystalAssetId: string | null
 }
 
 const CHUNK_BIOMES: readonly ChunkBiome[] = ['meadow', 'sandy', 'berry', 'mint']
 const BIOME_REGION_CHUNKS = 3
 const BIOME_SEED_SALT = 0x4b1d2e3f
+const UNIQUE_DECOR_SEED_SALT = 0x7a31c905
+const UNIQUE_DECOR_CHUNK_RADIUS = 2
 const GROUND_PATCH_COUNT = 4
 const ORIGIN_CLEAR_RADIUS_PX = 160
 const STARTER_WEAPON_DISTANCE_PX = 96
 const SPAWN_MIN_SPACING_PX = 96
 const SPAWN_ATTEMPTS_PER_ITEM_MAX = 12
+
+const DECOR_SCALE_MULTIPLIER: Record<DecorScaleHint, number> = {
+  large: 1.65,
+  medium: 1,
+  small: 0.62
+}
+
+const DECOR_AMOUNT_WEIGHT: Record<Exclude<DecorAmountHint, 'unique'>, number> = {
+  few: 1,
+  lots: 5
+}
+const DECOR_DEFAULT_WEIGHT = 2
 
 const BIOME_TINTS: Record<ChunkBiome, readonly string[]> = {
   meadow: ['#e8f2d6', '#dcedc8', '#eef6df', '#e2eed0'],
@@ -66,6 +98,9 @@ export function partitionAssetCatalog(assets: readonly Asset[]): AssetCatalog {
     enemies: [],
     foods: [],
     grounds: [],
+    letters: [],
+    stories: [],
+    throwables: [],
     weapons: []
   }
   for (const asset of assets) {
@@ -78,7 +113,12 @@ export function partitionAssetCatalog(assets: readonly Asset[]): AssetCatalog {
         catalog.enemies.push(asset)
         break
       case 'weapon':
-        catalog.weapons.push(asset)
+        // Throwables are ammo for shooting weapons and never spawn as floor pickups.
+        if (asset.meta.weaponKind === 'throwable') {
+          catalog.throwables.push(asset)
+        } else {
+          catalog.weapons.push(asset)
+        }
         break
       case 'food':
         catalog.foods.push(asset)
@@ -89,9 +129,66 @@ export function partitionAssetCatalog(assets: readonly Asset[]): AssetCatalog {
       case 'ground':
         catalog.grounds.push(asset)
         break
+      case 'letter':
+        catalog.letters.push(asset)
+        break
+      case 'story':
+        catalog.stories.push(asset)
+        break
     }
   }
   return catalog
+}
+
+const STORY_LANDMARK_SEED_SALT = 0x51a9c37d
+
+function findStoryAssetId(stories: readonly Asset[], role: StoryRole): string | null {
+  // Pick the most recently added active sprite for each story role.
+  let best: Asset | null = null
+  for (const asset of stories) {
+    if (asset.deletedAt !== null || asset.meta.storyRole !== role) continue
+    if (!best || asset.createdAt >= best.createdAt) {
+      best = asset
+    }
+  }
+  return best?.id ?? null
+}
+
+/**
+ * Deterministically places the 3 unique world story landmarks (Fairy, Magician, Crystal Cave)
+ * once per seeded world in 3 well-separated directions within fun walking distance of origin.
+ */
+export function generateStoryWorldPlan(worldSeed: number, catalog: AssetCatalog): StoryWorldPlan {
+  const rng = createPrng(hashCoords(worldSeed ^ STORY_LANDMARK_SEED_SALT, 0, 0))
+  const centerX = CHUNK_SIZE_PX / 2
+  const centerY = CHUNK_SIZE_PX / 2
+  const baseAngle = rng() * Math.PI * 2
+  const roles: readonly ('fairy' | 'magician' | 'crystal_cave')[] = [
+    'fairy',
+    'magician',
+    'crystal_cave'
+  ]
+
+  const place = (
+    role: 'fairy' | 'magician' | 'crystal_cave',
+    slotIndex: number
+  ): StoryLandmarkPlacement => {
+    const angle = baseAngle + (Math.PI * 2 * slotIndex) / roles.length + (rng() - 0.5) * 0.45
+    const dist = 760 + rng() * 440
+    return {
+      assetId: findStoryAssetId(catalog.stories, role),
+      role,
+      x: Math.round(centerX + Math.cos(angle) * dist),
+      y: Math.round(centerY + Math.sin(angle) * dist)
+    }
+  }
+
+  return {
+    crystalAssetId: findStoryAssetId(catalog.stories, 'crystal'),
+    crystalCave: place('crystal_cave', 2),
+    fairy: place('fairy', 0),
+    magician: place('magician', 1)
+  }
 }
 
 export function generateChunk(
@@ -165,12 +262,174 @@ export function generateChunk(
     }
   }
 
-  addSpawns('decor', catalog.decors, 6)
+  addDecorSpawns(
+    worldSeed,
+    chunkX,
+    chunkY,
+    originX,
+    originY,
+    isOriginChunk,
+    centerX,
+    centerY,
+    catalog.decors,
+    spawns,
+    rng
+  )
   addSpawns('food', catalog.foods, 3)
   addSpawns('weapon', catalog.weapons, 1)
   addSpawns('enemy', catalog.enemies, isOriginChunk ? 2 : 3)
 
   return { chunkX, chunkY, biome, groundPatches, spawns }
+}
+
+/**
+ * Deterministically assigns a single home chunk within [-UNIQUE_DECOR_CHUNK_RADIUS..+radius]
+ * for a decor asset tagged with `decorAmount: 'unique'`.
+ */
+export function getUniqueDecorHomeChunk(
+  worldSeed: number,
+  assetId: string
+): { chunkX: number; chunkY: number } {
+  const span = UNIQUE_DECOR_CHUNK_RADIUS * 2 + 1
+  const idHash = hashString(assetId)
+  const h1 = hashCoords(worldSeed ^ UNIQUE_DECOR_SEED_SALT, idHash, 1)
+  const h2 = hashCoords(worldSeed ^ UNIQUE_DECOR_SEED_SALT, idHash, 2)
+  return {
+    chunkX: (h1 % span) - UNIQUE_DECOR_CHUNK_RADIUS,
+    chunkY: (h2 % span) - UNIQUE_DECOR_CHUNK_RADIUS
+  }
+}
+
+function addDecorSpawns(
+  worldSeed: number,
+  chunkX: number,
+  chunkY: number,
+  originX: number,
+  originY: number,
+  isOriginChunk: boolean,
+  centerX: number,
+  centerY: number,
+  decors: readonly Asset[],
+  spawns: WorldSpawn[],
+  rng: () => number
+): void {
+  const uniqueDecors: Asset[] = []
+  const repeatableDecors: Asset[] = []
+  for (const asset of decors) {
+    if (asset.meta.decorAmount === 'unique') {
+      uniqueDecors.push(asset)
+    } else {
+      repeatableDecors.push(asset)
+    }
+  }
+
+  // Spawn each unique decor strictly once in the entire world (inside its seeded home chunk).
+  for (const asset of uniqueDecors) {
+    const home = getUniqueDecorHomeChunk(worldSeed, asset.id)
+    if (home.chunkX !== chunkX || home.chunkY !== chunkY) {
+      continue
+    }
+    const position = findSpawnPosition(
+      originX,
+      originY,
+      isOriginChunk,
+      centerX,
+      centerY,
+      spawns,
+      rng
+    )
+    if (!position) continue
+    spawns.push({
+      assetId: asset.id,
+      kind: 'decor',
+      scale: computeDecorScale(asset, rng),
+      spawnId: `${String(chunkX)}:${String(chunkY)}:decor:unique:${asset.id}`,
+      x: position.x,
+      y: position.y
+    })
+  }
+
+  // If the user has decor assets and all of them are unique, skip repeatable fallbacks.
+  if (decors.length > 0 && repeatableDecors.length === 0) {
+    return
+  }
+
+  const decorCount = computeChunkDecorCount(repeatableDecors)
+  for (let i = 0; i < decorCount; i++) {
+    const position = findSpawnPosition(
+      originX,
+      originY,
+      isOriginChunk,
+      centerX,
+      centerY,
+      spawns,
+      rng
+    )
+    if (!position) continue
+    const asset = pickWeightedDecor(repeatableDecors, rng)
+    spawns.push({
+      assetId: asset?.id ?? null,
+      kind: 'decor',
+      scale: computeDecorScale(asset, rng),
+      spawnId: `${String(chunkX)}:${String(chunkY)}:decor:${String(i)}`,
+      x: position.x,
+      y: position.y
+    })
+  }
+}
+
+function computeDecorScale(asset: Asset | undefined, rng: () => number): number {
+  const jitter = 0.85 + rng() * 0.3
+  const hint = asset?.meta.decorScale
+  const multiplier = hint ? DECOR_SCALE_MULTIPLIER[hint] : 1
+  return jitter * multiplier
+}
+
+function getDecorWeight(asset: Asset): number {
+  const hint = asset.meta.decorAmount
+  if (hint === 'few' || hint === 'lots') {
+    return DECOR_AMOUNT_WEIGHT[hint]
+  }
+  return DECOR_DEFAULT_WEIGHT
+}
+
+function computeChunkDecorCount(repeatableDecors: readonly Asset[]): number {
+  if (repeatableDecors.length === 0) {
+    return 6
+  }
+  let totalWeight = 0
+  for (const asset of repeatableDecors) {
+    totalWeight += getDecorWeight(asset)
+  }
+  const avgWeight = totalWeight / repeatableDecors.length
+  if (avgWeight <= 1.2) return 4
+  if (avgWeight >= 3.5) return 9
+  return 6
+}
+
+function pickWeightedDecor(items: readonly Asset[], rng: () => number): Asset | undefined {
+  if (items.length === 0) return undefined
+  let totalWeight = 0
+  for (const item of items) {
+    totalWeight += getDecorWeight(item)
+  }
+  let roll = rng() * totalWeight
+  for (const item of items) {
+    roll -= getDecorWeight(item)
+    if (roll <= 0) {
+      return item
+    }
+  }
+  return items[items.length - 1]
+}
+
+function hashString(input: string): number {
+  let hash = 2166136261
+  for (let i = 0; i < input.length; i++) {
+    hash ^= input.charCodeAt(i)
+    hash = Math.imul(hash, 16777619)
+  }
+  return hash >>> 0
 }
 
 function pickChunkBiome(worldSeed: number, chunkX: number, chunkY: number): ChunkBiome {

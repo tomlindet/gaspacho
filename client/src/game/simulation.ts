@@ -10,6 +10,7 @@ import {
   type FoodEffect,
   FR,
   generateChunk,
+  generateStoryWorldPlan,
   hashCoords,
   rectsOverlap,
   resolveAabbOverlap,
@@ -32,7 +33,58 @@ export type EquippedWeapon = {
   assetId: string | null
   variantIndex: number
   reachPx: number
+  kind: 'blunt' | 'shooting'
+  ammoAssetId: string | null
 }
+
+export type ProjectileEntity = {
+  x: number
+  y: number
+  vx: number
+  vy: number
+  spinAngle: number
+  spinSpeed: number
+  assetId: string | null
+  variantIndex: number
+  lifeSec: number
+  isDud: boolean
+  powerCharged: boolean
+}
+
+export type StoryNpcState = {
+  role: 'fairy' | 'magician'
+  assetId: string | null
+  x: number
+  y: number
+  boonGranted: boolean
+  bobPhase: number
+}
+
+export type CrystalCaveState = {
+  assetId: string | null
+  x: number
+  y: number
+  crystalAssetId: string | null
+  crystalCollected: boolean
+  crystalBobPhase: number
+}
+
+export type StoryRuntimeState = {
+  location: 'cave' | 'world'
+  surfaceReturnX: number
+  surfaceReturnY: number
+  caveTransitionCooldownSec: number
+  fairy: StoryNpcState
+  magician: StoryNpcState
+  crystalCave: CrystalCaveState
+}
+
+export const CAVE_HALF_W = 290
+export const CAVE_HALF_H = 210
+export const CAVE_CRYSTAL_X = 0
+export const CAVE_CRYSTAL_Y = -58
+export const CAVE_EXIT_X = 0
+export const CAVE_EXIT_Y = 188
 
 export type PlayerEntity = {
   x: number
@@ -58,6 +110,9 @@ export type PlayerEntity = {
   foodEffect: FoodEffect | null
   foodEffectTimerSec: number
   foodEffectDurationSec: number
+  hasFairyBoon: boolean
+  hasMagicianBoon: boolean
+  hasCrystal: boolean
   rainbowTrailTimerSec: number
   lastValidX: number
   lastValidY: number
@@ -91,6 +146,8 @@ export type GroundWeapon = {
   x: number
   y: number
   reachPx: number
+  kind: 'blunt' | 'shooting'
+  ammoAssetId: string | null
   scale: number
   bobPhase: number
   isNearby: boolean
@@ -141,6 +198,8 @@ export type FallingDrop = {
   swayPhase: number
   effect: FoodEffect
   reachPx: number
+  weaponKind: 'blunt' | 'shooting'
+  ammoAssetId: string | null
 }
 
 export type FxParticle = {
@@ -158,7 +217,8 @@ export type FxParticle = {
 }
 
 export type ActiveEventBanner = {
-  kind: SandboxEventKind
+  kind: SandboxEventKind | 'story'
+  icon: string
   label: string
   remainingSec: number
   totalSec: number
@@ -181,10 +241,12 @@ export type GameSimulation = {
   player: PlayerEntity
   enemies: EnemyEntity[]
   weapons: GroundWeapon[]
+  projectiles: ProjectileEntity[]
   foods: GroundFood[]
   decors: DecorEntity[]
   critters: CritterEntity[]
   fallingDrops: FallingDrop[]
+  story: StoryRuntimeState
   fx: FxParticle[]
   chaos: ChaosState
   cameraX: number
@@ -211,7 +273,15 @@ const FX_MAX = 220
 const EVENT_INTERVAL_MIN_SEC = 75
 const EVENT_INTERVAL_MAX_SEC = 120
 const FIRST_EVENT_DELAY_SEC = 58
-const RAINBOW_TRAIL_COLORS = ['#ff595e', '#ffca3a', '#8ac926', '#1982c4', '#9b5de5'] as const
+const RAINBOW_TRAIL_COLORS = [
+  '#df3b2c',
+  '#f28c1b',
+  '#f5c423',
+  '#4fa444',
+  '#29a3d6',
+  '#7e3b8c',
+  '#ec88b2'
+] as const
 
 export function createInputState(): InputState {
   return {
@@ -222,6 +292,13 @@ export function createInputState(): InputState {
     swingQueued: false
   }
 }
+
+const SHOOT_COOLDOWN_SEC = 0.34
+const SHOOT_MISFIRE_CHANCE = 0.16
+const SHOOT_SPREAD_RAD = 0.24
+const PROJECTILE_SPEED_PX = 520
+const PROJECTILE_MAX = 48
+const STORY_CLEAR_RADIUS_PX = 165
 
 export function createGameSimulation(options: {
   worldSeed: number
@@ -236,6 +313,8 @@ export function createGameSimulation(options: {
   for (const asset of options.assets) {
     if (asset.deletedAt === null) assetsById.set(asset.id, asset)
   }
+
+  const storyPlan = generateStoryWorldPlan(options.worldSeed, options.catalog)
 
   const sim: GameSimulation = {
     activeEvent: null,
@@ -265,6 +344,9 @@ export function createGameSimulation(options: {
       foodEffect: null,
       foodEffectDurationSec: FOOD_EFFECT_DURATION_SEC,
       foodEffectTimerSec: 0,
+      hasCrystal: false,
+      hasFairyBoon: false,
+      hasMagicianBoon: false,
       heroAssetId: options.heroAssetId,
       heroFallbackKey: options.heroFallbackKey,
       hitFlashSec: 0,
@@ -288,7 +370,38 @@ export function createGameSimulation(options: {
       x: startX,
       y: startY
     },
+    projectiles: [],
     shakeIntensity: 0,
+    story: {
+      caveTransitionCooldownSec: 0,
+      crystalCave: {
+        assetId: storyPlan.crystalCave.assetId,
+        crystalAssetId: storyPlan.crystalAssetId,
+        crystalBobPhase: 0,
+        crystalCollected: false,
+        x: storyPlan.crystalCave.x,
+        y: storyPlan.crystalCave.y
+      },
+      fairy: {
+        assetId: storyPlan.fairy.assetId,
+        bobPhase: 0,
+        boonGranted: false,
+        role: 'fairy',
+        x: storyPlan.fairy.x,
+        y: storyPlan.fairy.y
+      },
+      location: 'world',
+      magician: {
+        assetId: storyPlan.magician.assetId,
+        bobPhase: 1.8,
+        boonGranted: false,
+        role: 'magician',
+        x: storyPlan.magician.x,
+        y: storyPlan.magician.y
+      },
+      surfaceReturnX: startX,
+      surfaceReturnY: startY
+    },
     weapons: [],
     worldSeed: options.worldSeed
   }
@@ -351,23 +464,42 @@ export function stepSimulation(sim: GameSimulation, input: InputState, rawDtSec:
   }
 
   updatePlayer(sim, input, dt)
-  streamChunksAroundPlayer(sim)
-  updateDecors(sim, dt)
-  updateWeapons(sim, input, dt)
-  updateFoods(sim, dt)
-  updateEnemies(sim, dt)
-  updateFallingDrops(sim, dt)
-  updateCritters(sim, dt)
-  updateEvents(sim, dt)
+  updateProjectiles(sim, dt)
+  updateStoryElements(sim, dt)
+
+  if (sim.story.location === 'world') {
+    streamChunksAroundPlayer(sim)
+    updateDecors(sim, dt)
+    updateWeapons(sim, input, dt)
+    updateFoods(sim, dt)
+    updateEnemies(sim, dt)
+    updateFallingDrops(sim, dt)
+    updateCritters(sim, dt)
+    updateEvents(sim, dt)
+  } else {
+    input.swapQueued = false
+    if (sim.activeEvent) {
+      sim.activeEvent.remainingSec -= dt
+      if (sim.activeEvent.remainingSec <= 0) {
+        sim.activeEvent = null
+      }
+    }
+  }
+
   updateFx(sim, dt)
   updateChaos(sim.chaos, dt)
 
-  // Smooth camera follow with subtle look-ahead.
-  const targetCamX = p.x + p.vx * 0.14
-  const targetCamY = p.y + p.vy * 0.14
-  const camLerp = Math.min(1, dt * 8)
-  sim.cameraX += (targetCamX - sim.cameraX) * camLerp
-  sim.cameraY += (targetCamY - sim.cameraY) * camLerp
+  // Smooth camera follow (centered inside the cozy Crystal Cave, smooth look-ahead outside).
+  if (sim.story.location === 'cave') {
+    sim.cameraX += (p.x * 0.25 - sim.cameraX) * Math.min(1, dt * 8)
+    sim.cameraY += (p.y * 0.25 - sim.cameraY) * Math.min(1, dt * 8)
+  } else {
+    const targetCamX = p.x + p.vx * 0.14
+    const targetCamY = p.y + p.vy * 0.14
+    const camLerp = Math.min(1, dt * 8)
+    sim.cameraX += (targetCamX - sim.cameraX) * camLerp
+    sim.cameraY += (targetCamY - sim.cameraY) * camLerp
+  }
 }
 
 function updatePlayer(sim: GameSimulation, input: InputState, dt: number): void {
@@ -412,8 +544,9 @@ function updatePlayer(sim: GameSimulation, input: InputState, dt: number): void 
       else if (moveX > 0.1) p.facingX = 1
     }
 
+    const fairyBoost = p.hasFairyBoon ? 1.24 : 1
     const speedBoost = p.foodEffect === 'turbo' ? 1.72 : p.foodEffect === 'giant' ? 0.9 : 1
-    const maxSpeed = PLAYER_SPEED_BASE * speedBoost
+    const maxSpeed = PLAYER_SPEED_BASE * speedBoost * fairyBoost
 
     const accel = moveLen > 0 ? 12 : 8.5
     p.vx += (moveX * maxSpeed - p.vx) * Math.min(1, accel * dt)
@@ -424,25 +557,36 @@ function updatePlayer(sim: GameSimulation, input: InputState, dt: number): void 
     p.x += p.vx * dt
     p.y += p.vy * dt
 
-    // Resolve collisions against solid decor.
+    // Resolve collisions against cave walls OR surface solid decor.
     const scale = getPlayerScale(p)
     const boxW = PLAYER_RADIUS_W * Math.min(1.25, scale)
     const boxH = PLAYER_RADIUS_H * Math.min(1.25, scale)
     let collidedSolid = false
-    for (const decor of sim.decors) {
-      if (!decor.solid) continue
-      const moverRect = { h: boxH, w: boxW, x: p.x - boxW / 2, y: p.y - boxH }
-      const obstacleRect = {
-        h: 34 * decor.scale,
-        w: 52 * decor.scale,
-        x: decor.x - 26 * decor.scale,
-        y: decor.y - 34 * decor.scale
-      }
-      const push = resolveAabbOverlap(moverRect, obstacleRect)
-      if (push) {
-        p.x += push.x
-        p.y += push.y
-        collidedSolid = true
+
+    if (sim.story.location === 'cave') {
+      const maxX = CAVE_HALF_W - boxW / 2
+      const maxY = CAVE_HALF_H - 12
+      const minY = -CAVE_HALF_H + 54
+      if (p.x < -maxX) p.x = -maxX
+      if (p.x > maxX) p.x = maxX
+      if (p.y < minY) p.y = minY
+      if (p.y > maxY) p.y = maxY
+    } else {
+      for (const decor of sim.decors) {
+        if (!decor.solid) continue
+        const moverRect = { h: boxH, w: boxW, x: p.x - boxW / 2, y: p.y - boxH }
+        const obstacleRect = {
+          h: 34 * decor.scale,
+          w: 52 * decor.scale,
+          x: decor.x - 26 * decor.scale,
+          y: decor.y - 34 * decor.scale
+        }
+        const push = resolveAabbOverlap(moverRect, obstacleRect)
+        if (push) {
+          p.x += push.x
+          p.y += push.y
+          collidedSolid = true
+        }
       }
     }
 
@@ -471,12 +615,12 @@ function updatePlayer(sim: GameSimulation, input: InputState, dt: number): void 
       const prevSin = Math.sin(p.walkPhase)
       p.walkPhase += dt * hopRate
       const nextSin = Math.sin(p.walkPhase)
-      const hopPeak = p.foodEffect === 'bouncy' ? 30 : 12
+      const hopPeak = p.foodEffect === 'bouncy' ? 30 : p.hasFairyBoon ? 18 : 12
       p.hopHeight = Math.abs(nextSin) * hopPeak
 
       if (prevSin < 0 && nextSin >= 0) {
         playSound('stepHop')
-        if (p.foodEffect === 'turbo') {
+        if (p.foodEffect === 'turbo' || p.hasFairyBoon) {
           spawnDust(sim, p.x, p.y)
         }
       }
@@ -484,14 +628,19 @@ function updatePlayer(sim: GameSimulation, input: InputState, dt: number): void 
       p.hopHeight = Math.max(0, p.hopHeight - dt * 95)
     }
 
-    // Rainbow sparkle trail!
-    if (p.foodEffect === 'rainbow') {
+    // Rainbow or Fairy sparkle trail!
+    if (p.foodEffect === 'rainbow' || (p.hasFairyBoon && currentSpeed > 45)) {
       p.rainbowTrailTimerSec -= dt
       if (p.rainbowTrailTimerSec <= 0) {
-        p.rainbowTrailTimerSec = 0.055
+        p.rainbowTrailTimerSec = p.foodEffect === 'rainbow' ? 0.055 : 0.14
         const color =
-          RAINBOW_TRAIL_COLORS[Math.floor(sim.elapsedSec * 12) % RAINBOW_TRAIL_COLORS.length] ??
-          '#ffca3a'
+          p.foodEffect === 'rainbow'
+            ? (RAINBOW_TRAIL_COLORS[
+                Math.floor(sim.elapsedSec * 12) % RAINBOW_TRAIL_COLORS.length
+              ] ?? '#ffca3a')
+            : Math.random() < 0.5
+              ? '#ffc9f0'
+              : '#ffd43b'
         pushFx(sim, {
           color,
           lifeSec: 0.65,
@@ -508,15 +657,19 @@ function updatePlayer(sim: GameSimulation, input: InputState, dt: number): void 
       }
     }
 
-    // Weapon swing!
+    // Weapon action: blunt melee swing OR janky shooting weapon with unlimited ammo!
     if (input.swingQueued) {
       input.swingQueued = false
       if (p.weapon && p.swingCooldownSec <= 0) {
-        p.swingTimerSec = SWING_DURATION_SEC
-        p.swingCooldownSec = SWING_COOLDOWN_SEC
-        p.swingAngle = p.facingAngle
-        p.swingHitIds.clear()
-        playSound('weaponSwing')
+        if (p.weapon.kind === 'shooting') {
+          fireShootingWeapon(sim, p.weapon)
+        } else {
+          p.swingTimerSec = SWING_DURATION_SEC
+          p.swingCooldownSec = SWING_COOLDOWN_SEC
+          p.swingAngle = p.facingAngle
+          p.swingHitIds.clear()
+          playSound('weaponSwing')
+        }
       } else if (!p.weapon) {
         // Playful hop if pressing Space with empty hands!
         p.hopHeight = Math.max(p.hopHeight, 18)
@@ -526,7 +679,9 @@ function updatePlayer(sim: GameSimulation, input: InputState, dt: number): void 
 
     if (p.swingTimerSec > 0) {
       p.swingTimerSec = Math.max(0, p.swingTimerSec - dt)
-      checkWeaponSwingHits(sim)
+      if (p.weapon?.kind === 'blunt' && sim.story.location === 'world') {
+        checkWeaponSwingHits(sim)
+      }
     }
   })
 }
@@ -542,7 +697,8 @@ function checkWeaponSwingHits(sim: GameSimulation): void {
   if (!p.weapon) return
 
   const scale = getPlayerScale(p)
-  const reach = p.weapon.reachPx * (p.foodEffect === 'giant' ? 1.45 : 1)
+  const magicianBonus = p.hasMagicianBoon ? 1.3 : 1
+  const reach = p.weapon.reachPx * (p.foodEffect === 'giant' ? 1.45 : 1) * magicianBonus
   const hitCenterX = p.x + Math.cos(p.swingAngle) * (reach * 0.62)
   const hitCenterY = p.y - 22 * scale + Math.sin(p.swingAngle) * (reach * 0.5)
   const hitRadius = reach * 0.65
@@ -554,11 +710,11 @@ function checkWeaponSwingHits(sim: GameSimulation): void {
     if (dist > hitRadius + 30 * enemy.scale) continue
 
     p.swingHitIds.add(enemy.spawnId)
-    const dmg = p.foodEffect === 'giant' ? 2 : 1
+    const dmg = (p.foodEffect === 'giant' ? 2 : 1) + (p.hasMagicianBoon ? 1 : 0)
     enemy.hp -= dmg
     enemy.hitFlashSec = 0.16
     const knockAngle = Math.atan2(enemy.y - p.y, enemy.x - p.x)
-    const knockForce = p.foodEffect === 'giant' ? 520 : 380
+    const knockForce = (p.foodEffect === 'giant' ? 520 : 380) * (p.hasMagicianBoon ? 1.3 : 1)
     enemy.vx = Math.cos(knockAngle) * knockForce
     enemy.vy = Math.sin(knockAngle) * knockForce
     sim.shakeIntensity = Math.max(sim.shakeIntensity, p.foodEffect === 'giant' ? 9 : 5)
@@ -568,6 +724,273 @@ function checkWeaponSwingHits(sim: GameSimulation): void {
     } else {
       playSound('enemyHit')
       spawnStars(sim, enemy.x, enemy.y - 34 * enemy.scale, 4)
+    }
+  }
+}
+
+function resolveProjectileAssetId(sim: GameSimulation, weapon: EquippedWeapon): string | null {
+  if (weapon.ammoAssetId && sim.assetsById.has(weapon.ammoAssetId)) {
+    return weapon.ammoAssetId
+  }
+  if (sim.catalog.throwables.length > 0) {
+    const picked = sim.catalog.throwables[Math.floor(Math.random() * sim.catalog.throwables.length)]
+    return picked?.id ?? null
+  }
+  return null
+}
+
+function fireShootingWeapon(sim: GameSimulation, weapon: EquippedWeapon): void {
+  const p = sim.player
+  const scale = getPlayerScale(p)
+  p.swingTimerSec = 0.14
+  p.swingCooldownSec = SHOOT_COOLDOWN_SEC
+  p.swingAngle = p.facingAngle
+
+  const barrelX = p.x + Math.cos(p.facingAngle) * 34 * scale
+  const barrelY = p.y - 28 * scale - p.hopHeight + Math.sin(p.facingAngle) * 20 * scale
+  const ammoAssetId = resolveProjectileAssetId(sim, weapon)
+
+  // Playful janky misfire (~16% chance): comical puff, tiny hop, and a wobbly dud plop!
+  if (Math.random() < SHOOT_MISFIRE_CHANCE) {
+    playSound('misfire')
+    p.hopHeight = Math.max(p.hopHeight, 14)
+    p.vx -= Math.cos(p.facingAngle) * 90
+    p.vy -= Math.sin(p.facingAngle) * 90
+    spawnDust(sim, barrelX, barrelY)
+    spawnStars(sim, barrelX, barrelY, 3)
+    const dudAngle = p.facingAngle + (Math.random() - 0.5) * 0.7
+    pushProjectile(sim, {
+      assetId: ammoAssetId,
+      isDud: true,
+      lifeSec: 0.45,
+      powerCharged: false,
+      spinAngle: 0,
+      spinSpeed: 8,
+      variantIndex: Math.floor(Math.random() * 3),
+      vx: Math.cos(dudAngle) * 145,
+      vy: Math.sin(dudAngle) * 145,
+      x: barrelX,
+      y: barrelY
+    })
+    return
+  }
+
+  playSound('shootPop')
+  spawnDust(sim, barrelX, barrelY)
+  const offsets = p.hasMagicianBoon ? [-0.14, 0.14] : [0]
+  for (const baseOffset of offsets) {
+    const spread = (Math.random() - 0.5) * 2 * SHOOT_SPREAD_RAD
+    const angle = p.facingAngle + baseOffset + spread
+    const speed = PROJECTILE_SPEED_PX * (0.9 + Math.random() * 0.22)
+    pushProjectile(sim, {
+      assetId: ammoAssetId,
+      isDud: false,
+      lifeSec: 1.5,
+      powerCharged: p.hasMagicianBoon,
+      spinAngle: Math.random() * Math.PI * 2,
+      spinSpeed: (Math.random() < 0.5 ? -1 : 1) * (10 + Math.random() * 6),
+      variantIndex: Math.floor(Math.random() * 3),
+      vx: Math.cos(angle) * speed,
+      vy: Math.sin(angle) * speed,
+      x: barrelX,
+      y: barrelY
+    })
+  }
+}
+
+function pushProjectile(sim: GameSimulation, proj: ProjectileEntity): void {
+  sim.projectiles.push(proj)
+  if (sim.projectiles.length > PROJECTILE_MAX) {
+    sim.projectiles.splice(0, sim.projectiles.length - PROJECTILE_MAX)
+  }
+}
+
+function updateProjectiles(sim: GameSimulation, dt: number): void {
+  for (let i = sim.projectiles.length - 1; i >= 0; i--) {
+    const proj = sim.projectiles[i]
+    if (!proj) continue
+
+    proj.lifeSec -= dt
+    proj.spinAngle += proj.spinSpeed * dt
+    proj.x += proj.vx * dt
+    proj.y += proj.vy * dt
+
+    if (proj.isDud) {
+      proj.vx *= Math.exp(-4.5 * dt)
+      proj.vy *= Math.exp(-4.5 * dt)
+    }
+
+    if (proj.lifeSec <= 0) {
+      spawnDust(sim, proj.x, proj.y)
+      sim.projectiles.splice(i, 1)
+      continue
+    }
+
+    if (sim.story.location === 'cave') {
+      if (Math.abs(proj.x) > CAVE_HALF_W || Math.abs(proj.y) > CAVE_HALF_H) {
+        spawnStars(sim, proj.x, proj.y, 3)
+        sim.projectiles.splice(i, 1)
+      }
+      continue
+    }
+
+    // Check enemy hits on the surface map!
+    let hit = false
+    for (let ei = sim.enemies.length - 1; ei >= 0; ei--) {
+      const enemy = sim.enemies[ei]
+      if (!enemy) continue
+      const dist = Math.hypot(enemy.x - proj.x, enemy.y - 26 * enemy.scale - proj.y)
+      if (dist > 34 * enemy.scale + 16) continue
+
+      hit = true
+      const dmg = proj.isDud ? 1 : proj.powerCharged ? 2 : 1
+      enemy.hp -= dmg
+      enemy.hitFlashSec = 0.16
+      const knockAngle = Math.atan2(proj.vy, proj.vx)
+      const knockForce = proj.isDud ? 180 : proj.powerCharged ? 460 : 320
+      enemy.vx = Math.cos(knockAngle) * knockForce
+      enemy.vy = Math.sin(knockAngle) * knockForce
+      sim.shakeIntensity = Math.max(sim.shakeIntensity, proj.powerCharged ? 7 : 4)
+
+      if (enemy.hp <= 0) {
+        defeatEnemy(sim, ei)
+      } else {
+        playSound('enemyHit')
+        spawnStars(sim, proj.x, proj.y, 4)
+      }
+      break
+    }
+
+    if (hit) {
+      sim.projectiles.splice(i, 1)
+      continue
+    }
+
+    // Clink off solid decor
+    for (const decor of sim.decors) {
+      if (!decor.solid) continue
+      if (Math.hypot(decor.x - proj.x, decor.y - 20 * decor.scale - proj.y) < 30 * decor.scale) {
+        spawnDust(sim, proj.x, proj.y)
+        sim.projectiles.splice(i, 1)
+        break
+      }
+    }
+  }
+}
+
+function updateStoryElements(sim: GameSimulation, dt: number): void {
+  const p = sim.player
+  const story = sim.story
+  story.caveTransitionCooldownSec = Math.max(0, story.caveTransitionCooldownSec - dt)
+  story.fairy.bobPhase += dt * 3.8
+  story.magician.bobPhase += dt * 2.6
+  story.crystalCave.crystalBobPhase += dt * 3.2
+
+  if (story.location === 'cave') {
+    // Collect the glowing Crystal inside the cave!
+    if (
+      !story.crystalCave.crystalCollected &&
+      Math.hypot(p.x - CAVE_CRYSTAL_X, p.y - CAVE_CRYSTAL_Y) < 62
+    ) {
+      story.crystalCave.crystalCollected = true
+      p.hasCrystal = true
+      p.hopHeight = 32
+      playSound('magicChime')
+      playSound('eventFanfare')
+      spawnConfettiBurst(sim, CAVE_CRYSTAL_X, CAVE_CRYSTAL_Y - 24, 42)
+      spawnFxRing(sim, CAVE_CRYSTAL_X, CAVE_CRYSTAL_Y - 12, '#3bc9db', 84)
+      sim.activeEvent = {
+        icon: '💎',
+        kind: 'story',
+        label: FR.arcade.story.crystalCollected,
+        remainingSec: 5,
+        totalSec: 5
+      }
+    }
+
+    // Walk back out through the bottom exit doorway!
+    if (
+      story.caveTransitionCooldownSec <= 0 &&
+      Math.hypot(p.x - CAVE_EXIT_X, p.y - CAVE_EXIT_Y) < 56
+    ) {
+      story.location = 'world'
+      story.caveTransitionCooldownSec = 0.85
+      sim.projectiles = []
+      p.x = story.surfaceReturnX
+      p.y = story.surfaceReturnY
+      p.lastValidX = p.x
+      p.lastValidY = p.y
+      p.vx = 0
+      p.vy = 0
+      sim.cameraX = p.x
+      sim.cameraY = p.y
+      playSound('stepHop')
+      spawnStars(sim, p.x, p.y - 24, 6)
+    }
+    return
+  }
+
+  // Surface world: Fairy permanent boon (faster sparkly bouncy steps!)
+  if (!story.fairy.boonGranted && Math.hypot(p.x - story.fairy.x, p.y - story.fairy.y) < 68) {
+    story.fairy.boonGranted = true
+    p.hasFairyBoon = true
+    p.hopHeight = 30
+    playSound('magicChime')
+    spawnConfettiBurst(sim, story.fairy.x, story.fairy.y - 36, 30)
+    spawnFxRing(sim, story.fairy.x, story.fairy.y - 24, '#ff85b3', 72)
+    sim.activeEvent = {
+      icon: '🧚',
+      kind: 'story',
+      label: FR.arcade.story.boonFairy,
+      remainingSec: 5,
+      totalSec: 5
+    }
+  }
+
+  // Surface world: Magician permanent boon (mega bonks + twin sparkle shots!)
+  if (
+    !story.magician.boonGranted &&
+    Math.hypot(p.x - story.magician.x, p.y - story.magician.y) < 68
+  ) {
+    story.magician.boonGranted = true
+    p.hasMagicianBoon = true
+    p.hopHeight = 30
+    playSound('magicChime')
+    spawnConfettiBurst(sim, story.magician.x, story.magician.y - 36, 30)
+    spawnFxRing(sim, story.magician.x, story.magician.y - 24, '#9775fa', 72)
+    sim.activeEvent = {
+      icon: '🪄',
+      kind: 'story',
+      label: FR.arcade.story.boonMagician,
+      remainingSec: 5,
+      totalSec: 5
+    }
+  }
+
+  // Surface world: Walk into the Crystal Cave doorway!
+  const cave = story.crystalCave
+  if (story.caveTransitionCooldownSec <= 0 && Math.hypot(p.x - cave.x, p.y - (cave.y - 8)) < 66) {
+    story.location = 'cave'
+    story.caveTransitionCooldownSec = 0.75
+    story.surfaceReturnX = cave.x
+    story.surfaceReturnY = cave.y + 92
+    sim.projectiles = []
+    p.x = CAVE_EXIT_X
+    p.y = CAVE_EXIT_Y - 56
+    p.lastValidX = p.x
+    p.lastValidY = p.y
+    p.vx = 0
+    p.vy = 0
+    sim.cameraX = 0
+    sim.cameraY = 0
+    playSound('magicChime')
+    spawnStars(sim, p.x, p.y - 20, 8)
+    sim.activeEvent = {
+      icon: '💎',
+      kind: 'story',
+      label: FR.arcade.story.caveEntered,
+      remainingSec: 3.5,
+      totalSec: 3.5
     }
   }
 }
@@ -709,9 +1132,11 @@ function updateWeapons(sim: GameSimulation, input: InputState, dt: number): void
         equipWeapon(sim, closestIdx)
         if (previous) {
           sim.weapons.push({
+            ammoAssetId: previous.ammoAssetId,
             assetId: previous.assetId,
             bobPhase: 0,
             isNearby: false,
+            kind: previous.kind,
             reachPx: previous.reachPx,
             scale: 1,
             spawnId: `dropped:${String(sim.dropCounter++)}`,
@@ -733,7 +1158,9 @@ function equipWeapon(sim: GameSimulation, index: number): void {
   sim.weapons.splice(index, 1)
   sim.clearedSpawnIds.add(ground.spawnId)
   sim.player.weapon = {
+    ammoAssetId: ground.ammoAssetId,
     assetId: ground.assetId,
+    kind: ground.kind,
     reachPx: ground.reachPx,
     variantIndex: ground.variantIndex
   }
@@ -818,9 +1245,11 @@ function updateFallingDrops(sim: GameSimulation, dt: number): void {
         })
       } else {
         sim.weapons.push({
+          ammoAssetId: drop.ammoAssetId,
           assetId: drop.assetId,
           bobPhase: 0,
           isNearby: false,
+          kind: drop.weaponKind,
           reachPx: drop.reachPx,
           scale: 1,
           spawnId: drop.id,
@@ -875,7 +1304,10 @@ function updateEvents(sim: GameSimulation, dt: number): void {
 
 function triggerSandboxEvent(sim: GameSimulation, kind: SandboxEventKind, rng: () => number): void {
   playSound('eventFanfare')
+  const icon =
+    kind === 'foodRain' ? '🍩' : kind === 'megaMonster' ? '👾' : kind === 'weaponPile' ? '🎁' : '🐾'
   sim.activeEvent = {
+    icon,
     kind,
     label: FR.arcade.events[kind],
     remainingSec: 4.5,
@@ -894,6 +1326,7 @@ function triggerSandboxEvent(sim: GameSimulation, kind: SandboxEventKind, rng: (
         'rainbow'
       sim.fallingDrops.push({
         altitudePx: 260 + rng() * 190,
+        ammoAssetId: null,
         assetId: foodAsset?.id ?? null,
         effect,
         fallSpeedPxPerSec: 95 + rng() * 35,
@@ -902,6 +1335,7 @@ function triggerSandboxEvent(sim: GameSimulation, kind: SandboxEventKind, rng: (
         reachPx: 70,
         swayPhase: rng() * Math.PI * 2,
         variantIndex: Math.floor(rng() * 3),
+        weaponKind: 'blunt',
         x: p.x + Math.cos(angle) * dist,
         y: p.y + Math.sin(angle) * dist
       })
@@ -937,8 +1371,10 @@ function triggerSandboxEvent(sim: GameSimulation, kind: SandboxEventKind, rng: (
     for (let i = 0; i < 3; i++) {
       const angle = (Math.PI * 2 * i) / 3 + 0.3
       const weaponAsset = pickAsset(sim.catalog.weapons, rng)
+      const wKind = weaponAsset?.meta.weaponKind === 'shooting' ? 'shooting' : 'blunt'
       sim.fallingDrops.push({
         altitudePx: 210 + i * 35,
+        ammoAssetId: weaponAsset?.meta.ammoAssetId ?? null,
         assetId: weaponAsset?.id ?? null,
         effect: 'rainbow',
         fallSpeedPxPerSec: 170,
@@ -947,6 +1383,7 @@ function triggerSandboxEvent(sim: GameSimulation, kind: SandboxEventKind, rng: (
         reachPx: weaponAsset?.meta.weaponReachPx ?? 76,
         swayPhase: rng() * Math.PI * 2,
         variantIndex: i % 3,
+        weaponKind: wKind,
         x: p.x + Math.cos(angle) * 95,
         y: p.y + Math.sin(angle) * 75
       })
@@ -1021,6 +1458,15 @@ function hydrateSingleSpawn(
 ): void {
   switch (spawn.kind) {
     case 'decor': {
+      // Keep the Fairy, Magician, and Crystal Cave clear of random solid obstacles.
+      const { crystalCave, fairy, magician } = sim.story
+      if (
+        Math.hypot(spawn.x - fairy.x, spawn.y - fairy.y) < STORY_CLEAR_RADIUS_PX ||
+        Math.hypot(spawn.x - magician.x, spawn.y - magician.y) < STORY_CLEAR_RADIUS_PX ||
+        Math.hypot(spawn.x - crystalCave.x, spawn.y - crystalCave.y) < STORY_CLEAR_RADIUS_PX + 40
+      ) {
+        return
+      }
       const solid = asset ? (asset.meta.solid ?? true) : isDecorFallbackSolid(hash)
       sim.decors.push({
         assetId: spawn.assetId,
@@ -1071,10 +1517,13 @@ function hydrateSingleSpawn(
       break
     }
     case 'weapon': {
+      const wKind = asset?.meta.weaponKind === 'shooting' ? 'shooting' : 'blunt'
       sim.weapons.push({
+        ammoAssetId: asset?.meta.ammoAssetId ?? null,
         assetId: spawn.assetId,
         bobPhase: (hash % 60) / 10,
         isNearby: false,
+        kind: wKind,
         reachPx: asset?.meta.weaponReachPx ?? 74,
         scale: spawn.scale,
         spawnId: spawn.spawnId,
@@ -1107,10 +1556,13 @@ function dropRandomFood(sim: GameSimulation, x: number, y: number): void {
 
 function dropRandomWeapon(sim: GameSimulation, x: number, y: number): void {
   const asset = sim.catalog.weapons[Math.floor(Math.random() * sim.catalog.weapons.length)]
+  const wKind = asset?.meta.weaponKind === 'shooting' ? 'shooting' : 'blunt'
   sim.weapons.push({
+    ammoAssetId: asset?.meta.ammoAssetId ?? null,
     assetId: asset?.id ?? null,
     bobPhase: 0,
     isNearby: false,
+    kind: wKind,
     reachPx: asset?.meta.weaponReachPx ?? 74,
     scale: 1,
     spawnId: `drop-weapon:${String(sim.dropCounter++)}`,

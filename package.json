@@ -9,6 +9,7 @@
     "build": "pnpm --filter @gaspacho/client build",
     "db:generate": "pnpm --filter @gaspacho/worker db:generate",
     "db:migrate": "pnpm --filter @gaspacho/worker db:migrate",
+    "deploy": "node scripts/deploy.ts",
     "dev": "pnpm --filter @gaspacho/client dev",
     "lint": "eslint --flag unstable_native_nodejs_ts_config .",
     "lint:fix": "eslint --flag unstable_native_nodejs_ts_config --fix .",

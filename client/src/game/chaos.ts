@@ -26,8 +26,16 @@ export type ChaosState = {
 
 const CHAOS_PARTICLES_MAX = 240
 const CHAOS_SOUND_COOLDOWN_MS = 220
-const RAINBOW_COLORS = ['#ff595e', '#ffca3a', '#8ac926', '#1982c4', '#9b5de5'] as const
-const EXPLOSION_COLORS = ['#ff6b35', '#ffd166', '#fff5d6', '#ef476f'] as const
+const RAINBOW_COLORS = [
+  '#df3b2c',
+  '#f28c1b',
+  '#f5c423',
+  '#4fa444',
+  '#29a3d6',
+  '#7e3b8c',
+  '#ec88b2'
+] as const
+const EXPLOSION_COLORS = ['#e85b38', '#f28c1b', '#f5c423', '#df3b2c'] as const
 
 export function createChaosState(): ChaosState {
   return {
