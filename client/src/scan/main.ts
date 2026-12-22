@@ -133,6 +133,8 @@ const PEN_COLOR_SWATCHES: readonly { key: PenColorKey; hex: string; rgb: RgbColo
 ]
 
 const CATEGORY_ICON_PATHS: Record<AssetCategory, string> = {
+  animal:
+    '<circle cx="7" cy="8" r="2" fill="currentColor"/><circle cx="12" cy="6" r="2" fill="currentColor"/><circle cx="17" cy="8" r="2" fill="currentColor"/><path d="M12 11c-3.5 0-6 2.5-6 5.5 0 2 1.5 3.5 3.5 3.5h5c2 0 3.5-1.5 3.5-3.5 0-3-2.5-5.5-6-5.5z" fill="currentColor"/>',
   character:
     '<circle cx="12" cy="7" r="4" fill="currentColor"/><path d="M5 21v-2a7 7 0 0 1 14 0v2z" fill="currentColor"/>',
   decor: '<path d="M12 2L6 11h3l-3 6h5v5h2v-5h5l-3-6h3z" fill="currentColor"/>',
@@ -143,6 +145,8 @@ const CATEGORY_ICON_PATHS: Record<AssetCategory, string> = {
     '<rect x="3" y="13" width="18" height="7" rx="2" fill="currentColor"/><path d="M7 13c0-3 2-5 5-5s5 2 5 5" fill="none" stroke="currentColor" stroke-width="2.2"/>',
   letter:
     '<path d="M10.4 4h3.2l5.6 16h-3.1l-1.2-3.7H9.1L7.9 20H4.8L10.4 4zm-.4 9.7h4L12 7.5l-2 6.2z" fill="currentColor"/>',
+  mount:
+    '<path d="M19 7l-3-3-3 2H8L4 10l2 3v7h3v-5h6v5h3v-7l2-3-1-3zm-4 3a1.2 1.2 0 1 1 0-2.4A1.2 1.2 0 0 1 15 10z" fill="currentColor"/>',
   story:
     '<path d="M12 2l2.4 6.2L21 9.5l-5 4.4 1.5 6.6L12 17l-5.5 3.5L8 13.9 3 9.5l6.6-1.3z" fill="currentColor"/>',
   weapon:
@@ -182,12 +186,14 @@ const TOOL_ITEMS: readonly {
 ]
 
 const DEFAULT_META_BY_CATEGORY: Record<AssetCategory, AssetMeta> = {
+  animal: {},
   character: {},
   decor: { solid: true },
   enemy: { enemyHp: 2 },
   food: { foodEffect: 'giant' },
   ground: {},
   letter: {},
+  mount: {},
   story: {},
   weapon: { weaponKind: 'blunt', weaponReachPx: 72 }
 }

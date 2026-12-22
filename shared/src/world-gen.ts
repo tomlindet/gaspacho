@@ -7,7 +7,7 @@ import { createPrng, hashCoords } from './prng.ts'
 
 export type ChunkBiome = 'meadow' | 'sandy' | 'berry' | 'mint'
 
-export type SpawnKind = 'decor' | 'enemy' | 'food' | 'weapon'
+export type SpawnKind = 'animal' | 'decor' | 'enemy' | 'food' | 'mount' | 'weapon'
 
 export type WorldSpawn = {
   spawnId: string
@@ -36,8 +36,10 @@ export type ChunkData = {
 }
 
 export type AssetCatalog = {
+  animals: Asset[]
   characters: Asset[]
   enemies: Asset[]
+  mounts: Asset[]
   weapons: Asset[]
   throwables: Asset[]
   foods: Asset[]
@@ -93,12 +95,14 @@ const BIOME_TINTS: Record<ChunkBiome, readonly string[]> = {
 
 export function partitionAssetCatalog(assets: readonly Asset[]): AssetCatalog {
   const catalog: AssetCatalog = {
+    animals: [],
     characters: [],
     decors: [],
     enemies: [],
     foods: [],
     grounds: [],
     letters: [],
+    mounts: [],
     stories: [],
     throwables: [],
     weapons: []
@@ -106,11 +110,17 @@ export function partitionAssetCatalog(assets: readonly Asset[]): AssetCatalog {
   for (const asset of assets) {
     if (asset.deletedAt !== null) continue
     switch (asset.category) {
+      case 'animal':
+        catalog.animals.push(asset)
+        break
       case 'character':
         catalog.characters.push(asset)
         break
       case 'enemy':
         catalog.enemies.push(asset)
+        break
+      case 'mount':
+        catalog.mounts.push(asset)
         break
       case 'weapon':
         // Throwables are ammo for shooting weapons and never spawn as floor pickups.
@@ -224,21 +234,24 @@ export function generateChunk(
   const centerX = CHUNK_SIZE_PX / 2
   const centerY = CHUNK_SIZE_PX / 2
 
-  // Guarantee one reachable starter weapon near the player spawn in chunk (0, 0).
-  if (isOriginChunk) {
+  // Guarantee one reachable starter weapon near the player spawn when weapons exist.
+  if (isOriginChunk && catalog.weapons.length > 0) {
     const angle = rng() * Math.PI * 2
     const starterWeapon = pickRandom(catalog.weapons, rng)
-    spawns.push({
-      assetId: starterWeapon?.id ?? null,
-      kind: 'weapon',
-      scale: 1,
-      spawnId: '0:0:weapon:starter',
-      x: centerX + Math.cos(angle) * STARTER_WEAPON_DISTANCE_PX,
-      y: centerY + Math.sin(angle) * STARTER_WEAPON_DISTANCE_PX
-    })
+    if (starterWeapon) {
+      spawns.push({
+        assetId: starterWeapon.id,
+        kind: 'weapon',
+        scale: 1,
+        spawnId: '0:0:weapon:starter',
+        x: centerX + Math.cos(angle) * STARTER_WEAPON_DISTANCE_PX,
+        y: centerY + Math.sin(angle) * STARTER_WEAPON_DISTANCE_PX
+      })
+    }
   }
 
   const addSpawns = (kind: SpawnKind, pool: readonly Asset[], count: number) => {
+    if (pool.length === 0) return
     for (let i = 0; i < count; i++) {
       const position = findSpawnPosition(
         originX,
@@ -251,8 +264,9 @@ export function generateChunk(
       )
       if (!position) continue
       const asset = pickRandom(pool, rng)
+      if (!asset) continue
       spawns.push({
-        assetId: asset?.id ?? null,
+        assetId: asset.id,
         kind,
         scale: 0.85 + rng() * 0.3,
         spawnId: `${String(chunkX)}:${String(chunkY)}:${kind}:${String(i)}`,
@@ -278,6 +292,8 @@ export function generateChunk(
   addSpawns('food', catalog.foods, 3)
   addSpawns('weapon', catalog.weapons, 1)
   addSpawns('enemy', catalog.enemies, isOriginChunk ? 2 : 3)
+  addSpawns('animal', catalog.animals, 2)
+  addSpawns('mount', catalog.mounts, isOriginChunk || rng() < 0.65 ? 1 : 0)
 
   return { chunkX, chunkY, biome, groundPatches, spawns }
 }
@@ -349,8 +365,8 @@ function addDecorSpawns(
     })
   }
 
-  // If the user has decor assets and all of them are unique, skip repeatable fallbacks.
-  if (decors.length > 0 && repeatableDecors.length === 0) {
+  // Only spawn user-uploaded decor elements; never spawn procedural fallback decor.
+  if (repeatableDecors.length === 0) {
     return
   }
 

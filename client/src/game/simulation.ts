@@ -37,6 +37,12 @@ export type EquippedWeapon = {
   ammoAssetId: string | null
 }
 
+export type EquippedMount = {
+  assetId: string | null
+  variantIndex: number
+  scale: number
+}
+
 export type ProjectileEntity = {
   x: number
   y: number
@@ -103,6 +109,7 @@ export type PlayerEntity = {
   heroAssetId: string | null
   heroFallbackKey: BuiltinHeroKey
   weapon: EquippedWeapon | null
+  mount: EquippedMount | null
   swingTimerSec: number
   swingCooldownSec: number
   swingAngle: number
@@ -137,6 +144,38 @@ export type EnemyEntity = {
   wanderAngle: number
   wanderTimerSec: number
   hitFlashSec: number
+}
+
+export type AnimalEntity = {
+  spawnId: string
+  assetId: string | null
+  variantIndex: number
+  x: number
+  y: number
+  vx: number
+  vy: number
+  facingX: -1 | 1
+  scale: number
+  wobblePhase: number
+  wanderAngle: number
+  wanderTimerSec: number
+  happyTimerSec: number
+}
+
+export type MountEntity = {
+  spawnId: string
+  assetId: string | null
+  variantIndex: number
+  x: number
+  y: number
+  vx: number
+  vy: number
+  facingX: -1 | 1
+  scale: number
+  wobblePhase: number
+  wanderAngle: number
+  wanderTimerSec: number
+  isNearby: boolean
 }
 
 export type GroundWeapon = {
@@ -240,6 +279,8 @@ export type GameSimulation = {
   clearedSpawnIds: Set<string>
   player: PlayerEntity
   enemies: EnemyEntity[]
+  animals: AnimalEntity[]
+  mounts: MountEntity[]
   weapons: GroundWeapon[]
   projectiles: ProjectileEntity[]
   foods: GroundFood[]
@@ -318,6 +359,7 @@ export function createGameSimulation(options: {
 
   const sim: GameSimulation = {
     activeEvent: null,
+    animals: [],
     assetsById,
     cameraX: startX,
     cameraY: startY,
@@ -337,6 +379,7 @@ export function createGameSimulation(options: {
     foods: [],
     fx: [],
     loadedChunks: new Map(),
+    mounts: [],
     player: {
       facingAngle: 0,
       facingX: 1,
@@ -356,6 +399,7 @@ export function createGameSimulation(options: {
       invulnSec: 0,
       lastValidX: startX,
       lastValidY: startY,
+      mount: null,
       rainbowTrailTimerSec: 0,
       starBounceSec: 0,
       stuckTimerSec: 0,
@@ -471,13 +515,20 @@ export function stepSimulation(sim: GameSimulation, input: InputState, rawDtSec:
     streamChunksAroundPlayer(sim)
     updateDecors(sim, dt)
     updateWeapons(sim, input, dt)
+    updateMounts(sim, input, dt)
     updateFoods(sim, dt)
     updateEnemies(sim, dt)
+    updateAnimals(sim, dt)
     updateFallingDrops(sim, dt)
     updateCritters(sim, dt)
     updateEvents(sim, dt)
   } else {
-    input.swapQueued = false
+    if (input.swapQueued) {
+      input.swapQueued = false
+      if (p.mount) {
+        dismountPlayer(sim)
+      }
+    }
     if (sim.activeEvent) {
       sim.activeEvent.remainingSec -= dt
       if (sim.activeEvent.remainingSec <= 0) {
@@ -545,8 +596,9 @@ function updatePlayer(sim: GameSimulation, input: InputState, dt: number): void 
     }
 
     const fairyBoost = p.hasFairyBoon ? 1.24 : 1
+    const mountBoost = p.mount ? 1.55 : 1
     const speedBoost = p.foodEffect === 'turbo' ? 1.72 : p.foodEffect === 'giant' ? 0.9 : 1
-    const maxSpeed = PLAYER_SPEED_BASE * speedBoost * fairyBoost
+    const maxSpeed = PLAYER_SPEED_BASE * speedBoost * fairyBoost * mountBoost
 
     const accel = moveLen > 0 ? 12 : 8.5
     p.vx += (moveX * maxSpeed - p.vx) * Math.min(1, accel * dt)
@@ -608,19 +660,19 @@ function updatePlayer(sim: GameSimulation, input: InputState, dt: number): void 
       }
     }
 
-    // Paper Mario walking hop wobble!
+    // Paper Mario walking hop wobble (faster gallop when mounted!).
     const currentSpeed = Math.hypot(p.vx, p.vy)
     if (currentSpeed > 25) {
-      const hopRate = p.foodEffect === 'turbo' ? 17 : 12
+      const hopRate = p.foodEffect === 'turbo' ? 17 : p.mount ? 15 : 12
       const prevSin = Math.sin(p.walkPhase)
       p.walkPhase += dt * hopRate
       const nextSin = Math.sin(p.walkPhase)
-      const hopPeak = p.foodEffect === 'bouncy' ? 30 : p.hasFairyBoon ? 18 : 12
+      const hopPeak = p.foodEffect === 'bouncy' ? 30 : p.mount ? 18 : p.hasFairyBoon ? 18 : 12
       p.hopHeight = Math.abs(nextSin) * hopPeak
 
       if (prevSin < 0 && nextSin >= 0) {
         playSound('stepHop')
-        if (p.foodEffect === 'turbo' || p.hasFairyBoon) {
+        if (p.foodEffect === 'turbo' || p.hasFairyBoon || p.mount) {
           spawnDust(sim, p.x, p.y)
         }
       }
@@ -725,6 +777,18 @@ function checkWeaponSwingHits(sim: GameSimulation): void {
       playSound('enemyHit')
       spawnStars(sim, enemy.x, enemy.y - 34 * enemy.scale, 4)
     }
+  }
+
+  // Friendly animals cannot be killed — they just do a happy/startled hop!
+  for (const animal of sim.animals) {
+    if (p.swingHitIds.has(animal.spawnId)) continue
+    const dist = Math.hypot(animal.x - hitCenterX, animal.y - 24 * animal.scale - hitCenterY)
+    if (dist > hitRadius + 30 * animal.scale) continue
+    p.swingHitIds.add(animal.spawnId)
+    animal.happyTimerSec = 0.65
+    animal.vy -= 40
+    playSound('stepHop')
+    spawnStars(sim, animal.x, animal.y - 34 * animal.scale, 3)
   }
 }
 
@@ -861,6 +925,19 @@ function updateProjectiles(sim: GameSimulation, dt: number): void {
       break
     }
 
+    if (!hit) {
+      // Friendly animals cannot be harmed by projectiles either!
+      for (const animal of sim.animals) {
+        const dist = Math.hypot(animal.x - proj.x, animal.y - 24 * animal.scale - proj.y)
+        if (dist > 30 * animal.scale + 16) continue
+        hit = true
+        animal.happyTimerSec = 0.65
+        playSound('stepHop')
+        spawnStars(sim, proj.x, proj.y, 3)
+        break
+      }
+    }
+
     if (hit) {
       sim.projectiles.splice(i, 1)
       continue
@@ -930,8 +1007,12 @@ function updateStoryElements(sim: GameSimulation, dt: number): void {
     return
   }
 
-  // Surface world: Fairy permanent boon (faster sparkly bouncy steps!)
-  if (!story.fairy.boonGranted && Math.hypot(p.x - story.fairy.x, p.y - story.fairy.y) < 68) {
+  // Surface world: Fairy permanent boon (only active when a Fairy sprite is uploaded)
+  if (
+    story.fairy.assetId &&
+    !story.fairy.boonGranted &&
+    Math.hypot(p.x - story.fairy.x, p.y - story.fairy.y) < 68
+  ) {
     story.fairy.boonGranted = true
     p.hasFairyBoon = true
     p.hopHeight = 30
@@ -947,8 +1028,9 @@ function updateStoryElements(sim: GameSimulation, dt: number): void {
     }
   }
 
-  // Surface world: Magician permanent boon (mega bonks + twin sparkle shots!)
+  // Surface world: Magician permanent boon (only active when a Magician sprite is uploaded)
   if (
+    story.magician.assetId &&
     !story.magician.boonGranted &&
     Math.hypot(p.x - story.magician.x, p.y - story.magician.y) < 68
   ) {
@@ -967,9 +1049,13 @@ function updateStoryElements(sim: GameSimulation, dt: number): void {
     }
   }
 
-  // Surface world: Walk into the Crystal Cave doorway!
+  // Surface world: Walk into the Crystal Cave doorway (only active when uploaded)
   const cave = story.crystalCave
-  if (story.caveTransitionCooldownSec <= 0 && Math.hypot(p.x - cave.x, p.y - (cave.y - 8)) < 66) {
+  if (
+    cave.assetId &&
+    story.caveTransitionCooldownSec <= 0 &&
+    Math.hypot(p.x - cave.x, p.y - (cave.y - 8)) < 66
+  ) {
     story.location = 'cave'
     story.caveTransitionCooldownSec = 0.75
     story.surfaceReturnX = cave.x
@@ -1147,8 +1233,136 @@ function updateWeapons(sim: GameSimulation, input: InputState, dt: number): void
         }
       }
     }
-  } else {
+  }
+}
+
+function updateMounts(sim: GameSimulation, input: InputState, dt: number): void {
+  const p = sim.player
+  let closestIdx = -1
+  let closestDist = 84
+
+  for (let i = sim.mounts.length - 1; i >= 0; i--) {
+    const mount = sim.mounts[i]
+    if (!mount) continue
+    mount.isNearby = false
+
+    const dist = Math.hypot(p.x - mount.x, p.y - mount.y)
+    if (dist > ENEMY_DESPAWN_RANGE_PX) {
+      sim.mounts.splice(i, 1)
+      continue
+    }
+
+    mount.wobblePhase += dt * 4.5
+    mount.wanderTimerSec -= dt
+    if (mount.wanderTimerSec <= 0) {
+      mount.wanderTimerSec = 2 + Math.random() * 2.5
+      mount.wanderAngle = Math.random() * Math.PI * 2
+    }
+    const wanderSpeed = 28
+    mount.vx += (Math.cos(mount.wanderAngle) * wanderSpeed - mount.vx) * Math.min(1, 2 * dt)
+    mount.vy += (Math.sin(mount.wanderAngle) * wanderSpeed - mount.vy) * Math.min(1, 2 * dt)
+    if (mount.vx < -5) mount.facingX = -1
+    else if (mount.vx > 5) mount.facingX = 1
+    mount.x += mount.vx * dt
+    mount.y += mount.vy * dt
+
+    if (dist < closestDist) {
+      closestDist = dist
+      closestIdx = i
+    }
+  }
+
+  if (closestIdx >= 0 && !p.mount) {
+    const nearby = sim.mounts[closestIdx]
+    if (nearby) {
+      nearby.isNearby = true
+      if (input.swapQueued) {
+        input.swapQueued = false
+        sim.mounts.splice(closestIdx, 1)
+        sim.clearedSpawnIds.add(nearby.spawnId)
+        p.mount = {
+          assetId: nearby.assetId,
+          scale: nearby.scale,
+          variantIndex: nearby.variantIndex
+        }
+        p.hopHeight = Math.max(p.hopHeight, 26)
+        playSound('powerUp')
+        spawnFxRing(sim, p.x, p.y - 24, '#f5c423', 56)
+        spawnStars(sim, p.x, p.y - 40, 5)
+        return
+      }
+    }
+  }
+
+  if (input.swapQueued) {
     input.swapQueued = false
+    if (p.mount) {
+      dismountPlayer(sim)
+    }
+  }
+}
+
+function dismountPlayer(sim: GameSimulation): void {
+  const p = sim.player
+  if (!p.mount) return
+  const oldMount = p.mount
+  p.mount = null
+  p.hopHeight = Math.max(p.hopHeight, 22)
+  playSound('stepHop')
+  spawnDust(sim, p.x, p.y)
+  if (sim.story.location === 'world') {
+    sim.mounts.push({
+      assetId: oldMount.assetId,
+      facingX: p.facingX,
+      isNearby: false,
+      scale: oldMount.scale,
+      spawnId: `dismounted:${String(sim.dropCounter++)}`,
+      variantIndex: oldMount.variantIndex,
+      vx: 0,
+      vy: 0,
+      wanderAngle: Math.random() * Math.PI * 2,
+      wanderTimerSec: 2,
+      wobblePhase: 0,
+      x: p.x - p.facingX * 24,
+      y: p.y + 8
+    })
+  }
+}
+
+function updateAnimals(sim: GameSimulation, dt: number): void {
+  const p = sim.player
+  for (let i = sim.animals.length - 1; i >= 0; i--) {
+    const animal = sim.animals[i]
+    if (!animal) continue
+
+    const distToPlayer = Math.hypot(p.x - animal.x, p.y - animal.y)
+    if (distToPlayer > ENEMY_DESPAWN_RANGE_PX) {
+      sim.animals.splice(i, 1)
+      continue
+    }
+
+    animal.happyTimerSec = Math.max(0, animal.happyTimerSec - dt)
+    animal.wobblePhase += dt * (animal.happyTimerSec > 0 ? 11 : 6)
+
+    // Friendly animals wander calmly and occasionally hop happily when the player honks nearby.
+    if (p.honkTimerSec > 0.3 && distToPlayer < 220 && animal.happyTimerSec <= 0) {
+      animal.happyTimerSec = 0.7
+    }
+
+    animal.wanderTimerSec -= dt
+    if (animal.wanderTimerSec <= 0) {
+      animal.wanderTimerSec = 1.6 + Math.random() * 2.6
+      animal.wanderAngle = Math.random() * Math.PI * 2
+    }
+    const speed = animal.happyTimerSec > 0 ? 64 : 44
+    animal.vx += (Math.cos(animal.wanderAngle) * speed - animal.vx) * Math.min(1, 2.5 * dt)
+    animal.vy += (Math.sin(animal.wanderAngle) * speed - animal.vy) * Math.min(1, 2.5 * dt)
+
+    if (animal.vx < -5) animal.facingX = -1
+    else if (animal.vx > 5) animal.facingX = 1
+
+    animal.x += animal.vx * dt
+    animal.y += animal.vy * dt
   }
 }
 
@@ -1288,16 +1502,18 @@ function updateEvents(sim: GameSimulation, dt: number): void {
   if (sim.eventCountdownSec > 0) return
 
   const rng = createPrng(hashCoords(sim.worldSeed, 42, sim.eventIndex))
-  const eventPool: readonly SandboxEventKind[] = [
-    'foodRain',
-    'megaMonster',
-    'weaponPile',
-    'critterStampede'
-  ]
-  const chosen = eventPool[Math.floor(rng() * eventPool.length)] ?? 'foodRain'
+  const eventPool: SandboxEventKind[] = []
+  if (sim.catalog.foods.length > 0) eventPool.push('foodRain')
+  if (sim.catalog.weapons.length > 0) eventPool.push('weaponPile')
+  if (sim.catalog.enemies.length > 0) {
+    eventPool.push('megaMonster', 'critterStampede')
+  }
   sim.eventIndex += 1
   sim.eventCountdownSec =
     EVENT_INTERVAL_MIN_SEC + rng() * (EVENT_INTERVAL_MAX_SEC - EVENT_INTERVAL_MIN_SEC)
+
+  const chosen = eventPool[Math.floor(rng() * eventPool.length)]
+  if (!chosen) return
 
   triggerSandboxEvent(sim, chosen, rng)
 }
@@ -1439,6 +1655,8 @@ function hydrateChunkSpawns(sim: GameSimulation, chunk: ChunkData): void {
   const activeIds = new Set<string>()
   for (const d of sim.decors) activeIds.add(d.spawnId)
   for (const e of sim.enemies) activeIds.add(e.spawnId)
+  for (const a of sim.animals) activeIds.add(a.spawnId)
+  for (const m of sim.mounts) activeIds.add(m.spawnId)
   for (const f of sim.foods) activeIds.add(f.spawnId)
   for (const w of sim.weapons) activeIds.add(w.spawnId)
 
@@ -1502,6 +1720,42 @@ function hydrateSingleSpawn(
       })
       break
     }
+    case 'animal': {
+      sim.animals.push({
+        assetId: spawn.assetId,
+        facingX: 1,
+        happyTimerSec: 0,
+        scale: spawn.scale,
+        spawnId: spawn.spawnId,
+        variantIndex: hash % 3,
+        vx: 0,
+        vy: 0,
+        wanderAngle: ((hash % 360) * Math.PI) / 180,
+        wanderTimerSec: 1.5,
+        wobblePhase: (hash % 100) / 10,
+        x: spawn.x,
+        y: spawn.y
+      })
+      break
+    }
+    case 'mount': {
+      sim.mounts.push({
+        assetId: spawn.assetId,
+        facingX: 1,
+        isNearby: false,
+        scale: Math.max(1.25, spawn.scale * 1.35),
+        spawnId: spawn.spawnId,
+        variantIndex: hash % 3,
+        vx: 0,
+        vy: 0,
+        wanderAngle: ((hash % 360) * Math.PI) / 180,
+        wanderTimerSec: 2,
+        wobblePhase: (hash % 100) / 10,
+        x: spawn.x,
+        y: spawn.y
+      })
+      break
+    }
     case 'food': {
       const effect = asset?.meta.foodEffect ?? FOOD_EFFECTS[hash % FOOD_EFFECTS.length] ?? 'rainbow'
       sim.foods.push({
@@ -1537,13 +1791,15 @@ function hydrateSingleSpawn(
 }
 
 function dropRandomFood(sim: GameSimulation, x: number, y: number): void {
+  if (sim.catalog.foods.length === 0) return
   const asset = sim.catalog.foods[Math.floor(Math.random() * sim.catalog.foods.length)]
+  if (!asset) return
   const effect =
-    asset?.meta.foodEffect ??
+    asset.meta.foodEffect ??
     FOOD_EFFECTS[Math.floor(Math.random() * FOOD_EFFECTS.length)] ??
     'rainbow'
   sim.foods.push({
-    assetId: asset?.id ?? null,
+    assetId: asset.id,
     bobPhase: 0,
     effect,
     scale: 1,
@@ -1555,15 +1811,17 @@ function dropRandomFood(sim: GameSimulation, x: number, y: number): void {
 }
 
 function dropRandomWeapon(sim: GameSimulation, x: number, y: number): void {
+  if (sim.catalog.weapons.length === 0) return
   const asset = sim.catalog.weapons[Math.floor(Math.random() * sim.catalog.weapons.length)]
-  const wKind = asset?.meta.weaponKind === 'shooting' ? 'shooting' : 'blunt'
+  if (!asset) return
+  const wKind = asset.meta.weaponKind === 'shooting' ? 'shooting' : 'blunt'
   sim.weapons.push({
-    ammoAssetId: asset?.meta.ammoAssetId ?? null,
-    assetId: asset?.id ?? null,
+    ammoAssetId: asset.meta.ammoAssetId ?? null,
+    assetId: asset.id,
     bobPhase: 0,
     isNearby: false,
     kind: wKind,
-    reachPx: asset?.meta.weaponReachPx ?? 74,
+    reachPx: asset.meta.weaponReachPx ?? 74,
     scale: 1,
     spawnId: `drop-weapon:${String(sim.dropCounter++)}`,
     variantIndex: Math.floor(Math.random() * 3),

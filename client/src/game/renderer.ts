@@ -8,6 +8,7 @@ import {
   triggerChaos
 } from './chaos.ts'
 import {
+  type AnimalEntity,
   CAVE_CRYSTAL_X,
   CAVE_CRYSTAL_Y,
   CAVE_EXIT_X,
@@ -24,6 +25,7 @@ import {
   getPlayerScale,
   type GroundFood,
   type GroundWeapon,
+  type MountEntity,
   type ProjectileEntity,
   type StoryNpcState
 } from './simulation.ts'
@@ -160,35 +162,41 @@ export function createGameRenderer(canvas: HTMLCanvasElement, sprites: SpriteCac
         })
       }
     } else {
-      drawables.push({
-        draw: () => {
-          drawStoryNpc(ctx, sprites, sim.story.fairy, sim.elapsedSec)
-        },
-        reason: 'draw-fairy',
-        sortY: sim.story.fairy.y,
-        x: sim.story.fairy.x,
-        y: sim.story.fairy.y
-      })
+      if (sim.story.fairy.assetId) {
+        drawables.push({
+          draw: () => {
+            drawStoryNpc(ctx, sprites, sim.story.fairy, sim.elapsedSec)
+          },
+          reason: 'draw-fairy',
+          sortY: sim.story.fairy.y,
+          x: sim.story.fairy.x,
+          y: sim.story.fairy.y
+        })
+      }
 
-      drawables.push({
-        draw: () => {
-          drawStoryNpc(ctx, sprites, sim.story.magician, sim.elapsedSec)
-        },
-        reason: 'draw-magician',
-        sortY: sim.story.magician.y,
-        x: sim.story.magician.x,
-        y: sim.story.magician.y
-      })
+      if (sim.story.magician.assetId) {
+        drawables.push({
+          draw: () => {
+            drawStoryNpc(ctx, sprites, sim.story.magician, sim.elapsedSec)
+          },
+          reason: 'draw-magician',
+          sortY: sim.story.magician.y,
+          x: sim.story.magician.x,
+          y: sim.story.magician.y
+        })
+      }
 
-      drawables.push({
-        draw: () => {
-          drawCrystalCaveExterior(ctx, sprites, sim.story.crystalCave, sim.elapsedSec)
-        },
-        reason: 'draw-crystal-cave',
-        sortY: sim.story.crystalCave.y,
-        x: sim.story.crystalCave.x,
-        y: sim.story.crystalCave.y
-      })
+      if (sim.story.crystalCave.assetId) {
+        drawables.push({
+          draw: () => {
+            drawCrystalCaveExterior(ctx, sprites, sim.story.crystalCave, sim.elapsedSec)
+          },
+          reason: 'draw-crystal-cave',
+          sortY: sim.story.crystalCave.y,
+          x: sim.story.crystalCave.x,
+          y: sim.story.crystalCave.y
+        })
+      }
 
       for (const decor of sim.decors) {
         drawables.push({
@@ -238,6 +246,30 @@ export function createGameRenderer(canvas: HTMLCanvasElement, sprites: SpriteCac
         })
       }
 
+      for (const animal of sim.animals) {
+        drawables.push({
+          draw: () => {
+            drawAnimal(ctx, sprites, animal)
+          },
+          reason: 'draw-animal',
+          sortY: animal.y,
+          x: animal.x,
+          y: animal.y
+        })
+      }
+
+      for (const mount of sim.mounts) {
+        drawables.push({
+          draw: () => {
+            drawMount(ctx, sprites, mount)
+          },
+          reason: 'draw-mount',
+          sortY: mount.y,
+          x: mount.x,
+          y: mount.y
+        })
+      }
+
       for (const critter of sim.critters) {
         drawables.push({
           draw: () => {
@@ -275,15 +307,17 @@ export function createGameRenderer(canvas: HTMLCanvasElement, sprites: SpriteCac
       })
     }
 
-    drawables.push({
-      draw: () => {
-        drawPlayer(ctx, sprites, sim, drawSpriteTinted)
-      },
-      reason: 'draw-player',
-      sortY: sim.player.y,
-      x: sim.player.x,
-      y: sim.player.y
-    })
+    if (sim.player.heroAssetId !== null) {
+      drawables.push({
+        draw: () => {
+          drawPlayer(ctx, sprites, sim, drawSpriteTinted)
+        },
+        reason: 'draw-player',
+        sortY: sim.player.y,
+        x: sim.player.x,
+        y: sim.player.y
+      })
+    }
 
     drawables.sort((a, b) => a.sortY - b.sortY)
 
@@ -482,6 +516,60 @@ function drawEnemy(
   }
 }
 
+function drawAnimal(
+  ctx: CanvasRenderingContext2D,
+  sprites: SpriteCache,
+  animal: AnimalEntity
+): void {
+  const sprite = getAssetSprite(sprites, animal.assetId, 'animal', animal.variantIndex)
+  const size = BASE_ENTITY_PX * 0.92 * animal.scale
+  const hop = Math.abs(Math.sin(animal.wobblePhase)) * (animal.happyTimerSec > 0 ? 15 : 6)
+  const tilt = Math.sin(animal.wobblePhase) * 0.08
+  drawShadow(ctx, animal.x, animal.y, size * 0.34 * (1 - hop / 120))
+
+  ctx.save()
+  ctx.translate(animal.x, animal.y - hop)
+  ctx.rotate(tilt)
+  ctx.scale(animal.facingX, 1)
+  ctx.drawImage(sprite, -size / 2, -size, size, size)
+  ctx.restore()
+
+  if (animal.happyTimerSec > 0) {
+    ctx.save()
+    ctx.font = 'bold 18px system-ui, sans-serif'
+    ctx.textAlign = 'center'
+    ctx.textBaseline = 'middle'
+    ctx.fillText('💛', animal.x, animal.y - size - hop - 10)
+    ctx.restore()
+  }
+}
+
+function drawMount(ctx: CanvasRenderingContext2D, sprites: SpriteCache, mount: MountEntity): void {
+  const sprite = getAssetSprite(sprites, mount.assetId, 'mount', mount.variantIndex)
+  const size = BASE_ENTITY_PX * mount.scale
+  const hop = Math.abs(Math.sin(mount.wobblePhase)) * 5
+  const tilt = Math.sin(mount.wobblePhase) * 0.05
+  drawShadow(ctx, mount.x, mount.y, size * 0.38)
+
+  if (mount.isNearby) {
+    ctx.save()
+    ctx.strokeStyle = '#f5c423'
+    ctx.lineWidth = 4
+    ctx.setLineDash([7, 6])
+    ctx.beginPath()
+    ctx.ellipse(mount.x, mount.y, 46, 19, 0, 0, Math.PI * 2)
+    ctx.stroke()
+    ctx.restore()
+  }
+
+  ctx.save()
+  ctx.translate(mount.x, mount.y - hop)
+  ctx.rotate(tilt)
+  ctx.scale(mount.facingX, 1)
+  ctx.drawImage(sprite, -size / 2, -size, size, size)
+  ctx.restore()
+}
+
 function drawCritter(
   ctx: CanvasRenderingContext2D,
   sprites: SpriteCache,
@@ -548,10 +636,16 @@ function drawPlayer(
 ): void {
   const p = sim.player
   const scale = getPlayerScale(p)
-  const size = BASE_ENTITY_PX * scale
+  const mountScale = p.mount ? p.mount.scale : 1
+  const size = BASE_ENTITY_PX * scale * (p.mount ? 0.84 : 1)
   const heroSprite = getHeroSprite(sprites, p.heroAssetId, p.heroFallbackKey)
 
-  drawShadow(ctx, p.x, p.y, size * 0.36 * Math.max(0.55, 1 - p.hopHeight / 100))
+  drawShadow(
+    ctx,
+    p.x,
+    p.y,
+    Math.max(size, BASE_ENTITY_PX * mountScale) * 0.38 * Math.max(0.55, 1 - p.hopHeight / 100)
+  )
 
   // Rainbow aura ring when powered up!
   if (p.foodEffect === 'rainbow') {
@@ -572,8 +666,21 @@ function drawPlayer(
   const squashX = p.hopHeight > 14 ? 0.94 : p.hopHeight > 3 ? 1.04 : 1
   const squashY = p.hopHeight > 14 ? 1.08 : p.hopHeight > 3 ? 0.96 : 1
 
+  if (p.mount) {
+    const mountSprite = getAssetSprite(sprites, p.mount.assetId, 'mount', p.mount.variantIndex)
+    const mSize = BASE_ENTITY_PX * p.mount.scale * Math.min(1.25, scale)
+    ctx.save()
+    ctx.translate(p.x, p.y - p.hopHeight * 0.7)
+    ctx.rotate(walkTilt * 0.85)
+    ctx.scale(p.facingX * squashX, squashY)
+    ctx.drawImage(mountSprite, -mSize / 2, -mSize, mSize, mSize)
+    ctx.restore()
+  }
+
+  const riderOffsetY = p.mount ? 36 * Math.min(1.25, scale) : 0
+
   ctx.save()
-  ctx.translate(p.x, p.y - p.hopHeight)
+  ctx.translate(p.x, p.y - p.hopHeight - riderOffsetY)
   ctx.rotate(walkTilt + waveTilt)
   ctx.scale(p.facingX * squashX, squashY)
   drawTinted(ctx, heroSprite, size, size, p.hitFlashSec > 0)

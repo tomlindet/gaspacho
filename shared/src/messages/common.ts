@@ -9,12 +9,14 @@ import type {
 } from '../constants.ts'
 
 export const ASSET_CATEGORY_LABELS: Record<AssetCategory, string> = {
+  animal: 'Animal',
   character: 'Personnage',
   decor: 'Décor',
   enemy: 'Monstre',
   food: 'Nourriture',
   ground: 'Sol',
   letter: 'Lettre',
+  mount: 'Monture',
   story: 'Histoire',
   weapon: 'Arme'
 }

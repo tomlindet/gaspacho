@@ -8,6 +8,33 @@ import {
 } from '../constants.ts'
 import { STORY_ROLE_LABELS } from './common.ts'
 
+const ANIMAL_NAMES = [
+  'Lapin Bouboule',
+  'Chiot Rigolo',
+  'Canard Coin-Coin',
+  'Chaton Moustache',
+  'Hérisson Doux',
+  'Tortue Fusée',
+  'Renard Farceur',
+  'Mouton Nuage',
+  'Grenouille Boing',
+  'Écureuil Noise',
+  'Poussin Piou'
+] as const
+
+const MOUNT_NAMES = [
+  'Poney Éclair',
+  'Dino Turbo',
+  'Licorne Galop',
+  'Dragon Gentil',
+  'Cheval Nuage',
+  'Mammouth Doux',
+  'Autruche Fusée',
+  'Lama Supersonique',
+  'Cerf Magique',
+  'Tortue Géante'
+] as const
+
 const CHARACTER_NAMES = [
   'Capitaine Patate',
   'Super Zigzag',
@@ -145,10 +172,14 @@ export function generateRandomAssetName(
   rng: () => number = Math.random
 ): string {
   switch (category) {
+    case 'animal':
+      return pickOne(ANIMAL_NAMES, rng, options?.avoid)
     case 'character':
       return pickOne(CHARACTER_NAMES, rng, options?.avoid)
     case 'enemy':
       return pickOne(ENEMY_NAMES, rng, options?.avoid)
+    case 'mount':
+      return pickOne(MOUNT_NAMES, rng, options?.avoid)
     case 'weapon':
       if (options?.weaponKind === 'shooting') {
         return pickOne(WEAPON_SHOOTING_NAMES, rng, options.avoid)

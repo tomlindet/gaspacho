@@ -91,9 +91,11 @@ function buildMetaSummaryBadge(asset: Asset): string | null {
       return asset.meta.foodEffect ? FR.labels.foodEffect[asset.meta.foodEffect] : null
     case 'story':
       return asset.meta.storyRole ? FR.labels.storyRole[asset.meta.storyRole] : null
+    case 'animal':
     case 'character':
     case 'ground':
     case 'letter':
+    case 'mount':
       return null
   }
 }
@@ -426,9 +428,11 @@ export function renderAssetsPanel(
             }
             break
           }
+          case 'animal':
           case 'character':
           case 'ground':
-          case 'letter': {
+          case 'letter':
+          case 'mount': {
             readMeta = () => ({})
             break
           }

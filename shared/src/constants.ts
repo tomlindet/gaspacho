@@ -21,6 +21,8 @@ export const PLAYERS_PER_ROOM_MAX = 4
 export const ASSET_CATEGORIES = [
   'character',
   'enemy',
+  'animal',
+  'mount',
   'weapon',
   'food',
   'decor',

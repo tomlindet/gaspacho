@@ -4,7 +4,6 @@ import {
   type AssetCatalog,
   type AssetCategory,
   type ChunkBiome,
-  FR,
   type StoryRole
 } from '@gaspacho/shared'
 
@@ -73,40 +72,14 @@ export function updateSpriteCacheAssets(cache: SpriteCache, assets: readonly Ass
   }
 }
 
-export function getHeroOptions(catalog: AssetCatalog, cache: SpriteCache): HeroOption[] {
-  const scanned: HeroOption[] = catalog.characters.map((asset, index) => ({
+export function getHeroOptions(catalog: AssetCatalog, _cache: SpriteCache): HeroOption[] {
+  return catalog.characters.map((asset, index) => ({
     assetId: asset.id,
     fallbackKey: BUILTIN_HERO_KEYS[index % BUILTIN_HERO_KEYS.length] ?? 'patate',
     key: `asset:${asset.id}`,
     name: asset.name,
     spriteUrl: asset.spriteUrl
   }))
-
-  const builtins: HeroOption[] = [
-    {
-      assetId: null,
-      fallbackKey: 'patate',
-      key: 'builtin:patate',
-      name: FR.arcade.defaultHeroes.patate,
-      spriteUrl: getHeroDataUrl(cache, 'patate')
-    },
-    {
-      assetId: null,
-      fallbackKey: 'chaton',
-      key: 'builtin:chaton',
-      name: FR.arcade.defaultHeroes.chaton,
-      spriteUrl: getHeroDataUrl(cache, 'chaton')
-    },
-    {
-      assetId: null,
-      fallbackKey: 'robot',
-      key: 'builtin:robot',
-      name: FR.arcade.defaultHeroes.robot,
-      spriteUrl: getHeroDataUrl(cache, 'robot')
-    }
-  ]
-
-  return [...scanned, ...builtins]
 }
 
 export function isDecorFallbackSolid(variantIndex: number): boolean {
@@ -212,9 +185,17 @@ function getFallbackCanvas(
   variantIndex: number
 ): HTMLCanvasElement {
   switch (category) {
+    case 'animal': {
+      const mod = variantIndex % 3
+      return getOrCreateFallback(cache, `animal:${String(mod)}`, () => drawEnemyDoodle(mod))
+    }
     case 'character': {
       const heroKey = BUILTIN_HERO_KEYS[variantIndex % BUILTIN_HERO_KEYS.length] ?? 'patate'
       return getOrCreateFallback(cache, `hero:${heroKey}`, () => drawHeroDoodle(heroKey))
+    }
+    case 'mount': {
+      const mod = variantIndex % 3
+      return getOrCreateFallback(cache, `mount:${String(mod)}`, () => drawEnemyDoodle(mod))
     }
     case 'enemy': {
       const mod = variantIndex % 3

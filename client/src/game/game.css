@@ -175,6 +175,27 @@
   height: 132px;
 }
 
+.player-avatar-initial {
+  width: 96px;
+  height: 96px;
+  border-radius: 50%;
+  border: 3.5px solid var(--ink);
+  background: var(--accent-gold);
+  color: var(--ink);
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  font-size: 2.6rem;
+  font-weight: 900;
+  box-shadow: 0 4px 0 var(--ink);
+}
+
+.player-avatar-initial.is-large {
+  width: 132px;
+  height: 132px;
+  font-size: 3.5rem;
+}
+
 .player-avatar.is-waving {
   animation: heroWave 900ms ease-in-out infinite alternate;
 }

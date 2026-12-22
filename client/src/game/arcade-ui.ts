@@ -8,7 +8,7 @@ import {
   startArcadeSession
 } from '../api/client.ts'
 import { isMuted, playSound, toggleMuted, unlockAudio } from './audio.ts'
-import { getFallbackDataUrl, getHeroDataUrl, type HeroOption, type SpriteCache } from './sprites.ts'
+import { getHeroDataUrl, type HeroOption, type SpriteCache } from './sprites.ts'
 
 export type ArcadeLaunchPayload = {
   session: ActiveSession | null
@@ -226,12 +226,28 @@ export function createArcadeUi(options: {
     container.hidden = true
   }
 
-  function getPlayerAvatarUrl(player: Player, index: number): string {
+  function getPlayerAvatarUrl(player: Player): string | null {
     if (player.avatarAssetId) {
       const found = assets.find((a) => a.id === player.avatarAssetId && a.deletedAt === null)
       if (found) return found.spriteUrl
     }
-    return getFallbackDataUrl(options.getSprites(), 'character', index)
+    const firstCharacter = assets.find((a) => a.category === 'character' && a.deletedAt === null)
+    return firstCharacter?.spriteUrl ?? null
+  }
+
+  function buildPlayerAvatarElement(player: Player, large = false): HTMLElement {
+    const avatarUrl = getPlayerAvatarUrl(player)
+    if (avatarUrl) {
+      const img = document.createElement('img')
+      img.className = large ? 'player-avatar is-large' : 'player-avatar'
+      img.src = avatarUrl
+      img.alt = player.name
+      return img
+    }
+    const badge = document.createElement('div')
+    badge.className = large ? 'player-avatar-initial is-large' : 'player-avatar-initial'
+    badge.textContent = player.name.trim().charAt(0).toUpperCase() || '?'
+    return badge
   }
 
   function renderCornerTools(): HTMLElement {
@@ -358,24 +374,18 @@ export function createArcadeUi(options: {
       if (players.length > 0) {
         const grid = document.createElement('div')
         grid.className = 'player-grid'
-        players.forEach((player, index) => {
+        players.forEach((player) => {
           const btn = document.createElement('button')
           btn.type = 'button'
           btn.className = 'player-tile'
 
-          const img = document.createElement('img')
-          img.className = 'player-avatar'
-          img.src = getPlayerAvatarUrl(player, index)
-          img.alt = player.name
-          img.addEventListener('error', () => {
-            img.src = getFallbackDataUrl(options.getSprites(), 'character', index)
-          })
+          const avatarEl = buildPlayerAvatarElement(player, false)
 
           const name = document.createElement('span')
           name.className = 'player-name'
           name.textContent = player.name
 
-          btn.append(img, name, renderCoinStack(player.coins))
+          btn.append(avatarEl, name, renderCoinStack(player.coins))
           btn.addEventListener('click', () => {
             selectPlayer(player)
           })
@@ -412,10 +422,7 @@ export function createArcadeUi(options: {
       })
       card.append(backBtn)
 
-      const avatar = document.createElement('img')
-      avatar.className = 'player-avatar is-large'
-      avatar.src = getPlayerAvatarUrl(player, Math.max(0, players.indexOf(player)))
-      avatar.alt = player.name
+      const avatar = buildPlayerAvatarElement(player, true)
       card.append(avatar)
 
       const name = document.createElement('h2')
@@ -490,34 +497,43 @@ export function createArcadeUi(options: {
       title.textContent = FR.arcade.pickHero
       card.append(title)
 
-      const grid = document.createElement('div')
-      grid.className = 'hero-grid'
       const heroes = options.getHeroOptions()
-      for (const hero of heroes) {
-        const tile = document.createElement('button')
-        tile.type = 'button'
-        tile.className = 'hero-tile'
+      if (heroes.length === 0) {
+        const empty = document.createElement('p')
+        empty.className = 'arcade-notice'
+        empty.textContent = FR.arcade.noHeroes
+        card.append(empty)
 
-        const img = document.createElement('img')
-        img.className = 'hero-portrait'
-        img.src = hero.spriteUrl ?? getHeroDataUrl(options.getSprites(), hero.fallbackKey)
-        img.alt = hero.name
-        img.addEventListener('error', () => {
-          img.src = getHeroDataUrl(options.getSprites(), hero.fallbackKey)
-        })
+        const scanCta = document.createElement('a')
+        scanCta.href = '/scan/'
+        scanCta.className = 'big-arcade-btn is-gold'
+        scanCta.textContent = `📸 ${FR.arcade.scanLink}`
+        card.append(scanCta)
+      } else {
+        const grid = document.createElement('div')
+        grid.className = 'hero-grid'
+        for (const hero of heroes) {
+          const tile = document.createElement('button')
+          tile.type = 'button'
+          tile.className = 'hero-tile'
 
-        const label = document.createElement('span')
-        label.className = 'hero-name'
-        label.textContent = hero.name
+          const img = document.createElement('img')
+          img.className = 'hero-portrait'
+          img.src = hero.spriteUrl ?? getHeroDataUrl(options.getSprites(), hero.fallbackKey)
+          img.alt = hero.name
 
-        tile.append(img, label)
-        tile.addEventListener('click', () => {
-          pickHero(hero)
-        })
-        grid.append(tile)
+          const label = document.createElement('span')
+          label.className = 'hero-name'
+          label.textContent = hero.name
+
+          tile.append(img, label)
+          tile.addEventListener('click', () => {
+            pickHero(hero)
+          })
+          grid.append(tile)
+        }
+        card.append(grid)
       }
-
-      card.append(grid)
 
       const hint = document.createElement('p')
       hint.className = 'arcade-controls-hint'

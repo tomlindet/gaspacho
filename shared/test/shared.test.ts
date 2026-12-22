@@ -111,13 +111,19 @@ describe('prng & world-gen determinism', () => {
   })
 
   it('prevents spawns from stacking on top of each other', () => {
-    const emptyCatalog = partitionAssetCatalog([])
+    const catalog = partitionAssetCatalog([
+      makeAsset('tree-1', 'decor'),
+      makeAsset('blob-1', 'enemy'),
+      makeAsset('sword-1', 'weapon'),
+      makeAsset('apple-1', 'food')
+    ])
     for (const [chunkX, chunkY] of [
       [0, 0],
       [2, -3],
       [-5, 4]
     ] as const) {
-      const chunk = generateChunk(31415, chunkX, chunkY, emptyCatalog)
+      const chunk = generateChunk(31415, chunkX, chunkY, catalog)
+      expect(chunk.spawns.length).toBeGreaterThan(0)
       for (let i = 0; i < chunk.spawns.length; i++) {
         for (let j = i + 1; j < chunk.spawns.length; j++) {
           const a = chunk.spawns[i]
@@ -129,11 +135,11 @@ describe('prng & world-gen determinism', () => {
     }
   })
 
-  it('falls back to null assetId when catalog categories are empty', () => {
+  it('spawns zero foreground entities when catalog categories are empty while keeping biome ground washes', () => {
     const emptyCatalog = partitionAssetCatalog([])
     const chunk = generateChunk(7, 1, -1, emptyCatalog)
     expect(chunk.groundPatches.every((patch) => patch.assetId === null)).toBe(true)
-    expect(chunk.spawns.every((spawn) => spawn.assetId === null)).toBe(true)
+    expect(chunk.spawns).toHaveLength(0)
   })
 })
 
@@ -348,6 +354,19 @@ describe('weapon partitioning & unique story landmarks', () => {
     expect(plan.crystalCave.assetId).toBe('my-cave')
     expect(plan.crystalAssetId).toBe('my-crystal')
   })
+  it('partitions animal and mount assets and spawns them deterministically when present', () => {
+    const catalog = partitionAssetCatalog([
+      makeAsset('bunny-1', 'animal', {}),
+      makeAsset('dino-1', 'mount', {})
+    ])
+
+    expect(catalog.animals.map((a) => a.id)).toEqual(['bunny-1'])
+    expect(catalog.mounts.map((m) => m.id)).toEqual(['dino-1'])
+
+    const chunk = generateChunk(55, 0, 0, catalog)
+    expect(chunk.spawns.filter((s) => s.kind === 'animal')).toHaveLength(2)
+    expect(chunk.spawns.filter((s) => s.kind === 'mount')).toHaveLength(1)
+  })
 })
 
 describe('random asset name generator & food effect picker', () => {
@@ -366,6 +385,8 @@ describe('random asset name generator & food effect picker', () => {
       'Tomate du générique'
     )
     expect(generateRandomAssetName('story', { storyRole: 'arcade_coin' })).toBe('Pièce d’arcade')
+    expect(generateRandomAssetName('animal', undefined, () => 0).length).toBeGreaterThan(0)
+    expect(generateRandomAssetName('mount', undefined, () => 0).length).toBeGreaterThan(0)
   })
 
   it('picks a valid FoodEffect from FOOD_EFFECTS', () => {
