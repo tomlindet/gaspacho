@@ -227,6 +227,10 @@ describe('zod boundary schemas', () => {
   })
 
   it('rejects out-of-range session durations and zero coin deltas', () => {
+    expect(createPlayerInputSchema.safeParse({ name: 'Leo', sessionMinutes: 3 }).success).toBe(true)
+    expect(createPlayerInputSchema.safeParse({ name: 'Leo', sessionMinutes: 2 }).success).toBe(
+      false
+    )
     expect(createPlayerInputSchema.safeParse({ name: 'Leo', sessionMinutes: 99 }).success).toBe(
       false
     )

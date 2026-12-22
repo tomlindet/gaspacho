@@ -1,6 +1,6 @@
 // Shared numeric limits, world dimensions, and domain enums used across Worker and client.
 
-export const SESSION_MINUTES_MIN = 5
+export const SESSION_MINUTES_MIN = 3
 export const SESSION_MINUTES_MAX = 15
 export const SESSION_MINUTES_DEFAULT = 12
 
