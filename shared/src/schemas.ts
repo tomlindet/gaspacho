@@ -43,7 +43,7 @@ export const assetSchema = z.object({
   name: z.string().min(1).max(60),
   category: assetCategorySchema,
   spriteUrl: z.string().min(1),
-  rawUrl: z.string().min(1),
+  rawUrl: z.string().min(1).optional(),
   widthPx: z.number().int().min(1).max(SPRITE_DIM_PX_MAX),
   heightPx: z.number().int().min(1).max(SPRITE_DIM_PX_MAX),
   meta: assetMetaSchema,

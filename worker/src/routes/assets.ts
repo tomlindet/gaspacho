@@ -16,9 +16,10 @@ import { z } from 'zod'
 import type { AppEnv } from '../env.ts'
 
 import { assets, createDb, sourcePhotos } from '../db/index.ts'
-import { requireAdmin } from './auth.ts'
+import { isAdminAuthenticated, requireAdmin } from './auth.ts'
 
 const CACHE_CONTROL_IMMUTABLE = 'public, max-age=31536000, immutable'
+const CACHE_CONTROL_PRIVATE_IMMUTABLE = 'private, max-age=31536000, immutable'
 const ASSET_NAME_MAX_LENGTH = 60
 const MEDIA_PREFIX = '/media/'
 const MEDIA_KEY_PATTERN = /^(raw|sprites|sheets|avatars)\/[a-zA-Z0-9_-]+\.(webp|png|jpg|jpeg)$/
@@ -51,7 +52,7 @@ assetRoutes.get('/', async (c) => {
     .orderBy(desc(assets.createdAt))
     .limit(ASSETS_PER_PAGE_MAX)
 
-  return c.json({ assets: rows.map(mapAssetRow) })
+  return c.json({ assets: rows.map(mapPublicAssetRow) })
 })
 
 adminAssetRoutes.use('*', requireAdmin)
@@ -71,7 +72,7 @@ adminAssetRoutes.get('/', async (c) => {
     .orderBy(desc(assets.createdAt))
     .limit(ASSETS_PER_PAGE_MAX)
 
-  return c.json({ assets: rows.map(mapAssetRow) })
+  return c.json({ assets: rows.map(mapPublicAssetRow) })
 })
 
 adminAssetRoutes.post('/', async (c) => {
@@ -418,6 +419,11 @@ mediaRoutes.get('/*', async (c) => {
     return c.json({ error: 'Invalid media key', code: 'INVALID_KEY' }, 400)
   }
 
+  const isPrivateMedia = key.startsWith('raw/') || key.startsWith('sheets/')
+  if (isPrivateMedia && !(await isAdminAuthenticated(c))) {
+    return c.json({ error: 'Unauthorized', code: 'UNAUTHORIZED' }, 401)
+  }
+
   const object = await c.env.MEDIA.get(key)
   if (!object) {
     return c.json({ error: 'Media not found', code: 'NOT_FOUND' }, 404)
@@ -425,7 +431,13 @@ mediaRoutes.get('/*', async (c) => {
 
   const headers = new Headers()
   headers.set('content-type', object.httpMetadata?.contentType ?? 'application/octet-stream')
-  headers.set('cache-control', CACHE_CONTROL_IMMUTABLE)
+  headers.set(
+    'cache-control',
+    isPrivateMedia ? CACHE_CONTROL_PRIVATE_IMMUTABLE : CACHE_CONTROL_IMMUTABLE
+  )
+  if (isPrivateMedia) {
+    headers.set('vary', 'Cookie')
+  }
   const etag = object.httpEtag || object.etag
   if (etag) {
     headers.set('etag', etag)
@@ -434,19 +446,25 @@ mediaRoutes.get('/*', async (c) => {
   return new Response(object.body, { headers, status: 200 })
 })
 
-function mapAssetRow(row: AssetRow): Asset {
+function mapPublicAssetRow(row: AssetRow): Asset {
   const parsedCategory = assetCategorySchema.safeParse(row.category)
   return {
     id: row.id,
     name: row.name,
     category: parsedCategory.success ? parsedCategory.data : 'decor',
     spriteUrl: `${MEDIA_PREFIX}${row.spriteR2Key}`,
-    rawUrl: `${MEDIA_PREFIX}${row.rawR2Key}`,
     widthPx: row.widthPx,
     heightPx: row.heightPx,
     meta: parseLegacyMetaJson(row.metaJson),
     createdAt: row.createdAt,
     deletedAt: row.deletedAt
+  }
+}
+
+function mapAssetRow(row: AssetRow): Asset {
+  return {
+    ...mapPublicAssetRow(row),
+    rawUrl: `${MEDIA_PREFIX}${row.rawR2Key}`
   }
 }
 

@@ -510,6 +510,25 @@ describe('asset routes', () => {
     expect(mediaResponse.headers.get('etag')).toBe(`"etag-sprites/${asset.id}.webp"`)
     expect(new Uint8Array(await mediaResponse.arrayBuffer())).toEqual(new Uint8Array([1, 2, 3, 4]))
 
+    // Public catalog omits rawUrl, and /media/raw/* requires admin auth with private caching.
+    const publicList = assetsResponseSchema.parse(
+      await (await app.request('/api/assets', undefined, env.bindings)).json()
+    )
+    expect(publicList.assets[0]?.rawUrl).toBeUndefined()
+    expect(asset.rawUrl).toBeDefined()
+    if (asset.rawUrl) {
+      const unauthRaw = await app.request(asset.rawUrl, undefined, env.bindings)
+      expect(unauthRaw.status).toBe(401)
+      const authRaw = await app.request(
+        asset.rawUrl,
+        { headers: { cookie: adminCookie } },
+        env.bindings
+      )
+      expect(authRaw.status).toBe(200)
+      expect(authRaw.headers.get('cache-control')).toBe('private, max-age=31536000, immutable')
+      expect(authRaw.headers.get('vary')).toBe('Cookie')
+    }
+
     const missingResponse = await app.request(
       '/media/sprites/does-not-exist.webp',
       undefined,
@@ -570,8 +589,13 @@ describe('asset routes', () => {
     expect(updated.heightPx).toBe(180)
     expect(updated.name).toBe('Super Dragon V2')
 
-    // Original raw photo stays accessible, and the new sprite streams with immutable headers.
-    const rawRes = await app.request(original.rawUrl, undefined, env.bindings)
+    // Original raw photo stays accessible to admins, and the new sprite streams publicly.
+    expect(original.rawUrl).toBeDefined()
+    const rawRes = await app.request(
+      original.rawUrl ?? '',
+      { headers: { cookie: adminCookie } },
+      env.bindings
+    )
     expect(rawRes.status).toBe(200)
     const newSpriteRes = await app.request(updated.spriteUrl, undefined, env.bindings)
     expect(newSpriteRes.status).toBe(200)
@@ -606,10 +630,18 @@ describe('asset routes', () => {
     expect(photo.archivedAt).toBeNull()
     expect(photo.url).toBe(`/media/sheets/${photo.id}.jpg`)
 
-    // Stream the sheet photo back through /media/sheets/*.
-    const mediaRes = await app.request(photo.url, undefined, env.bindings)
+    // /media/sheets/* rejects unauthenticated requests and streams privately to admins.
+    const unauthMediaRes = await app.request(photo.url, undefined, env.bindings)
+    expect(unauthMediaRes.status).toBe(401)
+
+    const mediaRes = await app.request(
+      photo.url,
+      { headers: { cookie: adminCookie } },
+      env.bindings
+    )
     expect(mediaRes.status).toBe(200)
     expect(mediaRes.headers.get('content-type')).toBe('image/jpeg')
+    expect(mediaRes.headers.get('cache-control')).toBe('private, max-age=31536000, immutable')
     expect(new Uint8Array(await mediaRes.arrayBuffer())).toEqual(new Uint8Array([11, 22, 33, 44]))
 
     // Creating an asset with sourcePhotoId increments elementsCount.
@@ -717,9 +749,15 @@ describe('asset routes', () => {
     expect(rotated.widthPx).toBe(1200)
     expect(rotated.heightPx).toBe(1600)
 
-    // Both the original R2 object and the new rotated version remain readable.
-    expect((await app.request(original.url, undefined, env.bindings)).status).toBe(200)
-    const rotatedMediaRes = await app.request(rotated.url, undefined, env.bindings)
+    // Both the original R2 object and the new rotated version remain readable to admins.
+    expect(
+      (await app.request(original.url, { headers: { cookie: adminCookie } }, env.bindings)).status
+    ).toBe(200)
+    const rotatedMediaRes = await app.request(
+      rotated.url,
+      { headers: { cookie: adminCookie } },
+      env.bindings
+    )
     expect(rotatedMediaRes.status).toBe(200)
     expect(new Uint8Array(await rotatedMediaRes.arrayBuffer())).toEqual(
       new Uint8Array([9, 8, 7, 6])
@@ -752,11 +790,20 @@ describe('asset routes', () => {
     expect(putRes.status).toBe(200)
     const { asset: updated } = assetResponseSchema.parse(await putRes.json())
     expect(updated.rawUrl).not.toBe(original.rawUrl)
-    expect(updated.rawUrl.startsWith(`/media/raw/${original.id}-`)).toBe(true)
-    expect((await app.request(original.rawUrl, undefined, env.bindings)).status).toBe(200)
+    expect(updated.rawUrl?.startsWith(`/media/raw/${original.id}-`)).toBe(true)
+    expect(
+      (await app.request(original.rawUrl ?? '', { headers: { cookie: adminCookie } }, env.bindings))
+        .status
+    ).toBe(200)
     expect(
       new Uint8Array(
-        await (await app.request(updated.rawUrl, undefined, env.bindings)).arrayBuffer()
+        await (
+          await app.request(
+            updated.rawUrl ?? '',
+            { headers: { cookie: adminCookie } },
+            env.bindings
+          )
+        ).arrayBuffer()
       )
     ).toEqual(new Uint8Array([6, 6, 6]))
   })

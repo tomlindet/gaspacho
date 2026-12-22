@@ -66,7 +66,7 @@ authRoutes.post('/logout', (c) => {
   return c.json({ ok: true })
 })
 
-async function isAdminAuthenticated(c: Context<AppEnv>): Promise<boolean> {
+export async function isAdminAuthenticated(c: Context<AppEnv>): Promise<boolean> {
   const configuredPasscode = c.env.ADMIN_PASSCODE
   if (!configuredPasscode) {
     return false

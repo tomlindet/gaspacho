@@ -332,7 +332,7 @@ async function openInitialAuthenticatedStep(root: HTMLElement): Promise<void> {
     }
 
     const asset = parsed.data.asset
-    const loaded = await loadPhotoFromUrl(asset.rawUrl)
+    const loaded = await loadPhotoFromUrl(asset.rawUrl ?? asset.spriteUrl)
     releasePhoto()
     state.activeSourcePhoto = null
     state.photo = loaded
