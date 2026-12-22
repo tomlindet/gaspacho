@@ -2,15 +2,15 @@
 <html lang="fr">
   <head>
     <meta charset="UTF-8" />
-    <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+    <meta name="viewport" content="width=device-width, initial-scale=1.0, user-scalable=no" />
     <title>Gaspacho Arcade</title>
     <link rel="stylesheet" href="/src/style.css" />
   </head>
   <body class="page-game">
     <main id="game-root" class="game-root">
-      <div id="timer-hud" class="timer-hud" aria-label="Temps restant de la partie"></div>
+      <div id="timer-hud" class="timer-hud" hidden></div>
       <canvas id="game-canvas" class="game-canvas"></canvas>
-      <section id="arcade-overlay" class="arcade-overlay"></section>
+      <section id="arcade-overlay" class="arcade-overlay" aria-live="polite"></section>
     </main>
     <script type="module" src="/src/game/main.ts"></script>
   </body>
