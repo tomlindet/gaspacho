@@ -22,5 +22,6 @@ dist/
 .vscode/*
 !.vscode/settings.json
 
-# Raw local phone photo scans (keep locally; processed sprites live in client/public or R2)
+# Raw local phone photo scans & uncompressed music originals (processed assets live in client/public or R2)
 doc/gaspacho/
+doc/sound/

@@ -38,6 +38,20 @@ let audioCtx: AudioContext | null = null
 let noiseBuffer: AudioBuffer | null = null
 let muted = false
 let lastStepMs = 0
+const muteListeners = new Set<(muted: boolean) => void>()
+
+export function onMuteChange(listener: (muted: boolean) => void): () => void {
+  muteListeners.add(listener)
+  return () => {
+    muteListeners.delete(listener)
+  }
+}
+
+function notifyMuteListeners(): void {
+  for (const listener of muteListeners) {
+    listener(muted)
+  }
+}
 
 export function unlockAudio(): void {
   if (typeof window === 'undefined') return
@@ -59,12 +73,15 @@ export function isMuted(): boolean {
 }
 
 export function setMuted(value: boolean): void {
+  if (muted === value) return
   muted = value
+  notifyMuteListeners()
 }
 
 export function toggleMuted(): boolean {
   muted = !muted
   if (!muted) unlockAudio()
+  notifyMuteListeners()
   return muted
 }
 

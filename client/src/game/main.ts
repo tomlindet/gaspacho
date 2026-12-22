@@ -5,6 +5,7 @@ import './game.css'
 import { type ArcadeLaunchPayload, createArcadeUi } from './arcade-ui.ts'
 import { unlockAudio } from './audio.ts'
 import { triggerChaos } from './chaos.ts'
+import { createMusicController } from './music.ts'
 import { createGameRenderer } from './renderer.ts'
 import {
   createGameSimulation,
@@ -72,6 +73,7 @@ function bootArcade(
 
   const ctx = canvas.getContext('2d')
   const input = createInputState()
+  const music = createMusicController()
   const timerHud = createTimerHud(timerContainer)
   timerHud.hide()
 
@@ -157,6 +159,7 @@ function bootArcade(
 
     timerHud.show()
     arcadeUi.hide()
+    music.setMode('world')
   }
 
   function returnToArcade(): void {
@@ -170,6 +173,7 @@ function bootArcade(
     farewellShown = false
     input.heldCodes.clear()
     timerHud.hide()
+    music.setMode('silent')
     void arcadeUi.openHome()
   }
 
@@ -207,6 +211,7 @@ function bootArcade(
     'pointerdown',
     (event) => {
       unlockAudio()
+      music.unlock()
       if (!activeSplash) return
       const rect = canvas.getBoundingClientRect()
       const x = event.clientX - rect.left
@@ -231,6 +236,7 @@ function bootArcade(
   // Physical event.code bindings support French AZERTY (ZQSD) and QWERTY (WASD) natively.
   window.addEventListener('keydown', (event) => {
     unlockAudio()
+    music.unlock()
 
     if (activeSplash && activeSplash.mode !== 'closing') {
       if (event.code === 'Space' || event.code === 'Enter' || event.code === 'Escape') {
@@ -271,6 +277,7 @@ function bootArcade(
 
   // Clear held keys on tab switch so the hero never keeps walking unattended.
   document.addEventListener('visibilitychange', () => {
+    music.setHidden(document.hidden)
     if (document.hidden) {
       input.heldCodes.clear()
     }
@@ -287,10 +294,14 @@ function bootArcade(
 
       if (snapshot.phase === 'ended' && !finaleTriggered) {
         finaleTriggered = true
+        music.setMode('silent')
         triggerFinale(activeSim)
       }
 
       stepSimulation(activeSim, input, rawDtSec)
+      if (!finaleTriggered) {
+        music.setMode(activeSim.story.location === 'cave' ? 'cave' : 'world')
+      }
       renderer.render(activeSim, snapshot.sunsetAlpha, !finaleTriggered)
 
       if (finaleTriggered && activeSim.finaleElapsedSec >= 2.2 && !farewellShown && activeHero) {
@@ -327,6 +338,7 @@ function bootArcade(
       }
     }
 
+    music.update(rawDtSec)
     window.requestAnimationFrame(loop)
   }
 
