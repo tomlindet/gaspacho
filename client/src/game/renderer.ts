@@ -9,19 +9,23 @@ import {
 } from './chaos.ts'
 import {
   type AnimalEntity,
+  CAVE_CRYSTAL_PAD_RADIUS,
   CAVE_CRYSTAL_X,
   CAVE_CRYSTAL_Y,
   CAVE_EXIT_X,
   CAVE_EXIT_Y,
-  CAVE_HALF_H,
-  CAVE_HALF_W,
+  CAVE_PATH_HALF_WIDTH,
+  CAVE_RX,
+  CAVE_START_PAD_RADIUS,
   type CritterEntity,
   type CrystalCaveState,
+  type CrystalPedestalState,
   type DecorEntity,
   type EnemyEntity,
   type FallingDrop,
   type FxParticle,
   type GameSimulation,
+  getGeodeWallPoint,
   getPlayerScale,
   type GroundFood,
   type GroundWeapon,
@@ -117,28 +121,28 @@ export function createGameRenderer(canvas: HTMLCanvasElement, sprites: SpriteCac
     const camLeft = sim.cameraX - viewW / 2 + shakeX
     const camTop = sim.cameraY - viewH / 2 + shakeY
 
-    // Base warm sketch paper background (or deep starry Crystal Cave backdrop).
-    ctx.fillStyle = sim.story.location === 'cave' ? '#15122b' : '#faf5e8'
+    // Base warm sketch paper background (slightly cooler tinted paper inside the Crystal Geode).
+    ctx.fillStyle = sim.story.location === 'cave' ? '#ede4f5' : '#faf5e8'
     ctx.fillRect(0, 0, viewW, viewH)
 
     ctx.save()
     ctx.translate(-camLeft, -camTop)
 
+    // Subtle scrolling paper grain texture everywhere so cave & overworld share the same sketchbook!
+    if (paperPattern) {
+      ctx.fillStyle = paperPattern
+      const pad = PAPER_TILE_SIZE
+      ctx.fillRect(
+        Math.floor(camLeft / pad) * pad - pad,
+        Math.floor(camTop / pad) * pad - pad,
+        viewW + pad * 2,
+        viewH + pad * 2
+      )
+    }
+
     if (sim.story.location === 'cave') {
       drawCrystalCaveInterior(ctx, sim, sprites, camLeft, camTop, viewW, viewH)
     } else {
-      // Subtle scrolling paper grain texture.
-      if (paperPattern) {
-        ctx.fillStyle = paperPattern
-        const pad = PAPER_TILE_SIZE
-        ctx.fillRect(
-          Math.floor(camLeft / pad) * pad - pad,
-          Math.floor(camTop / pad) * pad - pad,
-          viewW + pad * 2,
-          viewH + pad * 2
-        )
-      }
-
       // Ground patches from streamed chunks.
       drawGroundPatches(ctx, sim, sprites)
 
@@ -195,6 +199,24 @@ export function createGameRenderer(canvas: HTMLCanvasElement, sprites: SpriteCac
           sortY: sim.story.crystalCave.y,
           x: sim.story.crystalCave.x,
           y: sim.story.crystalCave.y
+        })
+      }
+
+      if (sim.player.hasCrystal || sim.story.pedestal.activated) {
+        drawables.push({
+          draw: () => {
+            drawCrystalPedestal(
+              ctx,
+              sprites,
+              sim.story.pedestal,
+              sim.story.crystalCave.crystalAssetId,
+              sim.elapsedSec
+            )
+          },
+          reason: 'draw-crystal-pedestal',
+          sortY: sim.story.pedestal.y,
+          x: sim.story.pedestal.x,
+          y: sim.story.pedestal.y
         })
       }
 
@@ -336,7 +358,17 @@ export function createGameRenderer(canvas: HTMLCanvasElement, sprites: SpriteCac
     drawFxParticles(ctx, sim.fx)
     drawChaosParticles(ctx, sim.chaos)
 
+    // World-space weather particles (rain, swirling leaves, bouncy snow).
+    if (sim.story.location === 'world' && sim.weather.activeKind) {
+      drawWorldWeatherParticles(ctx, sim)
+    }
+
     ctx.restore()
+
+    // Nighttime flashlight weather overlay (drawn in screen space around the hero!).
+    if (sim.story.location === 'world' && sim.weather.activeKind === 'flashlight') {
+      drawFlashlightWeatherOverlay(ctx, sim, camLeft, camTop, viewW, viewH)
+    }
 
     // Warm sunset wash during the final 60 seconds and finale.
     if (sunsetAlpha > 0.005) {
@@ -521,8 +553,12 @@ function drawEnemy(
   drawTinted(ctx, sprite, w, h, enemy.hitFlashSec > 0)
   ctx.restore()
 
-  // Tiny visual HP pips (no numbers!) when damaged or mega monster.
-  if (enemy.hp < enemy.maxHp || enemy.isMega) {
+  if (enemy.isGigaBoss) {
+    drawGoldenCrown(ctx, enemy.x, enemy.y - h - hop - 6, 30)
+  }
+
+  // Tiny visual HP pips (no numbers!) when damaged or mega monster (Giga-Boss uses top HUD bar).
+  if (!enemy.isGigaBoss && (enemy.hp < enemy.maxHp || enemy.isMega)) {
     const pipSpacing = enemy.isMega ? 14 : 11
     const startX = enemy.x - ((enemy.maxHp - 1) * pipSpacing) / 2
     const pipY = enemy.y - h - hop - 10
@@ -728,7 +764,7 @@ function drawPlayer(
   ) => void
 ): void {
   const p = sim.player
-  const scale = getPlayerScale(p)
+  const scale = getPlayerScale(p, sim.story.location === 'cave')
   const size = BASE_ENTITY_PX * scale * (p.mount ? 0.84 : 1)
   const heroSprite = getHeroSprite(sprites, p.heroAssetId, p.heroFallbackKey)
   const heroDims = computeSpriteDrawSize(heroSprite, size)
@@ -783,6 +819,10 @@ function drawPlayer(
   ctx.scale(p.facingX * squashX, squashY)
   drawTinted(ctx, heroSprite, heroDims.w, heroDims.h, p.hitFlashSec > 0)
   ctx.restore()
+
+  if (p.hasBossCrown) {
+    drawGoldenCrown(ctx, p.x, p.y - p.hopHeight - riderOffsetY - heroDims.h - 4, 18 * scale)
+  }
 
   // Draw equipped weapon floating beside the hero (melee swing arc OR shooting recoil!).
   if (p.weapon) {
@@ -957,6 +997,16 @@ function drawScreenHud(
   }
   if (p.hasCrystal) {
     drawPermanentBoonBadge(ctx, badgeX, 44, '💎', '#3bc9db')
+    badgeX += 56
+  }
+  if (p.hasBossCrown) {
+    drawPermanentBoonBadge(ctx, badgeX, 44, '👑', '#f5c423')
+  }
+
+  // Giga-Boss health bar at top-center while the boss battle is raging!
+  const gigaBoss = sim.enemies.find((enemy) => enemy.isGigaBoss)
+  if (gigaBoss) {
+    drawBossHealthBar(ctx, viewW, gigaBoss.hp, gigaBoss.maxHp)
   }
 
   // Equipped weapon mini-sticker (bottom-left).
@@ -981,14 +1031,15 @@ function drawScreenHud(
   // Compact visual keycap hints (bottom-right, icon-first).
   drawKeyHints(ctx, viewW, viewH, p.mount !== null || sim.mounts.some((m) => m.isNearby))
 
-  // Playful sandbox or story event banner (top-center under timer bar).
+  // Playful sandbox or story event banner (stacked cleanly below the Giga-Boss bar when active).
   if (sim.activeEvent) {
     drawEventBanner(
       ctx,
       viewW,
       sim.activeEvent.icon,
       sim.activeEvent.label,
-      sim.activeEvent.remainingSec
+      sim.activeEvent.remainingSec,
+      gigaBoss ? 124 : 74
     )
   }
 }
@@ -1026,6 +1077,13 @@ function drawStoryWayfinders(
       emoji: '💎',
       x: sim.story.crystalCave.x,
       y: sim.story.crystalCave.y - 90
+    },
+    {
+      active: sim.player.hasCrystal && !sim.story.pedestal.activated,
+      color: '#f5c423',
+      emoji: '⚡',
+      x: sim.story.pedestal.x,
+      y: sim.story.pedestal.y - 36
     }
   ]
 
@@ -1311,72 +1369,512 @@ function drawCaveEntryArrow(
   ctx.restore()
 }
 
+function traceGeodeOutline(ctx: CanvasRenderingContext2D, scale: number): void {
+  const steps = 64
+  ctx.beginPath()
+  for (let i = 0; i <= steps; i++) {
+    const angle = (Math.PI * 2 * i) / steps
+    const pt = getGeodeWallPoint(angle, scale)
+    if (i === 0) ctx.moveTo(pt.x, pt.y)
+    else ctx.lineTo(pt.x, pt.y)
+  }
+  ctx.closePath()
+}
+
 function drawCrystalCaveInterior(
   ctx: CanvasRenderingContext2D,
   sim: GameSimulation,
-  _sprites: SpriteCache,
+  sprites: SpriteCache,
   camLeft: number,
   camTop: number,
   viewW: number,
   viewH: number
 ): void {
-  ctx.fillStyle = '#15122b'
-  ctx.fillRect(camLeft - 32, camTop - 32, viewW + 64, viewH + 64)
+  const cave = sim.story.crystalCave
 
-  const floorGrad = ctx.createRadialGradient(0, -20, 30, 0, 0, CAVE_HALF_W * 1.15)
-  floorGrad.addColorStop(0, '#32265c')
-  floorGrad.addColorStop(1, '#1d163b')
-  ctx.fillStyle = floorGrad
-  ctx.strokeStyle = '#1f8a7b'
-  ctx.lineWidth = 7
-  ctx.beginPath()
-  ctx.roundRect(-CAVE_HALF_W, -CAVE_HALF_H, CAVE_HALF_W * 2, CAVE_HALF_H * 2, 56)
+  // Faint craft graph-paper grid echoing the outdoor sketchbook page.
+  drawGraphPaperGrid(ctx, camLeft, camTop, viewW, viewH)
+
+  // Soft watercolor rock-and-earth halo around the hand-drawn potato geode.
+  ctx.save()
+  ctx.fillStyle = '#ddd2e8'
+  ctx.strokeStyle = 'rgba(122, 92, 126, 0.35)'
+  ctx.lineWidth = 10
+  traceGeodeOutline(ctx, 1.1)
   ctx.fill()
   ctx.stroke()
 
-  // Rainbow polka-dot crystal gems echoing Gaspard's hand-drawn Crystal Cave (doc/art.md).
-  for (let i = 0; i < 18; i++) {
-    const angle = (Math.PI * 2 * i) / 18
-    const ringFactor = i % 2 === 0 ? 0.92 : 0.78
-    const rx = Math.cos(angle) * (CAVE_HALF_W * ringFactor)
-    const ry = Math.sin(angle) * (CAVE_HALF_H * ringFactor)
-    if (ry > CAVE_HALF_H - 64 && Math.abs(rx) < 100) continue
-    const twinkle = 0.55 + 0.45 * Math.sin(sim.elapsedSec * 3.2 + i * 0.9)
-    const gemColor = RAINBOW_AURA_COLORS[i % RAINBOW_AURA_COLORS.length] ?? '#29a3d6'
-    ctx.save()
-    ctx.globalAlpha = twinkle
-    ctx.fillStyle = gemColor
+  // Sketchy marker rock shell.
+  ctx.fillStyle = '#c8b8d9'
+  ctx.strokeStyle = INK_HEX
+  ctx.lineWidth = 4.5
+  ctx.setLineDash([18, 6, 10, 5])
+  traceGeodeOutline(ctx, 1.05)
+  ctx.fill()
+  ctx.stroke()
+  ctx.setLineDash([])
+  ctx.restore()
+
+  // Hand-painted watercolor purple goo filling the potato geode (matching Gaspard's plum marker!).
+  ctx.save()
+  const gooGrad = ctx.createRadialGradient(0, -20, 40, 0, 0, CAVE_RX)
+  gooGrad.addColorStop(0, '#c699e0')
+  gooGrad.addColorStop(0.58, '#a66ec7')
+  gooGrad.addColorStop(1, '#7e3b8c')
+  ctx.fillStyle = gooGrad
+  ctx.strokeStyle = INK_HEX
+  ctx.lineWidth = 4
+  traceGeodeOutline(ctx, 1)
+  ctx.fill()
+  ctx.stroke()
+
+  // Soft felt-tip marker goo swirls & popping pastel bubbles!
+  for (let i = 0; i < 28; i++) {
+    const a = i * 2.39996
+    const frac = 0.22 + ((i * 0.19) % 0.62)
+    const pt = getGeodeWallPoint(a, frac)
+    const cycle = (sim.elapsedSec * 0.85 + i * 0.37) % 1
+    const radius = 5 + cycle * 11
+    const alpha = Math.sin(cycle * Math.PI) * 0.55
+    ctx.strokeStyle = `rgba(255, 253, 247, ${alpha.toFixed(3)})`
+    ctx.fillStyle = `rgba(236, 136, 178, ${(alpha * 0.38).toFixed(3)})`
+    ctx.lineWidth = 2.4
     ctx.beginPath()
-    ctx.ellipse(rx, ry, 8, 12, angle + 0.4, 0, Math.PI * 2)
+    ctx.arc(pt.x, pt.y, radius, 0, Math.PI * 2)
     ctx.fill()
+    ctx.stroke()
+  }
+  ctx.restore()
+
+  // Raising solid watercolor crystal-paper floor once the giant crystal is acquired!
+  if (cave.floorRaiseProgress > 0.01) {
+    const ease = 1 - Math.pow(1 - cave.floorRaiseProgress, 3)
+    ctx.save()
+    const floorGrad = ctx.createRadialGradient(0, -40, 20, 0, 0, Math.max(60, CAVE_RX * ease))
+    floorGrad.addColorStop(0, '#e6f4ef')
+    floorGrad.addColorStop(0.65, '#d6ece7')
+    floorGrad.addColorStop(1, '#dce0f5')
+    ctx.fillStyle = floorGrad
+    ctx.strokeStyle = '#1f8a7b'
+    ctx.lineWidth = 4.5
+    ctx.setLineDash([12, 6])
+    traceGeodeOutline(ctx, ease)
+    ctx.fill()
+    ctx.stroke()
+    ctx.setLineDash([])
     ctx.restore()
   }
 
+  // Orthogonal (90-degree turns) hand-cut paper-stone bridge from Start Pad -> Crystal Pad!
+  if (cave.path.length >= 2) {
+    ctx.save()
+    ctx.lineCap = 'round'
+    ctx.lineJoin = 'round'
+
+    const tracePath = () => {
+      ctx.beginPath()
+      const first = cave.path[0]
+      if (!first) return
+      ctx.moveTo(first.x, first.y)
+      for (let i = 1; i < cave.path.length; i++) {
+        const pt = cave.path[i]
+        if (pt) ctx.lineTo(pt.x, pt.y)
+      }
+    }
+
+    // Soft drop shadow on the purple goo
+    ctx.save()
+    ctx.translate(0, 6)
+    ctx.strokeStyle = 'rgba(43, 41, 45, 0.22)'
+    ctx.lineWidth = CAVE_PATH_HALF_WIDTH * 2 + 8
+    tracePath()
+    ctx.stroke()
+    ctx.restore()
+
+    // Crisp hand-drawn dark ink border
+    ctx.strokeStyle = INK_HEX
+    ctx.lineWidth = CAVE_PATH_HALF_WIDTH * 2 + 8
+    tracePath()
+    ctx.stroke()
+
+    // Warm cream sketch-paper stepping stone walkway
+    ctx.strokeStyle = '#faf5e8'
+    ctx.lineWidth = CAVE_PATH_HALF_WIDTH * 2
+    tracePath()
+    ctx.stroke()
+
+    // Inner parchment wash + dashed marker center stitch
+    ctx.strokeStyle = '#f3e5c7'
+    ctx.lineWidth = CAVE_PATH_HALF_WIDTH * 1.38
+    tracePath()
+    ctx.stroke()
+
+    ctx.strokeStyle = 'rgba(155, 86, 48, 0.25)'
+    ctx.lineWidth = 3
+    ctx.setLineDash([10, 12])
+    tracePath()
+    ctx.stroke()
+    ctx.setLineDash([])
+    ctx.restore()
+  }
+
+  // Start / Exit paper-craft pad (bottom)
   ctx.save()
-  ctx.fillStyle = 'rgba(41, 163, 214, 0.24)'
+  ctx.fillStyle = '#faf5e8'
+  ctx.strokeStyle = INK_HEX
+  ctx.lineWidth = 4
   ctx.beginPath()
-  ctx.ellipse(CAVE_CRYSTAL_X, CAVE_CRYSTAL_Y + 8, 62, 26, 0, 0, Math.PI * 2)
+  ctx.arc(CAVE_EXIT_X, CAVE_EXIT_Y, CAVE_START_PAD_RADIUS, 0, Math.PI * 2)
   ctx.fill()
-  ctx.strokeStyle = '#29a3d6'
-  ctx.lineWidth = 3.5
   ctx.stroke()
   ctx.restore()
 
+  // Crystal Sanctuary paper-craft pad (top)
+  ctx.save()
+  ctx.fillStyle = '#faf5e8'
+  ctx.strokeStyle = INK_HEX
+  ctx.lineWidth = 4
+  ctx.beginPath()
+  ctx.arc(CAVE_CRYSTAL_X, CAVE_CRYSTAL_Y, CAVE_CRYSTAL_PAD_RADIUS, 0, Math.PI * 2)
+  ctx.fill()
+  ctx.stroke()
+
+  ctx.fillStyle = 'rgba(41, 163, 214, 0.2)'
+  ctx.strokeStyle = '#29a3d6'
+  ctx.lineWidth = 3.5
+  ctx.setLineDash([8, 6])
+  ctx.beginPath()
+  ctx.arc(CAVE_CRYSTAL_X, CAVE_CRYSTAL_Y, CAVE_CRYSTAL_PAD_RADIUS - 13, 0, Math.PI * 2)
+  ctx.fill()
+  ctx.stroke()
+  ctx.setLineDash([])
+  ctx.restore()
+
+  // Lush Potion-Craft-style dense crystal growth lining the potato geode walls using the uploaded crystal sprite!
+  const crystalSprite = getStorySprite(sprites, cave.crystalAssetId, 'crystal')
+  const crystalDims = computeSpriteDrawSize(crystalSprite, 46)
+  const rings: readonly { count: number; wallScale: number; sizeScale: number; phase: number }[] = [
+    { count: 54, phase: 0, sizeScale: 1.15, wallScale: 1.03 },
+    { count: 40, phase: 0.08, sizeScale: 0.85, wallScale: 0.94 }
+  ]
+
+  for (const ring of rings) {
+    for (let i = 0; i < ring.count; i++) {
+      const angle = (Math.PI * 2 * i) / ring.count + ring.phase
+      // Leave a clean doorway opening at the bottom exit (angle ≈ PI/2).
+      const distFromExit = Math.abs(
+        Math.atan2(Math.sin(angle - Math.PI / 2), Math.cos(angle - Math.PI / 2))
+      )
+      if (distFromExit < 0.23) continue
+
+      const pt = getGeodeWallPoint(angle, ring.wallScale)
+      const jitterRot = Math.sin(i * 4.7 + ring.phase * 20) * 0.28
+      const jitterScale = ring.sizeScale * (0.86 + ((i * 37) % 10) * 0.03)
+      const cw = crystalDims.w * jitterScale
+      const ch = crystalDims.h * jitterScale
+      // Point the top of the crystal sprite inward toward the geode center.
+      const inwardRot = angle - Math.PI / 2 + jitterRot
+
+      ctx.save()
+      ctx.translate(pt.x, pt.y)
+      ctx.rotate(inwardRot)
+      ctx.drawImage(crystalSprite, -cw / 2, -ch * 0.85, cw, ch)
+      ctx.restore()
+    }
+  }
+
+  // Twinkling stardust glints nestled in the crystal crust.
+  for (let i = 0; i < 24; i++) {
+    const angle = (Math.PI * 2 * i) / 24 + 0.13
+    const distFromExit = Math.abs(
+      Math.atan2(Math.sin(angle - Math.PI / 2), Math.cos(angle - Math.PI / 2))
+    )
+    if (distFromExit < 0.24) continue
+    const pt = getGeodeWallPoint(angle, 0.95)
+    const twinkle = 0.35 + 0.65 * Math.abs(Math.sin(sim.elapsedSec * 2.8 + i * 1.1))
+    ctx.save()
+    ctx.globalAlpha = twinkle
+    drawStarShape(
+      ctx,
+      pt.x,
+      pt.y,
+      5 + (i % 2) * 2.5,
+      RAINBOW_AURA_COLORS[i % RAINBOW_AURA_COLORS.length] ?? '#fffdf7'
+    )
+    ctx.restore()
+  }
+
+  // Exit threshold at bottom + 3 chunky golden arrows pointing DOWN (out of the cave)!
   ctx.save()
   const exitPulse = 0.75 + 0.25 * Math.sin(sim.elapsedSec * 4)
   ctx.fillStyle = `rgba(245, 196, 35, ${(0.34 * exitPulse).toFixed(3)})`
   ctx.strokeStyle = '#f5c423'
   ctx.lineWidth = 4
   ctx.beginPath()
-  ctx.ellipse(CAVE_EXIT_X, CAVE_EXIT_Y, 64, 24, 0, 0, Math.PI * 2)
+  ctx.ellipse(CAVE_EXIT_X, CAVE_EXIT_Y + 6, 56, 22, 0, 0, Math.PI * 2)
+  ctx.fill()
+  ctx.stroke()
+
+  ctx.fillStyle = INK_HEX
+  ctx.font = '800 15px system-ui, sans-serif'
+  ctx.textAlign = 'center'
+  ctx.textBaseline = 'middle'
+  ctx.fillText(FR.arcade.story.exitCave, CAVE_EXIT_X, CAVE_EXIT_Y + 6)
+  ctx.restore()
+
+  const exitArrows: readonly { x: number; y: number; angle: number; phase: number }[] = [
+    { angle: Math.PI / 2, phase: 0, x: CAVE_EXIT_X, y: CAVE_EXIT_Y + 46 },
+    { angle: Math.PI / 2 - 0.35, phase: 0.7, x: CAVE_EXIT_X - 54, y: CAVE_EXIT_Y + 32 },
+    { angle: Math.PI / 2 + 0.35, phase: 1.4, x: CAVE_EXIT_X + 54, y: CAVE_EXIT_Y + 32 }
+  ]
+  for (const arr of exitArrows) {
+    const nudge = Math.sin(sim.elapsedSec * 5.5 + arr.phase) * 6
+    drawCaveEntryArrow(
+      ctx,
+      arr.x + Math.cos(arr.angle) * nudge,
+      arr.y + Math.sin(arr.angle) * nudge,
+      arr.angle
+    )
+  }
+}
+
+function drawCrystalPedestal(
+  ctx: CanvasRenderingContext2D,
+  sprites: SpriteCache,
+  pedestal: CrystalPedestalState,
+  crystalAssetId: string | null,
+  elapsedSec: number
+): void {
+  const pulse = 0.72 + 0.28 * Math.sin(pedestal.pulsePhase)
+
+  // Radiant golden rune ring on the floor
+  ctx.save()
+  ctx.fillStyle = `rgba(245, 196, 35, ${(0.28 * pulse).toFixed(3)})`
+  ctx.beginPath()
+  ctx.ellipse(pedestal.x, pedestal.y + 4, 88, 34, 0, 0, Math.PI * 2)
+  ctx.fill()
+
+  ctx.strokeStyle = pedestal.activated ? '#3bc9db' : '#f5c423'
+  ctx.lineWidth = 4
+  ctx.setLineDash([10, 8])
+  ctx.beginPath()
+  ctx.ellipse(pedestal.x, pedestal.y + 4, 72, 28, 0, 0, Math.PI * 2)
+  ctx.stroke()
+  ctx.restore()
+
+  drawShadow(ctx, pedestal.x, pedestal.y + 4, 52)
+
+  // Carved stone & gold pedestal pillar
+  ctx.save()
+  ctx.translate(pedestal.x, pedestal.y)
+  ctx.fillStyle = '#e8dec6'
+  ctx.strokeStyle = INK_HEX
+  ctx.lineWidth = 4
+  ctx.beginPath()
+  ctx.roundRect(-42, -20, 84, 24, 8)
   ctx.fill()
   ctx.stroke()
 
   ctx.fillStyle = '#fffdf7'
-  ctx.font = '800 15px system-ui, sans-serif'
+  ctx.beginPath()
+  ctx.roundRect(-28, -56, 56, 38, 6)
+  ctx.fill()
+  ctx.stroke()
+
+  ctx.fillStyle = '#f5c423'
+  ctx.beginPath()
+  ctx.roundRect(-36, -68, 72, 16, 6)
+  ctx.fill()
+  ctx.stroke()
+  ctx.restore()
+
+  if (pedestal.activated) {
+    // Glowing crystal now hovering atop the pedestal!
+    const sprite = getStorySprite(sprites, crystalAssetId, 'crystal')
+    const bob = Math.sin(elapsedSec * 4) * 6
+    ctx.save()
+    ctx.translate(pedestal.x, pedestal.y - 74 + bob)
+    ctx.drawImage(sprite, -30, -60, 60, 60)
+    ctx.restore()
+  } else {
+    // Animated golden arrows inviting the player to place the crystal!
+    const arrows: readonly { dx: number; dy: number; phase: number }[] = [
+      { dx: 0, dy: 62, phase: 0 },
+      { dx: -74, dy: 28, phase: 0.8 },
+      { dx: 74, dy: 28, phase: 1.6 }
+    ]
+    for (const arr of arrows) {
+      const angle = Math.atan2(-arr.dy, -arr.dx)
+      const nudge = Math.sin(elapsedSec * 5.5 + arr.phase) * 6
+      drawCaveEntryArrow(
+        ctx,
+        pedestal.x + arr.dx + Math.cos(angle) * nudge,
+        pedestal.y + arr.dy + Math.sin(angle) * nudge,
+        angle
+      )
+    }
+  }
+}
+
+function drawGoldenCrown(ctx: CanvasRenderingContext2D, x: number, y: number, halfW: number): void {
+  const h = halfW * 0.78
+  ctx.save()
+  ctx.translate(x, y)
+  ctx.fillStyle = '#f5c423'
+  ctx.strokeStyle = INK_HEX
+  ctx.lineWidth = Math.max(2.5, halfW * 0.14)
+  ctx.lineJoin = 'round'
+  ctx.beginPath()
+  ctx.moveTo(-halfW, 0)
+  ctx.lineTo(-halfW * 0.85, -h)
+  ctx.lineTo(-halfW * 0.32, -h * 0.42)
+  ctx.lineTo(0, -h * 1.15)
+  ctx.lineTo(halfW * 0.32, -h * 0.42)
+  ctx.lineTo(halfW * 0.85, -h)
+  ctx.lineTo(halfW, 0)
+  ctx.closePath()
+  ctx.fill()
+  ctx.stroke()
+
+  // Tiny ruby gem in center
+  ctx.fillStyle = '#df3b2c'
+  ctx.beginPath()
+  ctx.arc(0, -h * 0.3, Math.max(2.5, halfW * 0.14), 0, Math.PI * 2)
+  ctx.fill()
+  ctx.restore()
+}
+
+function drawBossHealthBar(
+  ctx: CanvasRenderingContext2D,
+  viewW: number,
+  hp: number,
+  maxHp: number
+): void {
+  const hearts = Math.max(1, maxHp)
+  const spacing = 24
+  const pillW = Math.min(viewW - 32, hearts * spacing + 56)
+  const x = (viewW - pillW) / 2
+  const y = 70
+
+  ctx.save()
+  ctx.fillStyle = 'rgba(255, 253, 247, 0.94)'
+  ctx.strokeStyle = INK_HEX
+  ctx.lineWidth = 3.5
+  ctx.beginPath()
+  ctx.roundRect(x, y, pillW, 42, 21)
+  ctx.fill()
+  ctx.stroke()
+
+  ctx.font = '20px system-ui, sans-serif'
   ctx.textAlign = 'center'
   ctx.textBaseline = 'middle'
-  ctx.fillText(FR.arcade.story.exitCave, CAVE_EXIT_X, CAVE_EXIT_Y)
+  ctx.fillText('👑', x + 24, y + 22)
+
+  const startX = x + 50
+  for (let i = 0; i < hearts; i++) {
+    const cx = startX + i * spacing
+    const filled = i < hp
+    ctx.fillStyle = filled ? '#df3b2c' : 'rgba(43, 41, 45, 0.16)'
+    ctx.strokeStyle = INK_HEX
+    ctx.lineWidth = 2
+    ctx.beginPath()
+    ctx.arc(cx, y + 21, 7.5, 0, Math.PI * 2)
+    ctx.fill()
+    ctx.stroke()
+  }
+  ctx.restore()
+}
+
+function drawWorldWeatherParticles(ctx: CanvasRenderingContext2D, sim: GameSimulation): void {
+  const weather = sim.weather
+  if (!weather.activeKind || weather.activeKind === 'flashlight') return
+  const fade = Math.min(
+    1,
+    weather.remainingSec / 1.5,
+    (weather.totalSec - weather.remainingSec) / 1.2
+  )
+  ctx.save()
+  ctx.globalAlpha = Math.max(0, Math.min(1, fade))
+
+  if (weather.activeKind === 'rain') {
+    ctx.lineCap = 'round'
+    for (const part of weather.particles) {
+      ctx.strokeStyle = part.color
+      ctx.lineWidth = 3
+      ctx.beginPath()
+      ctx.moveTo(part.x, part.y)
+      ctx.lineTo(part.x - part.size * 0.28, part.y + part.size)
+      ctx.stroke()
+    }
+  } else if (weather.activeKind === 'leaves') {
+    for (const part of weather.particles) {
+      ctx.save()
+      ctx.translate(part.x, part.y)
+      ctx.rotate(part.rotation)
+      ctx.fillStyle = part.color
+      ctx.strokeStyle = INK_HEX
+      ctx.lineWidth = 1.6
+      ctx.beginPath()
+      ctx.ellipse(0, 0, part.size, part.size * 0.55, 0, 0, Math.PI * 2)
+      ctx.fill()
+      ctx.stroke()
+      ctx.restore()
+    }
+  } else {
+    for (const part of weather.particles) {
+      const bounce = Math.abs(Math.sin(part.phase)) * 4
+      ctx.fillStyle = part.color
+      ctx.strokeStyle = 'rgba(41, 163, 214, 0.45)'
+      ctx.lineWidth = 1.5
+      ctx.beginPath()
+      ctx.arc(part.x, part.y - bounce, part.size, 0, Math.PI * 2)
+      ctx.fill()
+      ctx.stroke()
+    }
+  }
+  ctx.restore()
+}
+
+function drawFlashlightWeatherOverlay(
+  ctx: CanvasRenderingContext2D,
+  sim: GameSimulation,
+  camLeft: number,
+  camTop: number,
+  viewW: number,
+  viewH: number
+): void {
+  const weather = sim.weather
+  const fade = Math.min(
+    1,
+    weather.remainingSec / 1.8,
+    (weather.totalSec - weather.remainingSec) / 1.5
+  )
+  if (fade <= 0.01) return
+
+  const px = sim.player.x - camLeft
+  const py = sim.player.y - 28 - camTop
+  const outerR = Math.max(viewW, viewH) * 0.72
+
+  ctx.save()
+  const grad = ctx.createRadialGradient(px, py, 145, px, py, Math.max(260, outerR * 0.52))
+  grad.addColorStop(0, 'rgba(20, 16, 46, 0)')
+  grad.addColorStop(0.55, `rgba(20, 16, 46, ${(0.56 * fade).toFixed(3)})`)
+  grad.addColorStop(1, `rgba(14, 11, 34, ${(0.82 * fade).toFixed(3)})`)
+  ctx.fillStyle = grad
+  ctx.fillRect(0, 0, viewW, viewH)
+
+  // Glowing cartoon eyes twinkling in the dark on off-beam enemies!
+  ctx.fillStyle = `rgba(245, 196, 35, ${(0.9 * fade).toFixed(3)})`
+  for (const enemy of sim.enemies) {
+    const ex = enemy.x - camLeft
+    const ey = enemy.y - 38 * enemy.scale - camTop
+    if (ex < 0 || ex > viewW || ey < 0 || ey > viewH) continue
+    if (Math.hypot(ex - px, ey - py) < 150) continue
+    ctx.beginPath()
+    ctx.arc(ex - 6, ey, 3.2, 0, Math.PI * 2)
+    ctx.arc(ex + 6, ey, 3.2, 0, Math.PI * 2)
+    ctx.fill()
+  }
   ctx.restore()
 }
 
@@ -1461,7 +1959,8 @@ function drawEventBanner(
   viewW: number,
   icon: string,
   label: string,
-  remainingSec: number
+  remainingSec: number,
+  topY = 74
 ): void {
   const fade = Math.min(1, remainingSec / 0.6)
   ctx.save()
@@ -1470,7 +1969,7 @@ function drawEventBanner(
   const textW = ctx.measureText(label).width
   const pillW = textW + 72
   const x = (viewW - pillW) / 2
-  const y = 74
+  const y = topY
 
   ctx.fillStyle = '#fffdf7'
   ctx.strokeStyle = '#221f1a'

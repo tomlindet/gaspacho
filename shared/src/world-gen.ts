@@ -60,6 +60,7 @@ export type StoryWorldPlan = {
   fairy: StoryLandmarkPlacement
   magician: StoryLandmarkPlacement
   crystalCave: StoryLandmarkPlacement
+  pedestal: { x: number; y: number }
   crystalAssetId: string | null
 }
 
@@ -193,7 +194,8 @@ export function generateStoryWorldPlan(worldSeed: number, catalog: AssetCatalog)
     slotIndex: number
   ): StoryLandmarkPlacement => {
     const angle = baseAngle + (Math.PI * 2 * slotIndex) / roles.length + (rng() - 0.5) * 0.45
-    const dist = 760 + rng() * 440
+    // Place the Crystal Cave ~2.5-3 chunks away so it feels like a real expedition, not the first stop.
+    const dist = role === 'crystal_cave' ? 2400 + rng() * 700 : 880 + rng() * 460
     return {
       assetId: findStoryAssetId(catalog.stories, role),
       role,
@@ -202,11 +204,20 @@ export function generateStoryWorldPlan(worldSeed: number, catalog: AssetCatalog)
     }
   }
 
+  const crystalCave = place('crystal_cave', 2)
+  // Place the Crystal Pedestal in a distinct quadrant a fun walk away from spawn and the cave.
+  const pedestalAngle = baseAngle + Math.PI + (rng() - 0.5) * 0.4
+  const pedestalDist = 1100 + rng() * 420
+
   return {
     crystalAssetId: findStoryAssetId(catalog.stories, 'crystal'),
-    crystalCave: place('crystal_cave', 2),
+    crystalCave,
     fairy: place('fairy', 0),
-    magician: place('magician', 1)
+    magician: place('magician', 1),
+    pedestal: {
+      x: Math.round(centerX + Math.cos(pedestalAngle) * pedestalDist),
+      y: Math.round(centerY + Math.sin(pedestalAngle) * pedestalDist)
+    }
   }
 }
 

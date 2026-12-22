@@ -41,9 +41,12 @@ export const ARCADE_MESSAGES = {
   story: {
     boonFairy: '✨ Bénédiction de la Fée !',
     boonMagician: '🪄 Pouvoir du Magicien !',
-    caveEntered: '💎 Grotte de cristal !',
-    crystalCollected: '💎 Cristal magique trouvé !',
-    exitCave: 'Sortie ↑'
+    bossDefeated: '👑 Giga-Boss vaincu ! Bravo !',
+    bossSummoned: '⚡ Le Giga-Boss arrive !',
+    caveEntered: '💎 Géode de cristal !',
+    crystalCollected: '💎 Cristal trouvé ! Direction le socle !',
+    exitCave: 'Sortie',
+    gooBounce: 'Plouf dans la gelée !'
   },
   swapKeyHint: 'Monture',
   swingKeyHint: 'Taper',
@@ -53,5 +56,11 @@ export const ARCADE_MESSAGES = {
   teaserSubtitle: 'Touche les lettres !',
   teaserTitle: 'Le monde de Gaspacho — Bientôt !',
   timerLabel: 'Temps restant de la partie',
-  title: 'Le monde de Gaspacho'
+  title: 'Le monde de Gaspacho',
+  weather: {
+    flashlight: '🔦 Nuit à la lampe torche !',
+    leaves: '🍂 Tourbillon de feuilles !',
+    rain: '🌧️ Pluie de crayons !',
+    snow: '❄️ Neige qui rebondit !'
+  }
 } as const

@@ -1,16 +1,16 @@
-// Shuffled crossfading medieval background soundtrack + Crystal Cave ambient crossfade controller.
+// Shuffled crossfading medieval background soundtrack + Crystal Cave & Giga-Boss music controller.
 import { isMuted, onMuteChange } from './audio.ts'
 
-export type MusicMode = 'cave' | 'silent' | 'world'
+export type MusicMode = 'boss' | 'cave' | 'silent' | 'world'
 
 export const WORLD_TRACK_URLS = [
-  '/music/heavy-interlude.mp3',
   '/music/lord-of-the-land.mp3',
   '/music/pippin-the-hunchback.mp3',
   '/music/the-britons.mp3'
 ] as const
 
 export const CAVE_TRACK_URL = '/music/myst-on-the-moor.mp3'
+export const BOSS_TRACK_URL = '/music/heavy-interlude.mp3'
 
 const MUSIC_VOLUME_MAX = 0.28
 const WORLD_CROSSFADE_SEC = 4
@@ -91,6 +91,10 @@ export function createMusicController(): MusicController {
   caveChannel.audio.src = CAVE_TRACK_URL
   caveChannel.trackUrl = CAVE_TRACK_URL
 
+  const bossChannel = createChannel(true)
+  bossChannel.audio.src = BOSS_TRACK_URL
+  bossChannel.trackUrl = BOSS_TRACK_URL
+
   let mode: MusicMode = 'silent'
   let activeWorldIdx: 0 | 1 = 0
   let playlist: string[] = []
@@ -122,7 +126,8 @@ export function createMusicController(): MusicController {
   const allChannels = (): readonly AudioChannel[] => [
     worldChannels[0],
     worldChannels[1],
-    caveChannel
+    caveChannel,
+    bossChannel
   ]
 
   const applyVolumes = (): void => {
@@ -187,6 +192,8 @@ export function createMusicController(): MusicController {
           ch.targetVol = 0
           ch.fadeDurationSec = MODE_FADE_SEC
         }
+        bossChannel.targetVol = 0
+        bossChannel.fadeDurationSec = MODE_FADE_SEC
         caveChannel.targetVol = 1
         caveChannel.fadeDurationSec = MODE_FADE_SEC
         if (!hidden && !isMuted()) {
@@ -195,16 +202,38 @@ export function createMusicController(): MusicController {
         return
       }
 
+      if (nextMode === 'boss') {
+        for (const ch of worldChannels) {
+          ch.targetVol = 0
+          ch.fadeDurationSec = MODE_FADE_SEC
+        }
+        caveChannel.targetVol = 0
+        caveChannel.fadeDurationSec = MODE_FADE_SEC
+        bossChannel.audio.currentTime = 0
+        bossChannel.targetVol = 1
+        bossChannel.fadeDurationSec = 1.1
+        if (!hidden && !isMuted()) {
+          safePlay(bossChannel.audio)
+        }
+        return
+      }
+
       // nextMode === 'world'
       caveChannel.targetVol = 0
       caveChannel.fadeDurationSec = MODE_FADE_SEC
+      bossChannel.targetVol = 0
+      bossChannel.fadeDurationSec = MODE_FADE_SEC
 
       const active = worldChannels[activeWorldIdx]
       const standby = worldChannels[activeWorldIdx === 0 ? 1 : 0]
       standby.targetVol = 0
       standby.fadeDurationSec = MODE_FADE_SEC
 
-      if (previousMode === 'cave' && active.trackUrl && !active.audio.ended) {
+      if (
+        (previousMode === 'cave' || previousMode === 'boss') &&
+        active.trackUrl &&
+        !active.audio.ended
+      ) {
         active.targetVol = 1
         active.fadeDurationSec = MODE_FADE_SEC
         if (!hidden && !isMuted()) {

@@ -300,7 +300,13 @@ function bootArcade(
 
       stepSimulation(activeSim, input, rawDtSec)
       if (!finaleTriggered) {
-        music.setMode(activeSim.story.location === 'cave' ? 'cave' : 'world')
+        music.setMode(
+          activeSim.story.location === 'cave'
+            ? 'cave'
+            : activeSim.story.pedestal.bossActive
+              ? 'boss'
+              : 'world'
+        )
       }
       renderer.render(activeSim, snapshot.sunsetAlpha, !finaleTriggered)
 

@@ -66,6 +66,11 @@ export type StoryNpcState = {
   bobPhase: number
 }
 
+export type CavePathPoint = {
+  x: number
+  y: number
+}
+
 export type CrystalCaveState = {
   assetId: string | null
   x: number
@@ -73,6 +78,19 @@ export type CrystalCaveState = {
   crystalAssetId: string | null
   crystalCollected: boolean
   crystalBobPhase: number
+  path: CavePathPoint[]
+  floorRaiseProgress: number
+  gooBounceTimerSec: number
+  gooGraceTimerSec: number
+}
+
+export type CrystalPedestalState = {
+  x: number
+  y: number
+  activated: boolean
+  bossActive: boolean
+  bossDefeated: boolean
+  pulsePhase: number
 }
 
 export type StoryRuntimeState = {
@@ -83,14 +101,56 @@ export type StoryRuntimeState = {
   fairy: StoryNpcState
   magician: StoryNpcState
   crystalCave: CrystalCaveState
+  pedestal: CrystalPedestalState
 }
 
-export const CAVE_HALF_W = 290
-export const CAVE_HALF_H = 210
+export type WeatherKind = 'flashlight' | 'leaves' | 'rain' | 'snow'
+
+export type WeatherParticle = {
+  x: number
+  y: number
+  vx: number
+  vy: number
+  size: number
+  color: string
+  rotation: number
+  phase: number
+}
+
+export type WeatherState = {
+  activeKind: WeatherKind | null
+  remainingSec: number
+  totalSec: number
+  triggeredCount: number
+  nextCountdownSec: number
+  usedKinds: WeatherKind[]
+  particles: WeatherParticle[]
+}
+
+export const CAVE_RX = 470
+export const CAVE_RY = 310
 export const CAVE_CRYSTAL_X = 0
-export const CAVE_CRYSTAL_Y = -58
+export const CAVE_CRYSTAL_Y = -200
 export const CAVE_EXIT_X = 0
-export const CAVE_EXIT_Y = 188
+export const CAVE_EXIT_Y = 254
+export const CAVE_RESPAWN_Y = 186
+export const CAVE_PATH_HALF_WIDTH = 28
+export const CAVE_PLATFORM_FORGIVENESS_PX = 10
+export const CAVE_START_PAD_RADIUS = 52
+export const CAVE_CRYSTAL_PAD_RADIUS = 56
+export const WEATHER_EVENTS_MAX = 2
+
+export function getGeodeWallPoint(angleRad: number, scale = 1): { x: number; y: number } {
+  const wobble =
+    1 +
+    0.055 * Math.sin(angleRad * 2 + 0.6) +
+    0.042 * Math.cos(angleRad * 3 - 0.8) +
+    0.022 * Math.sin(angleRad * 5 + 0.3)
+  return {
+    x: Math.cos(angleRad) * CAVE_RX * wobble * scale,
+    y: Math.sin(angleRad) * CAVE_RY * wobble * scale
+  }
+}
 
 export type PlayerEntity = {
   x: number
@@ -120,6 +180,7 @@ export type PlayerEntity = {
   hasFairyBoon: boolean
   hasMagicianBoon: boolean
   hasCrystal: boolean
+  hasBossCrown: boolean
   rainbowTrailTimerSec: number
   lastValidX: number
   lastValidY: number
@@ -139,6 +200,8 @@ export type EnemyEntity = {
   hp: number
   maxHp: number
   isMega: boolean
+  isGigaBoss: boolean
+  stompCooldownSec: number
   scale: number
   wobblePhase: number
   wanderAngle: number
@@ -289,6 +352,7 @@ export type GameSimulation = {
   critters: CritterEntity[]
   fallingDrops: FallingDrop[]
   story: StoryRuntimeState
+  weather: WeatherState
   fx: FxParticle[]
   chaos: ChaosState
   cameraX: number
@@ -357,6 +421,7 @@ export function createGameSimulation(options: {
   }
 
   const storyPlan = generateStoryWorldPlan(options.worldSeed, options.catalog)
+  const weatherRng = createPrng(options.worldSeed ^ 0x29c4a1)
 
   const sim: GameSimulation = {
     activeEvent: null,
@@ -388,6 +453,7 @@ export function createGameSimulation(options: {
       foodEffect: null,
       foodEffectDurationSec: FOOD_EFFECT_DURATION_SEC,
       foodEffectTimerSec: 0,
+      hasBossCrown: false,
       hasCrystal: false,
       hasFairyBoon: false,
       hasMagicianBoon: false,
@@ -424,6 +490,10 @@ export function createGameSimulation(options: {
         crystalAssetId: storyPlan.crystalAssetId,
         crystalBobPhase: 0,
         crystalCollected: false,
+        floorRaiseProgress: 0,
+        gooBounceTimerSec: 0,
+        gooGraceTimerSec: 0,
+        path: buildCavePath(options.worldSeed),
         x: storyPlan.crystalCave.x,
         y: storyPlan.crystalCave.y
       },
@@ -444,10 +514,27 @@ export function createGameSimulation(options: {
         x: storyPlan.magician.x,
         y: storyPlan.magician.y
       },
+      pedestal: {
+        activated: false,
+        bossActive: false,
+        bossDefeated: false,
+        pulsePhase: 0,
+        x: storyPlan.pedestal.x,
+        y: storyPlan.pedestal.y
+      },
       surfaceReturnX: startX,
       surfaceReturnY: startY
     },
     weapons: [],
+    weather: {
+      activeKind: null,
+      nextCountdownSec: 38 + weatherRng() * 20,
+      particles: [],
+      remainingSec: 0,
+      totalSec: 0,
+      triggeredCount: 0,
+      usedKinds: []
+    },
     worldSeed: options.worldSeed
   }
 
@@ -523,6 +610,7 @@ export function stepSimulation(sim: GameSimulation, input: InputState, rawDtSec:
     updateFallingDrops(sim, dt)
     updateCritters(sim, dt)
     updateEvents(sim, dt)
+    updateWeather(sim, dt)
   } else {
     if (input.swapQueued) {
       input.swapQueued = false
@@ -599,9 +687,10 @@ function updatePlayer(sim: GameSimulation, input: InputState, dt: number): void 
     const fairyBoost = p.hasFairyBoon ? 1.24 : 1
     const mountBoost = p.mount ? 1.55 : 1
     const speedBoost = p.foodEffect === 'turbo' ? 1.72 : p.foodEffect === 'giant' ? 0.9 : 1
-    const maxSpeed = PLAYER_SPEED_BASE * speedBoost * fairyBoost * mountBoost
-
-    const accel = moveLen > 0 ? 12 : 8.5
+    const rawMaxSpeed = PLAYER_SPEED_BASE * speedBoost * fairyBoost * mountBoost
+    // Inside the geode platforming room, keep pace crisp and non-slippery for 90° keyboard turns.
+    const maxSpeed = sim.story.location === 'cave' ? Math.min(rawMaxSpeed, 235) : rawMaxSpeed
+    const accel = sim.story.location === 'cave' ? 16 : moveLen > 0 ? 12 : 8.5
     p.vx += (moveX * maxSpeed - p.vx) * Math.min(1, accel * dt)
     p.vy += (moveY * maxSpeed - p.vy) * Math.min(1, accel * dt)
 
@@ -611,19 +700,32 @@ function updatePlayer(sim: GameSimulation, input: InputState, dt: number): void 
     p.y += p.vy * dt
 
     // Resolve collisions against cave walls OR surface solid decor.
-    const scale = getPlayerScale(p)
+    const scale = getPlayerScale(p, sim.story.location === 'cave')
     const boxW = PLAYER_RADIUS_W * Math.min(1.25, scale)
     const boxH = PLAYER_RADIUS_H * Math.min(1.25, scale)
     let collidedSolid = false
 
     if (sim.story.location === 'cave') {
-      const maxX = CAVE_HALF_W - boxW / 2
-      const maxY = CAVE_HALF_H - 12
-      const minY = -CAVE_HALF_H + 54
-      if (p.x < -maxX) p.x = -maxX
-      if (p.x > maxX) p.x = maxX
-      if (p.y < minY) p.y = minY
-      if (p.y > maxY) p.y = maxY
+      const angle = Math.atan2(p.y / CAVE_RY, p.x / CAVE_RX)
+      const wall = getGeodeWallPoint(angle, 0.85)
+      const normDist = Math.hypot(
+        p.x / Math.max(1, Math.abs(wall.x) || CAVE_RX),
+        p.y / Math.max(1, Math.abs(wall.y) || CAVE_RY)
+      )
+      // Smoothly clamp inside the horizontal potato geode interior (keeping doorway accessible).
+      const wallRadius = Math.hypot(wall.x, wall.y)
+      const curRadius = Math.hypot(p.x, p.y)
+      if (curRadius > wallRadius && curRadius > 0.001 && !(Math.abs(p.x) < 58 && p.y > 0)) {
+        p.x = (p.x / curRadius) * wallRadius
+        p.y = (p.y / curRadius) * wallRadius
+      }
+      if (normDist > 1.4 && curRadius > wallRadius) {
+        p.x = (p.x / curRadius) * wallRadius
+        p.y = (p.y / curRadius) * wallRadius
+      }
+      if (p.y > CAVE_EXIT_Y + 12) {
+        p.y = CAVE_EXIT_Y + 12
+      }
     } else {
       for (const decor of sim.decors) {
         if (!decor.solid) continue
@@ -741,7 +843,8 @@ function updatePlayer(sim: GameSimulation, input: InputState, dt: number): void 
   })
 }
 
-export function getPlayerScale(p: PlayerEntity): number {
+export function getPlayerScale(p: PlayerEntity, inCave = false): number {
+  if (inCave) return 0.62
   if (p.foodEffect === 'giant') return 1.58
   if (p.foodEffect === 'tiny') return 0.62
   return 1
@@ -894,7 +997,9 @@ function updateProjectiles(sim: GameSimulation, dt: number): void {
     }
 
     if (sim.story.location === 'cave') {
-      if (Math.abs(proj.x) > CAVE_HALF_W || Math.abs(proj.y) > CAVE_HALF_H) {
+      const angle = Math.atan2(proj.y / CAVE_RY, proj.x / CAVE_RX)
+      const wall = getGeodeWallPoint(angle, 0.92)
+      if (Math.hypot(proj.x, proj.y) > Math.hypot(wall.x, wall.y)) {
         spawnStars(sim, proj.x, proj.y, 3)
         sim.projectiles.splice(i, 1)
       }
@@ -967,36 +1072,80 @@ function updateStoryElements(sim: GameSimulation, dt: number): void {
   const p = sim.player
   const story = sim.story
   story.caveTransitionCooldownSec = Math.max(0, story.caveTransitionCooldownSec - dt)
+  story.crystalCave.gooBounceTimerSec = Math.max(0, story.crystalCave.gooBounceTimerSec - dt)
   story.fairy.bobPhase += dt * 3.8
   story.magician.bobPhase += dt * 2.6
   story.crystalCave.crystalBobPhase += dt * 3.2
+  story.pedestal.pulsePhase += dt * 3.4
 
   if (story.location === 'cave') {
+    const cave = story.crystalCave
+
+    // Smoothly raise the crystal floor over the purple goo once the giant crystal is collected!
+    if (cave.crystalCollected) {
+      cave.floorRaiseProgress = Math.min(1, cave.floorRaiseProgress + dt / 1.35)
+      cave.gooGraceTimerSec = 0
+    } else if (isPointOnCavePlatform(p.x, p.y, cave.path)) {
+      cave.gooGraceTimerSec = 0
+    } else if (cave.gooBounceTimerSec <= 0) {
+      // Brief coyote-time grace so clipping a 90° corner while turning doesn't immediately punish.
+      cave.gooGraceTimerSec += dt
+      if (cave.gooGraceTimerSec >= 0.1) {
+        cave.gooGraceTimerSec = 0
+        // Fell into the bubbling purple goo -> playful boing back to the straight start runway!
+        cave.gooBounceTimerSec = 0.55
+        story.caveTransitionCooldownSec = Math.max(story.caveTransitionCooldownSec, 0.65)
+        playSound('gagBonk')
+        spawnFxRing(sim, p.x, p.y, '#9c36b5', 46)
+        for (let i = 0; i < 10; i++) {
+          const a = (Math.PI * 2 * i) / 10
+          pushFx(sim, {
+            color: i % 2 === 0 ? '#ae3ec9' : '#da77f2',
+            lifeSec: 0.5,
+            maxLifeSec: 0.5,
+            rotation: 0,
+            rotationSpeed: 0,
+            shape: 'circle',
+            size: 8 + Math.random() * 6,
+            vx: Math.cos(a) * (70 + Math.random() * 55),
+            vy: Math.sin(a) * (70 + Math.random() * 55) - 55,
+            x: p.x,
+            y: p.y
+          })
+        }
+        p.x = CAVE_EXIT_X
+        p.y = CAVE_RESPAWN_Y
+        p.lastValidX = p.x
+        p.lastValidY = p.y
+        p.vx = 0
+        p.vy = 0
+        p.hopHeight = 36
+        sim.shakeIntensity = Math.max(sim.shakeIntensity, 5)
+      }
+    }
+
     // Collect the glowing Crystal inside the cave!
-    if (
-      !story.crystalCave.crystalCollected &&
-      Math.hypot(p.x - CAVE_CRYSTAL_X, p.y - CAVE_CRYSTAL_Y) < 62
-    ) {
-      story.crystalCave.crystalCollected = true
+    if (!cave.crystalCollected && Math.hypot(p.x - CAVE_CRYSTAL_X, p.y - CAVE_CRYSTAL_Y) < 62) {
+      cave.crystalCollected = true
       p.hasCrystal = true
       p.hopHeight = 32
       playSound('magicChime')
       playSound('eventFanfare')
-      spawnConfettiBurst(sim, CAVE_CRYSTAL_X, CAVE_CRYSTAL_Y - 24, 42)
-      spawnFxRing(sim, CAVE_CRYSTAL_X, CAVE_CRYSTAL_Y - 12, '#3bc9db', 84)
+      spawnConfettiBurst(sim, CAVE_CRYSTAL_X, CAVE_CRYSTAL_Y - 24, 48)
+      spawnFxRing(sim, CAVE_CRYSTAL_X, CAVE_CRYSTAL_Y - 12, '#3bc9db', 96)
       sim.activeEvent = {
         icon: '💎',
         kind: 'story',
         label: FR.arcade.story.crystalCollected,
-        remainingSec: 5,
-        totalSec: 5
+        remainingSec: 5.5,
+        totalSec: 5.5
       }
     }
 
     // Walk back out through the bottom exit doorway!
     if (
       story.caveTransitionCooldownSec <= 0 &&
-      Math.hypot(p.x - CAVE_EXIT_X, p.y - CAVE_EXIT_Y) < 56
+      Math.hypot(p.x - CAVE_EXIT_X, p.y - CAVE_EXIT_Y) < 42
     ) {
       story.location = 'world'
       story.caveTransitionCooldownSec = 0.85
@@ -1013,6 +1162,50 @@ function updateStoryElements(sim: GameSimulation, dt: number): void {
       spawnStars(sim, p.x, p.y - 24, 6)
     }
     return
+  }
+
+  // Surface world: Crystal Pedestal summons the Giga-Boss once the Crystal is brought to it!
+  const pedestal = story.pedestal
+  if (p.hasCrystal && !pedestal.activated && Math.hypot(p.x - pedestal.x, p.y - pedestal.y) < 76) {
+    pedestal.activated = true
+    pedestal.bossActive = true
+    p.hopHeight = 30
+    sim.shakeIntensity = Math.max(sim.shakeIntensity, 12)
+    playSound('magicChime')
+    playSound('eventFanfare')
+    spawnFxRing(sim, pedestal.x, pedestal.y - 18, '#f5c423', 110)
+    spawnConfettiBurst(sim, pedestal.x, pedestal.y - 36, 40)
+
+    const bossRng = createPrng(sim.worldSeed ^ 0x9b055)
+    const bossAsset = pickAsset(sim.catalog.enemies, bossRng)
+    sim.enemies.push({
+      assetId: bossAsset?.id ?? null,
+      facingX: 1,
+      hitFlashSec: 0,
+      hp: 10,
+      isGigaBoss: true,
+      isMega: true,
+      maxHp: 10,
+      scale: 2.8,
+      spawnId: 'story:giga-boss',
+      stompCooldownSec: 3.5,
+      variantIndex: Math.floor(bossRng() * 3),
+      vx: 0,
+      vy: 0,
+      wanderAngle: Math.PI / 2,
+      wanderTimerSec: 2,
+      wobblePhase: 0,
+      x: pedestal.x,
+      y: pedestal.y - 130
+    })
+
+    sim.activeEvent = {
+      icon: '⚡',
+      kind: 'story',
+      label: FR.arcade.story.bossSummoned,
+      remainingSec: 5.5,
+      totalSec: 5.5
+    }
   }
 
   // Surface world: Fairy permanent boon (only active when a Fairy sprite is uploaded)
@@ -1070,7 +1263,7 @@ function updateStoryElements(sim: GameSimulation, dt: number): void {
     story.surfaceReturnY = cave.y + 92
     sim.projectiles = []
     p.x = CAVE_EXIT_X
-    p.y = CAVE_EXIT_Y - 56
+    p.y = CAVE_RESPAWN_Y
     p.lastValidX = p.x
     p.lastValidY = p.y
     p.vx = 0
@@ -1089,12 +1282,104 @@ function updateStoryElements(sim: GameSimulation, dt: number): void {
   }
 }
 
+/**
+ * Generates an orthogonal (90-degree turns only) stone walkway inside the horizontal potato geode:
+ * Exit pad -> always a straight vertical runway -> well-separated randomized 90-degree turns -> Crystal pad.
+ * Guaranteed >= 104px vertical separation between parallel lanes so purple goo channels cannot be bypassed.
+ */
+export function buildCavePath(worldSeed: number): CavePathPoint[] {
+  const rng = createPrng(worldSeed ^ 0x47e0de)
+  const firstDir = rng() < 0.5 ? -1 : 1
+  const yStraightEnd = Math.round(126 + rng() * 14)
+  const x1 = Math.round(firstDir * (155 + rng() * 115))
+  const yMid = Math.round(-4 + rng() * 20)
+  const x2 = Math.round(-firstDir * (145 + rng() * 115))
+  const yTopTurn = Math.round(-114 - rng() * 12)
+
+  return [
+    { x: CAVE_EXIT_X, y: CAVE_EXIT_Y },
+    { x: CAVE_EXIT_X, y: yStraightEnd },
+    { x: x1, y: yStraightEnd },
+    { x: x1, y: yMid },
+    { x: x2, y: yMid },
+    { x: x2, y: yTopTurn },
+    { x: CAVE_CRYSTAL_X, y: yTopTurn },
+    { x: CAVE_CRYSTAL_X, y: CAVE_CRYSTAL_Y }
+  ]
+}
+
+export function isPointOnCavePlatform(
+  x: number,
+  y: number,
+  path: readonly CavePathPoint[]
+): boolean {
+  const safeHalfWidth = CAVE_PATH_HALF_WIDTH + CAVE_PLATFORM_FORGIVENESS_PX
+  if (Math.hypot(x - CAVE_EXIT_X, y - CAVE_EXIT_Y) <= CAVE_START_PAD_RADIUS + 8) {
+    return true
+  }
+  if (Math.hypot(x - CAVE_CRYSTAL_X, y - CAVE_CRYSTAL_Y) <= CAVE_CRYSTAL_PAD_RADIUS + 8) {
+    return true
+  }
+  for (let i = 0; i < path.length - 1; i++) {
+    const a = path[i]
+    const b = path[i + 1]
+    if (!a || !b) continue
+    if (distanceToSegment(x, y, a.x, a.y, b.x, b.y) <= safeHalfWidth) {
+      return true
+    }
+  }
+  return false
+}
+
+function distanceToSegment(
+  px: number,
+  py: number,
+  ax: number,
+  ay: number,
+  bx: number,
+  by: number
+): number {
+  const dx = bx - ax
+  const dy = by - ay
+  const lenSq = dx * dx + dy * dy
+  if (lenSq < 0.0001) return Math.hypot(px - ax, py - ay)
+  const t = Math.max(0, Math.min(1, ((px - ax) * dx + (py - ay) * dy) / lenSq))
+  return Math.hypot(px - (ax + t * dx), py - (ay + t * dy))
+}
+
 function defeatEnemy(sim: GameSimulation, index: number): void {
   const enemy = sim.enemies[index]
   if (!enemy) return
   sim.enemies.splice(index, 1)
   sim.clearedSpawnIds.add(enemy.spawnId)
   playSound('enemyPop')
+
+  if (enemy.isGigaBoss) {
+    sim.story.pedestal.bossActive = false
+    sim.story.pedestal.bossDefeated = true
+    sim.player.hasBossCrown = true
+    sim.player.hopHeight = 34
+    sim.shakeIntensity = Math.max(sim.shakeIntensity, 14)
+    playSound('eventFanfare')
+    playSound('magicChime')
+    triggerChaos(sim.chaos, enemy.x - 45, enemy.y - 50, 'giga-boss-fireworks-1')
+    triggerChaos(sim.chaos, enemy.x + 45, enemy.y - 30, 'giga-boss-fireworks-2')
+    spawnConfettiBurst(sim, enemy.x, enemy.y - 44, 72)
+    spawnFxRing(sim, enemy.x, enemy.y - 32, '#f5c423', 130)
+    dropRandomFood(sim, enemy.x - 56, enemy.y)
+    dropRandomFood(sim, enemy.x + 56, enemy.y)
+    dropRandomFood(sim, enemy.x, enemy.y - 44)
+    dropRandomWeapon(sim, enemy.x - 28, enemy.y + 34)
+    dropRandomWeapon(sim, enemy.x + 28, enemy.y + 34)
+    sim.activeEvent = {
+      icon: '👑',
+      kind: 'story',
+      label: FR.arcade.story.bossDefeated,
+      remainingSec: 6.5,
+      totalSec: 6.5
+    }
+    return
+  }
 
   if (enemy.isMega) {
     // Huge rainbow celebration!
@@ -1135,16 +1420,28 @@ function updateEnemies(sim: GameSimulation, dt: number): void {
       }
 
       const distToPlayer = Math.hypot(p.x - enemy.x, p.y - enemy.y)
-      if (!enemy.isMega && distToPlayer > ENEMY_DESPAWN_RANGE_PX) {
+      if (!enemy.isMega && !enemy.isGigaBoss && distToPlayer > ENEMY_DESPAWN_RANGE_PX) {
         sim.enemies.splice(i, 1)
         return
       }
 
       enemy.hitFlashSec = Math.max(0, enemy.hitFlashSec - dt)
-      enemy.wobblePhase += dt * (enemy.isMega ? 4.5 : 7.2)
+      enemy.wobblePhase += dt * (enemy.isGigaBoss ? 5.2 : enemy.isMega ? 4.5 : 7.2)
 
-      const targetSpeed = enemy.isMega ? 54 : 78
-      if (distToPlayer < ENEMY_AGGRO_RANGE_PX) {
+      if (enemy.isGigaBoss) {
+        enemy.stompCooldownSec -= dt
+        if (enemy.stompCooldownSec <= 0 && distToPlayer < 360) {
+          enemy.stompCooldownSec = 4.5
+          sim.shakeIntensity = Math.max(sim.shakeIntensity, 7)
+          spawnFxRing(sim, enemy.x, enemy.y, '#f5c423', 96)
+          spawnDust(sim, enemy.x, enemy.y)
+          playSound('enemyHit')
+        }
+      }
+
+      const aggroRange = enemy.isGigaBoss ? 900 : ENEMY_AGGRO_RANGE_PX
+      const targetSpeed = enemy.isGigaBoss ? 68 : enemy.isMega ? 54 : 78
+      if (distToPlayer < aggroRange) {
         const dirAngle = Math.atan2(p.y - enemy.y, p.x - enemy.x)
         enemy.vx += (Math.cos(dirAngle) * targetSpeed - enemy.vx) * Math.min(1, 3.2 * dt)
         enemy.vy += (Math.sin(dirAngle) * targetSpeed - enemy.vy) * Math.min(1, 3.2 * dt)
@@ -1561,10 +1858,12 @@ function triggerSandboxEvent(sim: GameSimulation, kind: SandboxEventKind, rng: (
       facingX: 1,
       hitFlashSec: 0,
       hp: 5,
+      isGigaBoss: false,
       isMega: true,
       maxHp: 5,
       scale: 2.15,
       spawnId: `mega:${String(sim.eventIndex)}`,
+      stompCooldownSec: 0,
       variantIndex: Math.floor(rng() * 3),
       vx: 0,
       vy: 0,
@@ -1619,6 +1918,134 @@ function triggerSandboxEvent(sim: GameSimulation, kind: SandboxEventKind, rng: (
   }
 }
 
+const WEATHER_KINDS: readonly WeatherKind[] = ['rain', 'leaves', 'snow', 'flashlight']
+const WEATHER_DURATION_SEC = 30
+const WEATHER_FIELD_W = 1480
+const WEATHER_FIELD_H = 980
+
+function updateWeather(sim: GameSimulation, dt: number): void {
+  const weather = sim.weather
+
+  if (weather.activeKind !== null) {
+    weather.remainingSec -= dt
+    if (weather.remainingSec <= 0) {
+      weather.activeKind = null
+      weather.remainingSec = 0
+      weather.particles = []
+      const rng = createPrng(sim.worldSeed ^ (0x61a00 + weather.triggeredCount * 31))
+      weather.nextCountdownSec = 90 + rng() * 40
+      return
+    }
+
+    const minX = sim.cameraX - WEATHER_FIELD_W / 2
+    const maxX = sim.cameraX + WEATHER_FIELD_W / 2
+    const minY = sim.cameraY - WEATHER_FIELD_H / 2
+    const maxY = sim.cameraY + WEATHER_FIELD_H / 2
+
+    for (const part of weather.particles) {
+      part.phase += dt * 3.2
+      if (weather.activeKind === 'leaves') {
+        part.x += (part.vx + Math.sin(part.phase) * 42) * dt
+        part.y += (part.vy + Math.cos(part.phase * 0.7) * 18) * dt
+        part.rotation += dt * 2.1
+      } else if (weather.activeKind === 'snow') {
+        part.x += (part.vx + Math.sin(part.phase * 0.9) * 24) * dt
+        part.y += part.vy * dt
+      } else if (weather.activeKind === 'rain') {
+        part.x += part.vx * dt
+        part.y += part.vy * dt
+      }
+
+      if (part.x < minX) part.x += WEATHER_FIELD_W
+      if (part.x > maxX) part.x -= WEATHER_FIELD_W
+      if (part.y < minY) part.y += WEATHER_FIELD_H
+      if (part.y > maxY) part.y -= WEATHER_FIELD_H
+    }
+    return
+  }
+
+  if (weather.triggeredCount >= WEATHER_EVENTS_MAX || sim.story.pedestal.bossActive) {
+    return
+  }
+
+  weather.nextCountdownSec -= dt
+  if (weather.nextCountdownSec > 0) return
+
+  const rng = createPrng(sim.worldSeed ^ (0x5e71e + weather.triggeredCount * 97))
+  const available = WEATHER_KINDS.filter((k) => !weather.usedKinds.includes(k))
+  const pool = available.length > 0 ? available : WEATHER_KINDS
+  const chosen = pool[Math.floor(rng() * pool.length)] ?? 'rain'
+
+  weather.activeKind = chosen
+  weather.remainingSec = WEATHER_DURATION_SEC
+  weather.totalSec = WEATHER_DURATION_SEC
+  weather.triggeredCount += 1
+  weather.usedKinds.push(chosen)
+  weather.particles = createWeatherParticles(chosen, sim.cameraX, sim.cameraY, rng)
+
+  const icon =
+    chosen === 'rain' ? '🌧️' : chosen === 'leaves' ? '🍂' : chosen === 'snow' ? '❄️' : '🔦'
+  playSound('magicChime')
+  sim.activeEvent = {
+    icon,
+    kind: 'story',
+    label: FR.arcade.weather[chosen],
+    remainingSec: 4.5,
+    totalSec: 4.5
+  }
+}
+
+function createWeatherParticles(
+  kind: WeatherKind,
+  camX: number,
+  camY: number,
+  rng: () => number
+): WeatherParticle[] {
+  if (kind === 'flashlight') return []
+  const count = kind === 'rain' ? 75 : kind === 'snow' ? 58 : 44
+  const leafColors = ['#df3b2c', '#f28c1b', '#f5c423', '#9b5630'] as const
+  const particles: WeatherParticle[] = []
+  for (let i = 0; i < count; i++) {
+    const x = camX + (rng() - 0.5) * WEATHER_FIELD_W
+    const y = camY + (rng() - 0.5) * WEATHER_FIELD_H
+    if (kind === 'rain') {
+      particles.push({
+        color: i % 3 === 0 ? '#1f8a7b' : '#29a3d6',
+        phase: rng() * Math.PI * 2,
+        rotation: 0.22,
+        size: 16 + rng() * 14,
+        vx: -95 - rng() * 30,
+        vy: 420 + rng() * 140,
+        x,
+        y
+      })
+    } else if (kind === 'leaves') {
+      particles.push({
+        color: leafColors[i % leafColors.length] ?? '#f28c1b',
+        phase: rng() * Math.PI * 2,
+        rotation: rng() * Math.PI * 2,
+        size: 10 + rng() * 8,
+        vx: 36 + rng() * 44,
+        vy: 54 + rng() * 44,
+        x,
+        y
+      })
+    } else {
+      particles.push({
+        color: i % 4 === 0 ? '#d8f5ff' : '#fffdf7',
+        phase: rng() * Math.PI * 2,
+        rotation: 0,
+        size: 5 + rng() * 6,
+        vx: -14 + rng() * 28,
+        vy: 58 + rng() * 42,
+        x,
+        y
+      })
+    }
+  }
+  return particles
+}
+
 function streamChunksAroundPlayer(sim: GameSimulation): void {
   const centerChunkX = Math.floor(sim.player.x / CHUNK_SIZE_PX)
   const centerChunkY = Math.floor(sim.player.y / CHUNK_SIZE_PX)
@@ -1670,11 +2097,12 @@ function hydrateSingleSpawn(
 ): void {
   switch (spawn.kind) {
     case 'decor': {
-      // Keep the Fairy, Magician, and Crystal Cave clear of random solid obstacles.
-      const { crystalCave, fairy, magician } = sim.story
+      // Keep the Fairy, Magician, Crystal Cave, and Pedestal clear of random solid obstacles.
+      const { crystalCave, fairy, magician, pedestal } = sim.story
       if (
         Math.hypot(spawn.x - fairy.x, spawn.y - fairy.y) < STORY_CLEAR_RADIUS_PX ||
         Math.hypot(spawn.x - magician.x, spawn.y - magician.y) < STORY_CLEAR_RADIUS_PX ||
+        Math.hypot(spawn.x - pedestal.x, spawn.y - pedestal.y) < STORY_CLEAR_RADIUS_PX ||
         Math.hypot(spawn.x - crystalCave.x, spawn.y - crystalCave.y) < STORY_CLEAR_RADIUS_PX + 40
       ) {
         return
@@ -1700,10 +2128,12 @@ function hydrateSingleSpawn(
         facingX: 1,
         hitFlashSec: 0,
         hp: maxHp,
+        isGigaBoss: false,
         isMega: false,
         maxHp,
         scale: spawn.scale,
         spawnId: spawn.spawnId,
+        stompCooldownSec: 0,
         variantIndex: hash % 3,
         vx: 0,
         vy: 0,
