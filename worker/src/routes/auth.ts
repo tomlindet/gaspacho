@@ -1,23 +1,170 @@
-// Admin passcode cookie gate and login/logout/session status endpoints (Track B).
-import { Hono, type MiddlewareHandler } from 'hono'
+// Admin passcode cookie gate using Web Crypto HMAC-SHA256 and fail-closed login/logout endpoints.
+import { adminLoginInputSchema } from '@gaspacho/shared'
+import { type Context, Hono, type MiddlewareHandler } from 'hono'
+import { deleteCookie, getCookie, setCookie } from 'hono/cookie'
 
 import type { AppEnv } from '../env.ts'
 
-export const requireAdmin: MiddlewareHandler<AppEnv> = async (_c, next) => {
-  // TODO(Track B): verify signed HTTP-only admin cookie against ADMIN_PASSCODE.
+const ADMIN_COOKIE_NAME = 'gaspacho_admin'
+const ADMIN_SESSION_TTL_SECONDS = 60 * 60 * 24 * 7
+const ADMIN_SESSION_TTL_MS = ADMIN_SESSION_TTL_SECONDS * 1000
+const NONCE_BYTES = 16
+const TEXT_ENCODER = new TextEncoder()
+
+export const requireAdmin: MiddlewareHandler<AppEnv> = async (c, next) => {
+  const authenticated = await isAdminAuthenticated(c)
+  if (!authenticated) {
+    return c.json({ error: 'Unauthorized', code: 'UNAUTHORIZED' }, 401)
+  }
   await next()
+  return undefined
 }
 
 export const authRoutes = new Hono<AppEnv>()
 
-authRoutes.get('/me', (c) => {
-  return c.json({ authenticated: false })
+authRoutes.get('/me', async (c) => {
+  const authenticated = await isAdminAuthenticated(c)
+  return c.json({ authenticated })
 })
 
-authRoutes.post('/login', (c) => {
-  return c.json({ error: 'Admin login not implemented yet' }, 501)
+authRoutes.post('/login', async (c) => {
+  const configuredPasscode = c.env.ADMIN_PASSCODE
+  if (!configuredPasscode) {
+    return c.json({ error: 'Admin passcode is not configured', code: 'ADMIN_NOT_CONFIGURED' }, 503)
+  }
+
+  const body: unknown = await c.req.json().catch(() => null)
+  const parsed = adminLoginInputSchema.safeParse(body)
+  if (!parsed.success) {
+    return c.json({ error: 'Invalid login payload', code: 'INVALID_INPUT' }, 400)
+  }
+
+  const matches = await verifyPasscodeConstantTime(parsed.data.passcode, configuredPasscode)
+  if (!matches) {
+    return c.json({ error: 'Invalid passcode', code: 'INVALID_PASSCODE' }, 401)
+  }
+
+  const token = await signAdminToken(configuredPasscode, Date.now() + ADMIN_SESSION_TTL_MS)
+  setCookie(c, ADMIN_COOKIE_NAME, token, {
+    httpOnly: true,
+    maxAge: ADMIN_SESSION_TTL_SECONDS,
+    path: '/',
+    sameSite: 'Lax',
+    secure: isHttpsRequest(c.req.url)
+  })
+
+  return c.json({ authenticated: true })
 })
 
 authRoutes.post('/logout', (c) => {
+  deleteCookie(c, ADMIN_COOKIE_NAME, {
+    httpOnly: true,
+    path: '/',
+    sameSite: 'Lax',
+    secure: isHttpsRequest(c.req.url)
+  })
   return c.json({ ok: true })
 })
+
+async function isAdminAuthenticated(c: Context<AppEnv>): Promise<boolean> {
+  const configuredPasscode = c.env.ADMIN_PASSCODE
+  if (!configuredPasscode) {
+    return false
+  }
+  const token = getCookie(c, ADMIN_COOKIE_NAME)
+  if (!token) {
+    return false
+  }
+  return verifyAdminToken(token, configuredPasscode, Date.now())
+}
+
+async function importHmacKey(secret: string): Promise<CryptoKey> {
+  // Derive a fixed-length digest so key import accepts any passcode length cleanly.
+  const keyMaterial = await crypto.subtle.digest('SHA-256', TEXT_ENCODER.encode(secret))
+  return crypto.subtle.importKey('raw', keyMaterial, { hash: 'SHA-256', name: 'HMAC' }, false, [
+    'sign',
+    'verify'
+  ])
+}
+
+async function signAdminToken(secret: string, expiresAtMs: number): Promise<string> {
+  const nonceBytes = new Uint8Array(NONCE_BYTES)
+  crypto.getRandomValues(nonceBytes)
+  const payload = `${String(expiresAtMs)}.${bytesToBase64Url(nonceBytes)}`
+  const key = await importHmacKey(secret)
+  const signature = await crypto.subtle.sign('HMAC', key, TEXT_ENCODER.encode(payload))
+  return `${payload}.${bytesToBase64Url(new Uint8Array(signature))}`
+}
+
+async function verifyAdminToken(token: string, secret: string, nowMs: number): Promise<boolean> {
+  const parts = token.split('.')
+  if (parts.length !== 3) {
+    return false
+  }
+  const [expiresRaw, nonceRaw, signatureRaw] = parts
+  if (!expiresRaw || !nonceRaw || !signatureRaw || !/^\d+$/.test(expiresRaw)) {
+    return false
+  }
+  const expiresAtMs = Number(expiresRaw)
+  if (!Number.isSafeInteger(expiresAtMs) || expiresAtMs <= nowMs) {
+    return false
+  }
+  const signatureBytes = base64UrlToBytes(signatureRaw)
+  if (!signatureBytes) {
+    return false
+  }
+  const key = await importHmacKey(secret)
+  const payload = `${expiresRaw}.${nonceRaw}`
+  return crypto.subtle.verify('HMAC', key, signatureBytes, TEXT_ENCODER.encode(payload))
+}
+
+async function verifyPasscodeConstantTime(provided: string, expected: string): Promise<boolean> {
+  // Hashing both inputs normalizes length before the XOR comparison to avoid length timing leaks.
+  const [providedHash, expectedHash] = await Promise.all([
+    crypto.subtle.digest('SHA-256', TEXT_ENCODER.encode(provided)),
+    crypto.subtle.digest('SHA-256', TEXT_ENCODER.encode(expected))
+  ])
+  const providedBytes = new Uint8Array(providedHash)
+  const expectedBytes = new Uint8Array(expectedHash)
+  let diff = providedBytes.length ^ expectedBytes.length
+  for (let i = 0; i < expectedBytes.length; i += 1) {
+    diff |= (providedBytes[i] ?? 0) ^ (expectedBytes[i] ?? 0)
+  }
+  return diff === 0
+}
+
+function isHttpsRequest(url: string): boolean {
+  try {
+    return new URL(url).protocol === 'https:'
+  } catch {
+    return false
+  }
+}
+
+function bytesToBase64Url(bytes: Uint8Array): string {
+  let binary = ''
+  for (const byte of bytes) {
+    binary += String.fromCharCode(byte)
+  }
+  return btoa(binary).replace(/\+/g, '-').replace(/\//g, '_').replace(/=+$/, '')
+}
+
+function base64UrlToBytes(encoded: string): Uint8Array<ArrayBuffer> | null {
+  if (!/^[A-Za-z0-9_-]+$/.test(encoded)) {
+    return null
+  }
+  const base64 = encoded.replace(/-/g, '+').replace(/_/g, '/')
+  const paddingLength = (4 - (base64.length % 4)) % 4
+  const padded = `${base64}${'='.repeat(paddingLength)}`
+  try {
+    const binary = atob(padded)
+    const buffer = new ArrayBuffer(binary.length)
+    const bytes = new Uint8Array(buffer)
+    for (let i = 0; i < binary.length; i += 1) {
+      bytes[i] = binary.charCodeAt(i)
+    }
+    return bytes
+  } catch {
+    return null
+  }
+}
