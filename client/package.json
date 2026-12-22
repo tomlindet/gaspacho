@@ -1,0 +1,25 @@
+{
+  "name": "@gaspacho/client",
+  "version": "0.0.1",
+  "private": true,
+  "type": "module",
+  "scripts": {
+    "build": "vite build",
+    "dev": "vite",
+    "preview": "vite preview",
+    "test": "vitest run",
+    "typecheck": "tsc --noEmit -p tsconfig.json"
+  },
+  "dependencies": {
+    "@gaspacho/shared": "workspace:*",
+    "@gaspacho/worker": "workspace:*",
+    "zod": "^4.6.7"
+  },
+  "devDependencies": {
+    "@cloudflare/vite-plugin": "2.0.3",
+    "@types/node": "^26.6.5",
+    "vite": "^8.3.5",
+    "vitest": "^4.1.12",
+    "wrangler": "4.156.1"
+  }
+}

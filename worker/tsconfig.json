@@ -1,0 +1,9 @@
+{
+  // Cloudflare Worker program: Hono API routes, Drizzle D1 queries, and R2 media handlers.
+  "extends": "../tsconfig.base.json",
+  "compilerOptions": {
+    "lib": ["ES2024"],
+    "types": ["@cloudflare/workers-types", "node"]
+  },
+  "include": ["src", "test", "drizzle.config.ts"]
+}

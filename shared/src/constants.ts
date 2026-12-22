@@ -1,0 +1,24 @@
+// Shared numeric limits, world dimensions, and domain enums used across Worker and client.
+
+export const SESSION_MINUTES_MIN = 5
+export const SESSION_MINUTES_MAX = 15
+export const SESSION_MINUTES_DEFAULT = 12
+
+export const UPLOAD_BYTES_MAX = 10 * 1024 * 1024
+export const SPRITE_DIM_PX_MAX = 512
+export const ASSETS_PER_PAGE_MAX = 200
+export const COINS_GRANT_MAX = 50
+
+export const DT_SECONDS_MAX = 0.05
+export const CHUNK_TILES = 16
+export const TILE_SIZE_PX = 64
+export const CHUNK_SIZE_PX = CHUNK_TILES * TILE_SIZE_PX
+export const PLAYERS_PER_ROOM_MAX = 4
+
+export const ASSET_CATEGORIES = ['character', 'enemy', 'weapon', 'food', 'decor', 'ground'] as const
+
+export type AssetCategory = (typeof ASSET_CATEGORIES)[number]
+
+export const FOOD_EFFECTS = ['giant', 'turbo', 'rainbow', 'bouncy', 'tiny'] as const
+
+export type FoodEffect = (typeof FOOD_EFFECTS)[number]

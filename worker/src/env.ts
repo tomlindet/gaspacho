@@ -1,0 +1,11 @@
+// Cloudflare Worker environment bindings shared across Hono route modules.
+
+export type WorkerBindings = {
+  DB: D1Database
+  MEDIA: R2Bucket
+  ADMIN_PASSCODE?: string
+}
+
+export type AppEnv = {
+  Bindings: WorkerBindings
+}

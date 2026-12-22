@@ -1,0 +1,25 @@
+{
+  "name": "@gaspacho/worker",
+  "version": "0.0.1",
+  "private": true,
+  "type": "module",
+  "scripts": {
+    "db:generate": "drizzle-kit generate",
+    "db:migrate": "CI=true wrangler d1 migrations apply gaspacho -c ./wrangler.jsonc --local --persist-to ../.wrangler/state",
+    "test": "vitest run",
+    "typecheck": "tsc --noEmit -p tsconfig.json"
+  },
+  "dependencies": {
+    "@gaspacho/shared": "workspace:*",
+    "drizzle-orm": "^0.45.4",
+    "hono": "^4.13.14",
+    "zod": "^4.6.7"
+  },
+  "devDependencies": {
+    "@cloudflare/workers-types": "^5.20261102.1",
+    "@types/node": "^26.6.5",
+    "drizzle-kit": "^0.31.11",
+    "vitest": "^4.1.12",
+    "wrangler": "4.156.1"
+  }
+}

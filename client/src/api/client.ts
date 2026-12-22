@@ -1,0 +1,135 @@
+// Typed API fetch wrappers parsing Worker responses through @gaspacho/shared zod schemas.
+import {
+  type ActiveSession,
+  activeSessionSchema,
+  apiErrorSchema,
+  type Asset,
+  assetSchema,
+  type AssetUpdateInput,
+  type CreatePlayerInput,
+  err,
+  type GrantCoinsInput,
+  ok,
+  type Player,
+  playerSchema,
+  type Result,
+  type UpdatePlayerInput
+} from '@gaspacho/shared'
+import { z } from 'zod'
+
+async function requestJson<T>(
+  url: string,
+  schema: z.ZodType<T>,
+  init?: RequestInit
+): Promise<Result<T, string>> {
+  try {
+    const response = await fetch(url, init)
+    const body: unknown = await response.json().catch(() => null)
+    if (!response.ok) {
+      const parsedError = apiErrorSchema.safeParse(body)
+      return err(
+        parsedError.success ? parsedError.data.error : `Request failed (${String(response.status)})`
+      )
+    }
+    const parsed = schema.safeParse(body)
+    if (!parsed.success) {
+      return err('Unexpected response shape from server')
+    }
+    return ok(parsed.data)
+  } catch (error) {
+    return err(error instanceof Error ? error.message : 'Network error')
+  }
+}
+
+export function fetchPlayers(): Promise<Result<{ players: Player[] }, string>> {
+  return requestJson('/api/players', z.object({ players: z.array(playerSchema) }))
+}
+
+export function fetchAssets(): Promise<Result<{ assets: Asset[] }, string>> {
+  return requestJson('/api/assets', z.object({ assets: z.array(assetSchema) }))
+}
+
+export function startArcadeSession(playerId: string): Promise<Result<ActiveSession, string>> {
+  return requestJson('/api/sessions/start', activeSessionSchema, {
+    body: JSON.stringify({ playerId }),
+    headers: { 'content-type': 'application/json' },
+    method: 'POST'
+  })
+}
+
+export function fetchCurrentSession(
+  playerId: string
+): Promise<Result<{ session: ActiveSession | null }, string>> {
+  const params = new URLSearchParams({ playerId })
+  return requestJson(
+    `/api/sessions/current?${params.toString()}`,
+    z.object({ session: activeSessionSchema.nullable() })
+  )
+}
+
+export function adminLogin(passcode: string): Promise<Result<{ authenticated: boolean }, string>> {
+  return requestJson('/api/admin/login', z.object({ authenticated: z.boolean() }), {
+    body: JSON.stringify({ passcode }),
+    headers: { 'content-type': 'application/json' },
+    method: 'POST'
+  })
+}
+
+export function fetchAdminMe(): Promise<Result<{ authenticated: boolean }, string>> {
+  return requestJson('/api/admin/me', z.object({ authenticated: z.boolean() }))
+}
+
+export function createPlayer(
+  input: CreatePlayerInput
+): Promise<Result<{ player: Player }, string>> {
+  return requestJson('/api/admin/players', z.object({ player: playerSchema }), {
+    body: JSON.stringify(input),
+    headers: { 'content-type': 'application/json' },
+    method: 'POST'
+  })
+}
+
+export function updatePlayer(
+  playerId: string,
+  input: UpdatePlayerInput
+): Promise<Result<{ player: Player }, string>> {
+  return requestJson(
+    `/api/admin/players/${encodeURIComponent(playerId)}`,
+    z.object({ player: playerSchema }),
+    {
+      body: JSON.stringify(input),
+      headers: { 'content-type': 'application/json' },
+      method: 'PATCH'
+    }
+  )
+}
+
+export function grantCoins(
+  playerId: string,
+  input: GrantCoinsInput
+): Promise<Result<{ player: Player }, string>> {
+  return requestJson(
+    `/api/admin/players/${encodeURIComponent(playerId)}/coins`,
+    z.object({ player: playerSchema }),
+    {
+      body: JSON.stringify(input),
+      headers: { 'content-type': 'application/json' },
+      method: 'POST'
+    }
+  )
+}
+
+export function updateAsset(
+  assetId: string,
+  input: AssetUpdateInput
+): Promise<Result<{ asset: Asset }, string>> {
+  return requestJson(
+    `/api/admin/assets/${encodeURIComponent(assetId)}`,
+    z.object({ asset: assetSchema }),
+    {
+      body: JSON.stringify(input),
+      headers: { 'content-type': 'application/json' },
+      method: 'PATCH'
+    }
+  )
+}

@@ -1,0 +1,47 @@
+import { SESSION_MINUTES_DEFAULT } from '@gaspacho/shared'
+// Drizzle ORM SQLite schema for D1: players, coin ledger, arcade sessions, and scanned assets.
+import { integer, sqliteTable, text } from 'drizzle-orm/sqlite-core'
+
+export const assets = sqliteTable('assets', {
+  id: text('id').primaryKey(),
+  name: text('name').notNull(),
+  category: text('category').notNull(),
+  rawR2Key: text('raw_r2_key').notNull(),
+  spriteR2Key: text('sprite_r2_key').notNull(),
+  widthPx: integer('width_px').notNull(),
+  heightPx: integer('height_px').notNull(),
+  metaJson: text('meta_json').notNull().default('{}'),
+  createdAt: integer('created_at').notNull(),
+  deletedAt: integer('deleted_at')
+})
+
+export const players = sqliteTable('players', {
+  id: text('id').primaryKey(),
+  name: text('name').notNull(),
+  avatarAssetId: text('avatar_asset_id').references(() => assets.id),
+  coins: integer('coins').notNull().default(0),
+  sessionMinutes: integer('session_minutes').notNull().default(SESSION_MINUTES_DEFAULT),
+  createdAt: integer('created_at').notNull(),
+  archivedAt: integer('archived_at')
+})
+
+export const coinEvents = sqliteTable('coin_events', {
+  id: text('id').primaryKey(),
+  playerId: text('player_id')
+    .notNull()
+    .references(() => players.id),
+  delta: integer('delta').notNull(),
+  note: text('note'),
+  createdAt: integer('created_at').notNull()
+})
+
+export const sessions = sqliteTable('sessions', {
+  id: text('id').primaryKey(),
+  playerId: text('player_id')
+    .notNull()
+    .references(() => players.id),
+  worldSeed: integer('world_seed').notNull(),
+  startsAt: integer('starts_at').notNull(),
+  endsAt: integer('ends_at').notNull(),
+  endedAt: integer('ended_at')
+})
