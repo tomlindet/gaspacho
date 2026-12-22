@@ -1,0 +1,470 @@
+// Tests for asset upload, R2 backup persistence, soft-delete, and /media streaming.
+import { type Asset, assetSchema, UPLOAD_BYTES_MAX } from '@gaspacho/shared'
+import { readFileSync } from 'node:fs'
+import { resolve } from 'node:path'
+import { DatabaseSync, type SQLInputValue } from 'node:sqlite'
+import { describe, expect, it } from 'vitest'
+import { z } from 'zod'
+
+import type { WorkerBindings } from '../src/env.ts'
+
+import { app } from '../src/index.ts'
+
+const MIGRATION_SQL = readFileSync(
+  resolve(import.meta.dirname, '../migrations/0000_init_gaspacho.sql'),
+  'utf8'
+)
+
+const assetResponseSchema = z.object({ asset: assetSchema })
+const assetsResponseSchema = z.object({ assets: z.array(assetSchema) })
+
+type StoredR2Object = {
+  bytes: Uint8Array
+  contentType: string
+  httpEtag: string
+}
+
+type TestEnv = {
+  bindings: WorkerBindings
+  sqlite: DatabaseSync
+  r2Objects: Map<string, StoredR2Object>
+}
+
+function createTestEnv(): TestEnv {
+  const sqlite = new DatabaseSync(':memory:')
+  for (const statement of MIGRATION_SQL.split('--> statement-breakpoint')) {
+    const trimmed = statement.trim()
+    if (trimmed.length > 0) {
+      sqlite.exec(trimmed)
+    }
+  }
+
+  const r2Objects = new Map<string, StoredR2Object>()
+  const db = createD1Shim(sqlite)
+  const media = createR2Mock(r2Objects)
+
+  return {
+    bindings: { DB: db, MEDIA: media },
+    sqlite,
+    r2Objects
+  }
+}
+
+function createD1Shim(sqlite: DatabaseSync): D1Database {
+  const makeStatement = (sql: string, params: SQLInputValue[] = []): D1PreparedStatement => {
+    const stmt = {
+      bind(...values: unknown[]) {
+        return makeStatement(sql, values as SQLInputValue[])
+      },
+      all() {
+        const rows = sqlite.prepare(sql).all(...params)
+        return Promise.resolve({
+          results: rows,
+          success: true,
+          meta: {
+            duration: 0,
+            size_after: 0,
+            rows_read: rows.length,
+            rows_written: 0,
+            last_row_id: 0,
+            changed_db: false,
+            changes: 0
+          }
+        })
+      },
+      first(colName?: string) {
+        const row = sqlite.prepare(sql).get(...params) as Record<string, unknown> | undefined
+        if (!row) {
+          return Promise.resolve(null)
+        }
+        return Promise.resolve(colName ? row[colName] : row)
+      },
+      run() {
+        const result = sqlite.prepare(sql).run(...params)
+        return Promise.resolve({
+          results: [],
+          success: true,
+          meta: {
+            duration: 0,
+            size_after: 0,
+            rows_read: 0,
+            rows_written: Number(result.changes),
+            last_row_id: Number(result.lastInsertRowid),
+            changed_db: Number(result.changes) > 0,
+            changes: Number(result.changes)
+          }
+        })
+      },
+      raw(options?: { columnNames?: boolean }) {
+        const prepared = sqlite.prepare(sql)
+        const rows = prepared.all(...params) as Record<string, unknown>[]
+        const values = rows.map((row) => Object.values(row))
+        if (options?.columnNames) {
+          const names = prepared.columns().map((column) => column.name)
+          return Promise.resolve([names, ...values])
+        }
+        return Promise.resolve(values)
+      }
+    }
+    return stmt as unknown as D1PreparedStatement
+  }
+
+  return {
+    prepare(sql: string) {
+      return makeStatement(sql)
+    },
+    exec(sql: string) {
+      sqlite.exec(sql)
+      return Promise.resolve({ count: 1, duration: 0 })
+    },
+    batch(statements: D1PreparedStatement[]) {
+      return Promise.all(statements.map((statement) => statement.all()))
+    },
+    dump() {
+      return Promise.reject(new Error('Not implemented in test shim'))
+    },
+    withSession() {
+      throw new Error('Not implemented in test shim')
+    }
+  } as unknown as D1Database
+}
+
+function createR2Mock(store: Map<string, StoredR2Object>): R2Bucket {
+  return {
+    put(key: string, value: ArrayBuffer | ArrayBufferView | string, options?: R2PutOptions) {
+      const bytes =
+        value instanceof ArrayBuffer
+          ? new Uint8Array(value.slice(0))
+          : ArrayBuffer.isView(value)
+            ? new Uint8Array(
+                value.buffer.slice(value.byteOffset, value.byteOffset + value.byteLength)
+              )
+            : new TextEncoder().encode(value)
+      const contentType =
+        options?.httpMetadata && !(options.httpMetadata instanceof Headers)
+          ? (options.httpMetadata.contentType ?? 'application/octet-stream')
+          : 'application/octet-stream'
+      const httpEtag = `"etag-${key}"`
+      store.set(key, { bytes, contentType, httpEtag })
+      return Promise.resolve({
+        key,
+        size: bytes.byteLength,
+        etag: httpEtag,
+        httpEtag
+      } as unknown as R2Object)
+    },
+    get(key: string) {
+      const entry = store.get(key)
+      if (!entry) {
+        return Promise.resolve(null)
+      }
+      const body = new ReadableStream<Uint8Array>({
+        start(controller) {
+          controller.enqueue(entry.bytes)
+          controller.close()
+        }
+      })
+      return Promise.resolve({
+        key,
+        body,
+        size: entry.bytes.byteLength,
+        etag: entry.httpEtag,
+        httpEtag: entry.httpEtag,
+        httpMetadata: { contentType: entry.contentType }
+      } as unknown as R2ObjectBody)
+    },
+    delete(keys: string | string[]) {
+      const list = Array.isArray(keys) ? keys : [keys]
+      for (const key of list) {
+        store.delete(key)
+      }
+      return Promise.resolve()
+    }
+  } as unknown as R2Bucket
+}
+
+function buildUploadForm(options?: {
+  sprite?: File
+  raw?: File
+  name?: string
+  category?: string
+  widthPx?: string
+  heightPx?: string
+  metaJson?: string
+}): FormData {
+  const formData = new FormData()
+  formData.set(
+    'sprite',
+    options?.sprite ??
+      new File([new Uint8Array([1, 2, 3, 4])], 'sprite.webp', { type: 'image/webp' })
+  )
+  if (options?.raw) {
+    formData.set('raw', options.raw)
+  }
+  if (options?.name !== undefined) {
+    formData.set('name', options.name)
+  }
+  formData.set('category', options?.category ?? 'character')
+  formData.set('widthPx', options?.widthPx ?? '128')
+  formData.set('heightPx', options?.heightPx ?? '160')
+  if (options?.metaJson !== undefined) {
+    formData.set('metaJson', options.metaJson)
+  }
+  return formData
+}
+
+async function uploadSampleAsset(
+  env: TestEnv,
+  overrides?: Parameters<typeof buildUploadForm>[0]
+): Promise<Asset> {
+  const response = await app.request(
+    '/api/admin/assets',
+    {
+      method: 'POST',
+      body: buildUploadForm({
+        name: '  Super Dragon  ',
+        category: 'enemy',
+        raw: new File([new Uint8Array([9, 8, 7])], 'raw.jpg', { type: 'image/jpeg' }),
+        metaJson: JSON.stringify({ enemyHp: 4 }),
+        ...overrides
+      })
+    },
+    env.bindings
+  )
+  expect(response.status).toBe(201)
+  const parsed = assetResponseSchema.parse(await response.json())
+  return parsed.asset
+}
+
+describe('asset routes', () => {
+  it('uploads raw and sprite to R2, persists row in D1, and returns valid Asset', async () => {
+    const env = createTestEnv()
+    const asset = await uploadSampleAsset(env)
+
+    expect(asset.name).toBe('Super Dragon')
+    expect(asset.category).toBe('enemy')
+    expect(asset.widthPx).toBe(128)
+    expect(asset.heightPx).toBe(160)
+    expect(asset.meta).toEqual({ enemyHp: 4 })
+    expect(asset.deletedAt).toBeNull()
+    expect(asset.spriteUrl).toBe(`/media/sprites/${asset.id}.webp`)
+    expect(asset.rawUrl).toBe(`/media/raw/${asset.id}.jpg`)
+
+    expect(env.r2Objects.has(`sprites/${asset.id}.webp`)).toBe(true)
+    expect(env.r2Objects.has(`raw/${asset.id}.jpg`)).toBe(true)
+    expect(env.r2Objects.get(`sprites/${asset.id}.webp`)?.contentType).toBe('image/webp')
+    expect(env.r2Objects.get(`raw/${asset.id}.jpg`)?.contentType).toBe('image/jpeg')
+
+    const row = env.sqlite
+      .prepare('SELECT id, name, category FROM assets WHERE id = ?')
+      .get(asset.id) as { id: string; name: string; category: string } | undefined
+    expect(row).toEqual({ id: asset.id, name: 'Super Dragon', category: 'enemy' })
+  })
+
+  it('reuses sprite bytes as raw backup when raw file is omitted', async () => {
+    const env = createTestEnv()
+    const response = await app.request(
+      '/api/admin/assets',
+      {
+        method: 'POST',
+        body: buildUploadForm({
+          category: 'food',
+          metaJson: JSON.stringify({ foodEffect: 'giant' })
+        })
+      },
+      env.bindings
+    )
+
+    expect(response.status).toBe(201)
+    const { asset } = assetResponseSchema.parse(await response.json())
+    expect(asset.name).toBe('food')
+    expect(asset.rawUrl).toBe(`/media/raw/${asset.id}.webp`)
+    expect(env.r2Objects.has(`raw/${asset.id}.webp`)).toBe(true)
+  })
+
+  it('rejects oversized uploads with 413', async () => {
+    const env = createTestEnv()
+    const oversized = new File([new Uint8Array(UPLOAD_BYTES_MAX + 1)], 'huge.png', {
+      type: 'image/png'
+    })
+
+    const response = await app.request(
+      '/api/admin/assets',
+      {
+        method: 'POST',
+        body: buildUploadForm({ sprite: oversized })
+      },
+      env.bindings
+    )
+
+    expect(response.status).toBe(413)
+    expect(env.r2Objects.size).toBe(0)
+  })
+
+  it('rejects invalid MIME types with 400', async () => {
+    const env = createTestEnv()
+    const svg = new File(['<svg></svg>'], 'bad.svg', { type: 'image/svg+xml' })
+
+    const response = await app.request(
+      '/api/admin/assets',
+      {
+        method: 'POST',
+        body: buildUploadForm({ sprite: svg })
+      },
+      env.bindings
+    )
+
+    expect(response.status).toBe(400)
+    expect(env.r2Objects.size).toBe(0)
+  })
+
+  it('rejects invalid metaJson with 400', async () => {
+    const env = createTestEnv()
+    const response = await app.request(
+      '/api/admin/assets',
+      {
+        method: 'POST',
+        body: buildUploadForm({ metaJson: JSON.stringify({ enemyHp: 999 }) })
+      },
+      env.bindings
+    )
+
+    expect(response.status).toBe(400)
+    expect(env.r2Objects.size).toBe(0)
+  })
+
+  it('soft-deletes without removing R2 objects, hides from public list, and restores cleanly', async () => {
+    const env = createTestEnv()
+    const asset = await uploadSampleAsset(env)
+    const spriteKey = `sprites/${asset.id}.webp`
+    const rawKey = `raw/${asset.id}.jpg`
+
+    const archiveResponse = await app.request(
+      `/api/admin/assets/${asset.id}`,
+      {
+        method: 'PATCH',
+        headers: { 'content-type': 'application/json' },
+        body: JSON.stringify({ archived: true, meta: { solid: true } })
+      },
+      env.bindings
+    )
+    expect(archiveResponse.status).toBe(200)
+    const archived = assetResponseSchema.parse(await archiveResponse.json()).asset
+    expect(archived.deletedAt).not.toBeNull()
+    expect(archived.meta).toEqual({ enemyHp: 4, solid: true })
+
+    // R2 drawings must stay intact after archiving.
+    expect(env.r2Objects.has(spriteKey)).toBe(true)
+    expect(env.r2Objects.has(rawKey)).toBe(true)
+
+    const publicAfterArchive = assetsResponseSchema.parse(
+      await (await app.request('/api/assets', undefined, env.bindings)).json()
+    )
+    expect(publicAfterArchive.assets).toHaveLength(0)
+
+    const adminDefault = assetsResponseSchema.parse(
+      await (await app.request('/api/admin/assets', undefined, env.bindings)).json()
+    )
+    expect(adminDefault.assets).toHaveLength(0)
+
+    const adminWithArchived = assetsResponseSchema.parse(
+      await (
+        await app.request('/api/admin/assets?includeArchived=true', undefined, env.bindings)
+      ).json()
+    )
+    expect(adminWithArchived.assets).toHaveLength(1)
+    expect(adminWithArchived.assets[0]?.id).toBe(asset.id)
+
+    const restoreResponse = await app.request(
+      `/api/admin/assets/${asset.id}`,
+      {
+        method: 'PATCH',
+        headers: { 'content-type': 'application/json' },
+        body: JSON.stringify({ archived: false, name: 'Friendly Dragon' })
+      },
+      env.bindings
+    )
+    expect(restoreResponse.status).toBe(200)
+    const restored = assetResponseSchema.parse(await restoreResponse.json()).asset
+    expect(restored.deletedAt).toBeNull()
+    expect(restored.name).toBe('Friendly Dragon')
+
+    const publicAfterRestore = assetsResponseSchema.parse(
+      await (await app.request('/api/assets', undefined, env.bindings)).json()
+    )
+    expect(publicAfterRestore.assets).toHaveLength(1)
+  })
+
+  it('returns 404 when patching a missing asset', async () => {
+    const env = createTestEnv()
+    const response = await app.request(
+      '/api/admin/assets/missing-id',
+      {
+        method: 'PATCH',
+        headers: { 'content-type': 'application/json' },
+        body: JSON.stringify({ archived: true })
+      },
+      env.bindings
+    )
+
+    expect(response.status).toBe(404)
+  })
+
+  it('falls back to empty meta when D1 contains malformed legacy metaJson', async () => {
+    const env = createTestEnv()
+    env.sqlite
+      .prepare(
+        `INSERT INTO assets (id, name, category, raw_r2_key, sprite_r2_key, width_px, height_px, meta_json, created_at, deleted_at)
+         VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`
+      )
+      .run(
+        'legacy-1',
+        'Old Tree',
+        'decor',
+        'raw/legacy-1.png',
+        'sprites/legacy-1.png',
+        64,
+        64,
+        '{broken-json',
+        1000,
+        null
+      )
+
+    const response = await app.request('/api/assets', undefined, env.bindings)
+    expect(response.status).toBe(200)
+    const { assets } = assetsResponseSchema.parse(await response.json())
+    expect(assets).toHaveLength(1)
+    expect(assets[0]?.meta).toEqual({})
+  })
+
+  it('streams R2 media with immutable cache headers and rejects traversal/missing keys', async () => {
+    const env = createTestEnv()
+    const asset = await uploadSampleAsset(env)
+
+    const mediaResponse = await app.request(asset.spriteUrl, undefined, env.bindings)
+    expect(mediaResponse.status).toBe(200)
+    expect(mediaResponse.headers.get('content-type')).toBe('image/webp')
+    expect(mediaResponse.headers.get('cache-control')).toBe('public, max-age=31536000, immutable')
+    expect(mediaResponse.headers.get('etag')).toBe(`"etag-sprites/${asset.id}.webp"`)
+    expect(new Uint8Array(await mediaResponse.arrayBuffer())).toEqual(new Uint8Array([1, 2, 3, 4]))
+
+    const missingResponse = await app.request(
+      '/media/sprites/does-not-exist.webp',
+      undefined,
+      env.bindings
+    )
+    expect(missingResponse.status).toBe(404)
+
+    const traversalPaths = [
+      '/media/raw/../secret.png',
+      '/media/raw/%2e%2e/secret.png',
+      '/media/other/file.png',
+      '/media/sprites/nested/file.webp',
+      '/media/sprites/bad.svg'
+    ]
+    for (const path of traversalPaths) {
+      const response = await app.request(path, undefined, env.bindings)
+      expect([400, 404]).toContain(response.status)
+    }
+  })
+})
