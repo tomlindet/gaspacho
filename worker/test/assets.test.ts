@@ -788,9 +788,7 @@ describe('asset routes', () => {
       env.bindings
     )
     expect(uploadRes.status).toBe(200)
-    const { player: withAvatar } = z
-      .object({ player: playerSchema })
-      .parse(await uploadRes.json())
+    const { player: withAvatar } = z.object({ player: playerSchema }).parse(await uploadRes.json())
     expect(withAvatar.avatarUrl?.startsWith(`/media/avatars/${slot1.id}-`)).toBe(true)
 
     const mediaRes = await app.request(withAvatar.avatarUrl ?? '', undefined, env.bindings)
@@ -808,6 +806,8 @@ describe('asset routes', () => {
     expect(cleared.avatarUrl).toBeNull()
 
     // R2 object stays safe even after clearing the player's avatar reference.
-    expect((await app.request(withAvatar.avatarUrl ?? '', undefined, env.bindings)).status).toBe(200)
+    expect((await app.request(withAvatar.avatarUrl ?? '', undefined, env.bindings)).status).toBe(
+      200
+    )
   })
 })
