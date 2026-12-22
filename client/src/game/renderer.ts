@@ -261,7 +261,7 @@ export function createGameRenderer(canvas: HTMLCanvasElement, sprites: SpriteCac
       for (const mount of sim.mounts) {
         drawables.push({
           draw: () => {
-            drawMount(ctx, sprites, mount)
+            drawMount(ctx, sprites, mount, sim.elapsedSec)
           },
           reason: 'draw-mount',
           sortY: mount.y,
@@ -568,7 +568,12 @@ function drawAnimal(
   }
 }
 
-function drawMount(ctx: CanvasRenderingContext2D, sprites: SpriteCache, mount: MountEntity): void {
+function drawMount(
+  ctx: CanvasRenderingContext2D,
+  sprites: SpriteCache,
+  mount: MountEntity,
+  elapsedSec: number
+): void {
   const sprite = getAssetSprite(sprites, mount.assetId, 'mount', mount.variantIndex)
   const { h, w } = computeSpriteDrawSize(sprite, BASE_ENTITY_PX * mount.scale)
   const hop = Math.abs(Math.sin(mount.wobblePhase)) * 5
@@ -591,6 +596,70 @@ function drawMount(ctx: CanvasRenderingContext2D, sprites: SpriteCache, mount: M
   ctx.rotate(tilt)
   ctx.scale(mount.facingX, 1)
   ctx.drawImage(sprite, -w / 2, -h, w, h)
+  ctx.restore()
+
+  if (mount.isNearby) {
+    drawKeyPromptBubble(ctx, mount.x, mount.y - h - hop - 18, 'E', elapsedSec)
+  }
+}
+
+function drawKeyPromptBubble(
+  ctx: CanvasRenderingContext2D,
+  x: number,
+  y: number,
+  keyLetter: string,
+  elapsedSec: number
+): void {
+  const bob = Math.sin(elapsedSec * 7) * 5
+  const pulse = 1 + Math.sin(elapsedSec * 7) * 0.06
+  const size = 48
+
+  ctx.save()
+  ctx.translate(x, y + bob)
+  ctx.scale(pulse, pulse)
+
+  // Soft white paper halo behind the keycap so it pops over any background or drawing.
+  ctx.fillStyle = 'rgba(255, 253, 247, 0.92)'
+  ctx.beginPath()
+  ctx.roundRect(-size / 2 - 5, -size - 5, size + 10, size + 15, 16)
+  ctx.fill()
+
+  // Pointer triangle toward the interactive object.
+  ctx.fillStyle = INK_HEX
+  ctx.beginPath()
+  ctx.moveTo(0, 12)
+  ctx.lineTo(-9, 2)
+  ctx.lineTo(9, 2)
+  ctx.closePath()
+  ctx.fill()
+
+  // Chunky 3D keycap base (bottom shadow lip).
+  ctx.fillStyle = INK_HEX
+  ctx.beginPath()
+  ctx.roundRect(-size / 2, -size + 5, size, size, 12)
+  ctx.fill()
+
+  // Keycap face in bright golden yellow.
+  ctx.fillStyle = '#f5c423'
+  ctx.strokeStyle = INK_HEX
+  ctx.lineWidth = 3.5
+  ctx.beginPath()
+  ctx.roundRect(-size / 2, -size, size, size, 12)
+  ctx.fill()
+  ctx.stroke()
+
+  // Subtle top highlight stripe.
+  ctx.fillStyle = 'rgba(255, 253, 247, 0.45)'
+  ctx.beginPath()
+  ctx.roundRect(-size / 2 + 5, -size + 4, size - 10, 8, 4)
+  ctx.fill()
+
+  // Large high-contrast letter.
+  ctx.fillStyle = INK_HEX
+  ctx.font = '900 28px system-ui, sans-serif'
+  ctx.textAlign = 'center'
+  ctx.textBaseline = 'middle'
+  ctx.fillText(keyLetter, 0, -size / 2 + 2)
   ctx.restore()
 }
 
@@ -910,7 +979,7 @@ function drawScreenHud(
   }
 
   // Compact visual keycap hints (bottom-right, icon-first).
-  drawKeyHints(ctx, viewW, viewH)
+  drawKeyHints(ctx, viewW, viewH, p.mount !== null || sim.mounts.some((m) => m.isNearby))
 
   // Playful sandbox or story event banner (top-center under timer bar).
   if (sim.activeEvent) {
@@ -1386,11 +1455,16 @@ function drawEventBanner(
   ctx.restore()
 }
 
-function drawKeyHints(ctx: CanvasRenderingContext2D, viewW: number, viewH: number): void {
+function drawKeyHints(
+  ctx: CanvasRenderingContext2D,
+  viewW: number,
+  viewH: number,
+  highlightMountKey: boolean
+): void {
   if (viewW < 520) return
-  const pills: readonly { key: string; label: string }[] = [
+  const pills: readonly { key: string; label: string; highlighted?: boolean }[] = [
     { key: 'Espace', label: FR.arcade.swingKeyHint },
-    { key: 'E', label: FR.arcade.swapKeyHint },
+    { highlighted: highlightMountKey, key: 'E', label: FR.arcade.swapKeyHint },
     { key: 'F', label: FR.arcade.honkKeyHint },
     { key: 'C', label: FR.arcade.chaosKeyHint }
   ]
@@ -1406,15 +1480,15 @@ function drawKeyHints(ctx: CanvasRenderingContext2D, viewW: number, viewH: numbe
     const leftX = rightX - totalW
     const topY = viewH - 42
 
-    ctx.fillStyle = 'rgba(255, 253, 247, 0.85)'
+    ctx.fillStyle = pill.highlighted ? '#fff4cc' : 'rgba(255, 253, 247, 0.85)'
     ctx.strokeStyle = '#221f1a'
-    ctx.lineWidth = 2
+    ctx.lineWidth = pill.highlighted ? 3 : 2
     ctx.beginPath()
     ctx.roundRect(leftX, topY, totalW, 28, 10)
     ctx.fill()
     ctx.stroke()
 
-    ctx.fillStyle = '#f5e8c8'
+    ctx.fillStyle = pill.highlighted ? '#f5c423' : '#f5e8c8'
     ctx.beginPath()
     ctx.roundRect(leftX + 4, topY + 4, keyW, 20, 6)
     ctx.fill()

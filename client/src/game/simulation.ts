@@ -1231,7 +1231,7 @@ function updateWeapons(sim: GameSimulation, dt: number): void {
 function updateMounts(sim: GameSimulation, input: InputState, dt: number): void {
   const p = sim.player
   let closestIdx = -1
-  let closestDist = 84
+  let closestDist = 115
 
   for (let i = sim.mounts.length - 1; i >= 0; i--) {
     const mount = sim.mounts[i]
