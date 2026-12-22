@@ -210,7 +210,7 @@ const DEFAULT_META_BY_CATEGORY: Record<AssetCategory, AssetMeta> = {
 }
 
 const REGULAR_SCAN_CATEGORIES: readonly AssetCategory[] = ASSET_CATEGORIES.filter(
-  (category) => category !== 'story'
+  (category) => category !== 'story' && category !== 'ground'
 )
 const ENEMY_HP_CHOICES = [1, 2, 3, 4, 5] as const
 

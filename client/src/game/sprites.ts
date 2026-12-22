@@ -978,8 +978,8 @@ function drawBiomeGroundPatch(biome: ChunkBiome, variant: number, tint: string):
   if (!ctx) return canvas
 
   const size = GROUND_PATCH_SIZE_PX
-  const pad = 18
-  const r = 46
+  const pad = 10
+  const r = 42
 
   // Soft hand-cut organic watercolor-paper wash patch.
   ctx.save()

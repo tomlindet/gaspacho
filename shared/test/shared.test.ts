@@ -65,11 +65,11 @@ describe('prng & world-gen determinism', () => {
   it('varies biome deterministically across chunk regions', () => {
     const emptyCatalog = partitionAssetCatalog([])
     const biomes = new Set<string>()
-    for (let x = -6; x <= 6; x += 3) {
-      for (let y = -6; y <= 6; y += 3) {
+    for (let x = -8; x <= 8; x += 4) {
+      for (let y = -8; y <= 8; y += 4) {
         const chunk = generateChunk(1234, x, y, emptyCatalog)
         biomes.add(chunk.biome)
-        // Neighboring chunk inside the same 3x3 region shares the same biome.
+        // Neighboring chunk inside the same 4x4 region shares the same biome.
         const neighbor = generateChunk(1234, x + 1, y + 1, emptyCatalog)
         expect(neighbor.biome).toBe(chunk.biome)
       }

@@ -64,11 +64,13 @@ export type StoryWorldPlan = {
 }
 
 const CHUNK_BIOMES: readonly ChunkBiome[] = ['meadow', 'sandy', 'berry', 'mint']
-const BIOME_REGION_CHUNKS = 3
+const BIOME_REGION_CHUNKS = 4
 const BIOME_SEED_SALT = 0x4b1d2e3f
 const UNIQUE_DECOR_SEED_SALT = 0x7a31c905
 const UNIQUE_DECOR_CHUNK_RADIUS = 2
-const GROUND_PATCH_COUNT = 4
+const GROUND_BASE_COLS = 3
+const GROUND_BASE_ROWS = 2
+const GROUND_ACCENT_PATCH_COUNT = 4
 const ORIGIN_CLEAR_RADIUS_PX = 160
 const STARTER_WEAPON_DISTANCE_PX = 96
 const SPAWN_MIN_SPACING_PX = 96
@@ -94,10 +96,10 @@ const DECOR_AMOUNT_WEIGHT: Record<Exclude<DecorAmountHint, 'unique'>, number> = 
 const DECOR_DEFAULT_WEIGHT = 2
 
 const BIOME_TINTS: Record<ChunkBiome, readonly string[]> = {
-  meadow: ['#e8f2d6', '#dcedc8', '#eef6df', '#e2eed0'],
-  sandy: ['#f6edd9', '#f4e3d7', '#f8f0df', '#efe2c9'],
-  berry: ['#f4e4ea', '#eddce6', '#f7ebf0', '#f1e1dc'],
-  mint: ['#dff0ea', '#d6ece7', '#e6f4ef', '#dceee4']
+  meadow: ['#dfecc7', '#d1e6b6', '#e7f2d2', '#d7e8be'],
+  sandy: ['#f3e5c7', '#f0d9c6', '#f6ebd2', '#ead7b6'],
+  berry: ['#f0dae3', '#e7cfe0', '#f4e3ea', '#ecd6cf'],
+  mint: ['#d2ebe2', '#c8e5de', '#ddf0e9', '#cfe8db']
 }
 
 export function partitionAssetCatalog(assets: readonly Asset[]): AssetCatalog {
@@ -221,11 +223,35 @@ export function generateChunk(
   const biomeTints = BIOME_TINTS[biome]
 
   const groundPatches: GroundPatch[] = []
-  for (let i = 0; i < GROUND_PATCH_COUNT; i++) {
-    const patchTileW = 3 + Math.floor(rng() * 4)
-    const patchTileH = 3 + Math.floor(rng() * 4)
+  // Broad jittered-grid base washes fill most of the chunk floor while leaving organic paper seams.
+  const cellW = CHUNK_TILES / GROUND_BASE_COLS
+  const cellH = CHUNK_TILES / GROUND_BASE_ROWS
+  for (let row = 0; row < GROUND_BASE_ROWS; row++) {
+    for (let col = 0; col < GROUND_BASE_COLS; col++) {
+      const patchTileW = 6 + Math.floor(rng() * 4)
+      const patchTileH = 6 + Math.floor(rng() * 4)
+      const groundAsset = pickRandom(catalog.grounds, rng)
+      const tint = biomeTints[Math.floor(rng() * biomeTints.length)] ?? biomeTints[0] ?? '#dfecc7'
+      const baseCenterX = (col + 0.5) * cellW + (rng() - 0.5) * 2.2
+      const baseCenterY = (row + 0.5) * cellH + (rng() - 0.5) * 2.2
+      const tileX = Math.max(0, Math.min(CHUNK_TILES - patchTileW, baseCenterX - patchTileW / 2))
+      const tileY = Math.max(0, Math.min(CHUNK_TILES - patchTileH, baseCenterY - patchTileH / 2))
+      groundPatches.push({
+        assetId: groundAsset?.id ?? null,
+        h: patchTileH * TILE_SIZE_PX,
+        tint,
+        w: patchTileW * TILE_SIZE_PX,
+        x: originX + Math.round(tileX * TILE_SIZE_PX),
+        y: originY + Math.round(tileY * TILE_SIZE_PX)
+      })
+    }
+  }
+  // Medium layered accent patches add hand-drawn tonal variety on top of the base floor.
+  for (let i = 0; i < GROUND_ACCENT_PATCH_COUNT; i++) {
+    const patchTileW = 4 + Math.floor(rng() * 3)
+    const patchTileH = 4 + Math.floor(rng() * 3)
     const groundAsset = pickRandom(catalog.grounds, rng)
-    const tint = biomeTints[Math.floor(rng() * biomeTints.length)] ?? biomeTints[0] ?? '#e8f2d6'
+    const tint = biomeTints[Math.floor(rng() * biomeTints.length)] ?? biomeTints[0] ?? '#dfecc7'
     groundPatches.push({
       assetId: groundAsset?.id ?? null,
       h: patchTileH * TILE_SIZE_PX,

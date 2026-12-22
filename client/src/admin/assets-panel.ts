@@ -141,7 +141,10 @@ export function renderAssetsPanel(
   })
   tabs.append(allTab)
 
-  for (const category of ASSET_CATEGORIES) {
+  const visibleTabCategories = ASSET_CATEGORIES.filter(
+    (category) => category !== 'ground' || state.assets.some((a) => a.category === 'ground')
+  )
+  for (const category of visibleTabCategories) {
     const tab = el(
       'button',
       state.categoryFilter === category ? 'admin-tab is-active' : 'admin-tab',
@@ -298,8 +301,10 @@ export function renderAssetsPanel(
       const categorySelect = el('select', 'admin-select')
       const editableCategories =
         asset.category === 'story'
-          ? ASSET_CATEGORIES
-          : ASSET_CATEGORIES.filter((cat) => cat !== 'story')
+          ? ASSET_CATEGORIES.filter((cat) => cat !== 'ground')
+          : ASSET_CATEGORIES.filter(
+              (cat) => cat !== 'story' && (cat !== 'ground' || asset.category === 'ground')
+            )
       for (const category of editableCategories) {
         const option = el('option', undefined, FR.labels.category[category])
         option.value = category
