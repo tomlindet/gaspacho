@@ -11,15 +11,12 @@ import {
   type CutoutEdit,
   type CutoutOptions,
   hasOpaquePixels,
-  removePaperBackground
+  type NormalizedCropRect,
+  removePaperBackground,
+  type RotationDirection
 } from './cutout.ts'
 
-export type NormalizedCrop = {
-  x: number
-  y: number
-  w: number
-  h: number
-}
+export type NormalizedCrop = NormalizedCropRect
 
 export type LoadedPhoto = {
   source: HTMLCanvasElement
@@ -150,11 +147,99 @@ export function extractCroppedBuffer(photo: LoadedPhoto, crop: NormalizedCrop): 
 }
 
 /**
- * Encodes the cropped original backup photo as JPEG (or WebP/PNG fallback).
+ * Rotates a loaded photo by 90 degrees CW or CCW into a fresh bounded canvas and preview blob.
+ * Caller is responsible for calling cleanup() on the old LoadedPhoto after replacing it.
+ */
+export async function rotateLoadedPhoto(
+  photo: LoadedPhoto,
+  direction: RotationDirection
+): Promise<LoadedPhoto> {
+  const nextW = photo.height
+  const nextH = photo.width
+  const canvas = document.createElement('canvas')
+  canvas.width = nextW
+  canvas.height = nextH
+  const ctx = canvas.getContext('2d')
+  if (!ctx) {
+    throw new Error('CANVAS_UNAVAILABLE')
+  }
+
+  ctx.fillStyle = '#ffffff'
+  ctx.fillRect(0, 0, nextW, nextH)
+  if (direction === 'cw') {
+    ctx.translate(nextW, 0)
+    ctx.rotate(Math.PI / 2)
+  } else {
+    ctx.translate(0, nextH)
+    ctx.rotate(-Math.PI / 2)
+  }
+  ctx.drawImage(photo.source, 0, 0)
+
+  const previewBlob = await canvasToBlob(canvas, 'image/jpeg', JPEG_QUALITY)
+  const previewUrl = previewBlob
+    ? URL.createObjectURL(previewBlob)
+    : canvas.toDataURL('image/jpeg', JPEG_QUALITY)
+  const isObjectUrl = previewBlob !== null
+
+  return {
+    cleanup: () => {
+      if (isObjectUrl) {
+        URL.revokeObjectURL(previewUrl)
+      }
+      canvas.width = 1
+      canvas.height = 1
+    },
+    height: nextH,
+    previewUrl,
+    source: canvas,
+    width: nextW
+  }
+}
+
+/**
+ * Rotates a cropped working RGBA buffer by 90 degrees CW or CCW.
+ */
+export function rotateCroppedBuffer(
+  cropped: CroppedBuffer,
+  direction: RotationDirection
+): CroppedBuffer {
+  const nextW = cropped.height
+  const nextH = cropped.width
+  const canvas = document.createElement('canvas')
+  canvas.width = nextW
+  canvas.height = nextH
+  const ctx = canvas.getContext('2d', { willReadFrequently: true })
+  if (!ctx) {
+    throw new Error('CANVAS_UNAVAILABLE')
+  }
+
+  if (direction === 'cw') {
+    ctx.translate(nextW, 0)
+    ctx.rotate(Math.PI / 2)
+  } else {
+    ctx.translate(0, nextH)
+    ctx.rotate(-Math.PI / 2)
+  }
+  ctx.drawImage(cropped.canvas, 0, 0)
+  ctx.setTransform(1, 0, 0, 1, 0, 0)
+  const imageData = ctx.getImageData(0, 0, nextW, nextH)
+
+  return {
+    canvas,
+    height: nextH,
+    rgba: imageData.data,
+    width: nextW
+  }
+}
+
+/**
+ * Encodes the cropped original backup photo as JPEG (or WebP/PNG fallback),
+ * optionally rotated by `quarterTurnsCw` clockwise 90-degree steps (0..3).
  */
 export async function exportRawCropBlob(
   photo: LoadedPhoto,
-  crop: NormalizedCrop
+  crop: NormalizedCrop,
+  quarterTurnsCw = 0
 ): Promise<{ blob: Blob; extension: string }> {
   const safeCrop = clampCrop(crop)
   const srcX = Math.round(safeCrop.x * photo.width)
@@ -162,17 +247,29 @@ export async function exportRawCropBlob(
   const srcW = Math.max(1, Math.round(safeCrop.w * photo.width))
   const srcH = Math.max(1, Math.round(safeCrop.h * photo.height))
   const target = computeScaledDimensions(srcW, srcH, RAW_EXPORT_DIM_PX_MAX)
+  const turns = ((Math.round(quarterTurnsCw) % 4) + 4) % 4
+  const swapped = turns === 1 || turns === 3
 
   const canvas = document.createElement('canvas')
-  canvas.width = target.w
-  canvas.height = target.h
+  canvas.width = swapped ? target.h : target.w
+  canvas.height = swapped ? target.w : target.h
   const ctx = canvas.getContext('2d')
   if (!ctx) {
     throw new Error('CANVAS_UNAVAILABLE')
   }
 
   ctx.fillStyle = '#ffffff'
-  ctx.fillRect(0, 0, target.w, target.h)
+  ctx.fillRect(0, 0, canvas.width, canvas.height)
+  if (turns === 1) {
+    ctx.translate(canvas.width, 0)
+    ctx.rotate(Math.PI / 2)
+  } else if (turns === 2) {
+    ctx.translate(canvas.width, canvas.height)
+    ctx.rotate(Math.PI)
+  } else if (turns === 3) {
+    ctx.translate(0, canvas.height)
+    ctx.rotate(-Math.PI / 2)
+  }
   ctx.drawImage(photo.source, srcX, srcY, srcW, srcH, 0, 0, target.w, target.h)
 
   const jpegBlob = await canvasToBlob(canvas, 'image/jpeg', JPEG_QUALITY)

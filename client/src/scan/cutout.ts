@@ -38,6 +38,15 @@ export type ScaledDimensions = {
   h: number
 }
 
+export type RotationDirection = 'ccw' | 'cw'
+
+export type NormalizedCropRect = {
+  x: number
+  y: number
+  w: number
+  h: number
+}
+
 export const STICKER_BORDER_COLOR_DEFAULT: RgbColor = { b: 232, g: 245, r: 250 } // #faf5e8
 export const TOLERANCE_MIN = 0
 export const TOLERANCE_MAX = 150
@@ -629,6 +638,67 @@ export function computeScaledDimensions(
     h: Math.max(1, Math.round(safeH * scale)),
     w: Math.max(1, Math.round(safeW * scale))
   }
+}
+
+/**
+ * Rotates a normalized [0, 1] crop rectangle by 90 degrees clockwise or counter-clockwise.
+ */
+export function rotateNormalizedCrop(
+  crop: NormalizedCropRect,
+  direction: RotationDirection
+): NormalizedCropRect {
+  if (direction === 'cw') {
+    return {
+      h: crop.w,
+      w: crop.h,
+      x: clamp01(1 - (crop.y + crop.h)),
+      y: clamp01(crop.x)
+    }
+  }
+  return {
+    h: crop.w,
+    w: crop.h,
+    x: clamp01(crop.y),
+    y: clamp01(1 - (crop.x + crop.w))
+  }
+}
+
+/**
+ * Transforms recorded pixel-space cutout edits when rotating a width x height buffer by 90 degrees.
+ */
+export function rotateCutoutEdits(
+  edits: readonly CutoutEdit[],
+  width: number,
+  height: number,
+  direction: RotationDirection
+): CutoutEdit[] {
+  const mapPoint = (pt: StrokePoint): StrokePoint =>
+    direction === 'cw' ? { x: height - pt.y, y: pt.x } : { x: pt.y, y: width - pt.x }
+
+  return edits.map((edit) => {
+    if (edit.kind === 'magic-erase') {
+      const next = mapPoint({ x: edit.x, y: edit.y })
+      return {
+        kind: 'magic-erase',
+        tolerance: edit.tolerance,
+        x: next.x,
+        y: next.y
+      }
+    }
+    if (edit.kind === 'color-pen') {
+      return {
+        color: edit.color,
+        kind: 'color-pen',
+        points: edit.points.map(mapPoint),
+        radiusPx: edit.radiusPx
+      }
+    }
+    return {
+      kind: edit.kind,
+      points: edit.points.map(mapPoint),
+      radiusPx: edit.radiusPx
+    }
+  })
 }
 
 function sampleCornerPatch(

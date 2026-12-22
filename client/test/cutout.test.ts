@@ -8,6 +8,8 @@ import {
   eraseConnectedRegion,
   interpolatePaperColor,
   removePaperBackground,
+  rotateCutoutEdits,
+  rotateNormalizedCrop,
   runCutoutPipeline,
   runCutoutPipelineWithEdits,
   sampleCornerPaperColors,
@@ -309,5 +311,46 @@ describe('computeScaledDimensions', () => {
 
   it('leaves images already within maxDimPx unchanged', () => {
     expect(computeScaledDimensions(240, 180, 512)).toEqual({ h: 180, w: 240 })
+  })
+})
+
+describe('rotation geometry helpers', () => {
+  it('rotates normalized crop rectangles 90° CW and CCW and returns to origin after opposite turns', () => {
+    const start = { h: 0.3, w: 0.2, x: 0.1, y: 0.2 }
+    const cw = rotateNormalizedCrop(start, 'cw')
+    expect(cw.x).toBeCloseTo(0.5)
+    expect(cw.y).toBeCloseTo(0.1)
+    expect(cw.w).toBeCloseTo(0.3)
+    expect(cw.h).toBeCloseTo(0.2)
+
+    const back = rotateNormalizedCrop(cw, 'ccw')
+    expect(back.x).toBeCloseTo(start.x)
+    expect(back.y).toBeCloseTo(start.y)
+    expect(back.w).toBeCloseTo(start.w)
+    expect(back.h).toBeCloseTo(start.h)
+  })
+
+  it('transforms magic-erase and brush stroke coordinates cleanly across 90° rotations', () => {
+    const edits = [
+      { kind: 'magic-erase' as const, tolerance: 30, x: 10, y: 20 },
+      {
+        color: { b: 10, g: 20, r: 30 },
+        kind: 'color-pen' as const,
+        points: [{ x: 10, y: 20 }],
+        radiusPx: 8
+      }
+    ]
+    const cw = rotateCutoutEdits(edits, 100, 200, 'cw')
+    expect(cw[0]).toEqual({ kind: 'magic-erase', tolerance: 30, x: 180, y: 10 })
+    expect(cw[1]).toEqual({
+      color: { b: 10, g: 20, r: 30 },
+      kind: 'color-pen',
+      points: [{ x: 180, y: 10 }],
+      radiusPx: 8
+    })
+
+    // Rotating back CCW on the swapped (200x100) dimensions restores original coordinates.
+    const back = rotateCutoutEdits(cw, 200, 100, 'ccw')
+    expect(back).toEqual(edits)
   })
 })

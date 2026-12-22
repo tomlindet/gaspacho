@@ -248,6 +248,26 @@ adminAssetRoutes.put('/:id/sprite', async (c) => {
     )
   }
 
+  const rawEntry = formData.get('raw')
+  let rawFile: File | null = null
+  let rawExt: string | null = null
+  if (rawEntry !== null) {
+    if (!(rawEntry instanceof File) || rawEntry.size === 0) {
+      return c.json({ error: 'Invalid raw image file', code: 'INVALID_RAW' }, 400)
+    }
+    if (rawEntry.size > UPLOAD_BYTES_MAX) {
+      return c.json({ error: 'Uploaded file exceeds size limit', code: 'FILE_TOO_LARGE' }, 413)
+    }
+    rawExt = extensionForMime(rawEntry.type)
+    if (!rawExt) {
+      return c.json(
+        { error: 'Unsupported image type (expected webp, png, or jpeg)', code: 'INVALID_MIME' },
+        400
+      )
+    }
+    rawFile = rawEntry
+  }
+
   const parsedDimensions = z
     .object({
       name: z.string().trim().max(ASSET_NAME_MAX_LENGTH).optional(),
@@ -281,18 +301,30 @@ adminAssetRoutes.put('/:id/sprite', async (c) => {
     return c.json({ error: 'Asset not found', code: 'NOT_FOUND' }, 404)
   }
 
-  // Write to a new versioned key so immutable browser caches pick up the re-cut sprite immediately,
-  // while leaving the original raw photo untouched in R2.
+  // Write to new versioned keys so immutable browser caches pick up the updated sprite (and
+  // optional rotated raw backup) immediately, while leaving previous R2 backups untouched.
   const versionToken = crypto.randomUUID().slice(0, 8)
   const nextSpriteR2Key = `sprites/${id}-${versionToken}.${spriteExt}`
+  const nextRawR2Key = rawFile && rawExt ? `raw/${id}-${versionToken}.${rawExt}` : null
+  const uploadedKeys: string[] = []
   const spriteBytes = await spriteEntry.arrayBuffer()
 
   try {
     await c.env.MEDIA.put(nextSpriteR2Key, spriteBytes, {
       httpMetadata: { contentType: spriteEntry.type }
     })
+    uploadedKeys.push(nextSpriteR2Key)
+
+    if (rawFile && nextRawR2Key) {
+      const rawBytes = await rawFile.arrayBuffer()
+      await c.env.MEDIA.put(nextRawR2Key, rawBytes, {
+        httpMetadata: { contentType: rawFile.type }
+      })
+      uploadedKeys.push(nextRawR2Key)
+    }
   } catch (error) {
     console.warn('Failed to store updated sprite in R2', { nextSpriteR2Key, error })
+    await cleanupUploadedObjects(c.env.MEDIA, uploadedKeys)
     return c.json({ error: 'Failed to store sprite image', code: 'STORAGE_ERROR' }, 500)
   }
 
@@ -307,6 +339,7 @@ adminAssetRoutes.put('/:id/sprite', async (c) => {
       .set({
         name: nextName,
         category: parsedDimensions.data.category ?? existing.category,
+        rawR2Key: nextRawR2Key ?? existing.rawR2Key,
         spriteR2Key: nextSpriteR2Key,
         widthPx: parsedDimensions.data.widthPx,
         heightPx: parsedDimensions.data.heightPx,
@@ -316,14 +349,14 @@ adminAssetRoutes.put('/:id/sprite', async (c) => {
       .returning()
 
     if (!updated) {
-      await cleanupUploadedObjects(c.env.MEDIA, [nextSpriteR2Key])
+      await cleanupUploadedObjects(c.env.MEDIA, uploadedKeys)
       return c.json({ error: 'Asset not found', code: 'NOT_FOUND' }, 404)
     }
 
     return c.json({ asset: mapAssetRow(updated) }, 200)
   } catch (error) {
     console.warn('Failed to update sprite metadata in D1', { id, error })
-    await cleanupUploadedObjects(c.env.MEDIA, [nextSpriteR2Key])
+    await cleanupUploadedObjects(c.env.MEDIA, uploadedKeys)
     return c.json({ error: 'Failed to save updated sprite', code: 'DB_ERROR' }, 500)
   }
 })

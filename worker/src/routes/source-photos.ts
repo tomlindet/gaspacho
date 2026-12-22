@@ -185,6 +185,89 @@ adminSourcePhotoRoutes.patch('/:id', async (c) => {
   return c.json({ photo: mapSourcePhotoRow(updated) })
 })
 
+adminSourcePhotoRoutes.put('/:id/image', async (c) => {
+  const id = c.req.param('id').trim()
+  if (id.length === 0) {
+    return c.json({ error: 'Invalid source photo id', code: 'INVALID_ID' }, 400)
+  }
+
+  let formData: FormData
+  try {
+    formData = await c.req.formData()
+  } catch {
+    return c.json({ error: 'Invalid multipart form data', code: 'INVALID_FORM_DATA' }, 400)
+  }
+
+  const photoEntry = formData.get('photo')
+  if (!(photoEntry instanceof File) || photoEntry.size === 0) {
+    return c.json({ error: 'Photo image file is required', code: 'MISSING_PHOTO' }, 400)
+  }
+
+  if (photoEntry.size > UPLOAD_BYTES_MAX) {
+    return c.json({ error: 'Uploaded photo exceeds size limit', code: 'FILE_TOO_LARGE' }, 413)
+  }
+
+  const ext = extensionForMime(photoEntry.type)
+  if (!ext) {
+    return c.json(
+      { error: 'Unsupported image type (expected webp, png, or jpeg)', code: 'INVALID_MIME' },
+      400
+    )
+  }
+
+  const parsedFields = uploadFieldsSchema.safeParse({
+    heightPx: getOptionalTextField(formData, 'heightPx'),
+    widthPx: getOptionalTextField(formData, 'widthPx')
+  })
+  if (!parsedFields.success) {
+    return c.json({ error: 'Invalid photo metadata fields', code: 'INVALID_FIELDS' }, 400)
+  }
+
+  const db = createDb(c.env.DB)
+  const [existing] = await db.select().from(sourcePhotos).where(eq(sourcePhotos.id, id)).limit(1)
+  if (!existing) {
+    return c.json({ error: 'Source photo not found', code: 'NOT_FOUND' }, 404)
+  }
+
+  // Write to a new versioned key so immutable browser caches update immediately while keeping the
+  // original uploaded sheet photo untouched in R2.
+  const versionToken = crypto.randomUUID().slice(0, 8)
+  const nextR2Key = `sheets/${id}-${versionToken}.${ext}`
+  const bytes = await photoEntry.arrayBuffer()
+
+  try {
+    await c.env.MEDIA.put(nextR2Key, bytes, {
+      httpMetadata: { contentType: photoEntry.type }
+    })
+  } catch (error) {
+    console.warn('Failed to store rotated source photo in R2', { error, nextR2Key })
+    return c.json({ error: 'Failed to store source photo', code: 'STORAGE_ERROR' }, 500)
+  }
+
+  try {
+    const [updated] = await db
+      .update(sourcePhotos)
+      .set({
+        heightPx: parsedFields.data.heightPx,
+        r2Key: nextR2Key,
+        widthPx: parsedFields.data.widthPx
+      })
+      .where(eq(sourcePhotos.id, id))
+      .returning()
+
+    if (!updated) {
+      await cleanupUploadedObject(c.env.MEDIA, nextR2Key)
+      return c.json({ error: 'Source photo not found', code: 'NOT_FOUND' }, 404)
+    }
+
+    return c.json({ photo: mapSourcePhotoRow(updated) }, 200)
+  } catch (error) {
+    console.warn('Failed to update rotated source photo in D1', { error, id })
+    await cleanupUploadedObject(c.env.MEDIA, nextR2Key)
+    return c.json({ error: 'Failed to save rotated source photo', code: 'DB_ERROR' }, 500)
+  }
+})
+
 function mapSourcePhotoRow(row: SourcePhotoRow): SourcePhoto {
   return {
     archivedAt: row.archivedAt,

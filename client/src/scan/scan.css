@@ -252,6 +252,27 @@
   border-radius: 12px;
 }
 
+.scan-btn-icon {
+  min-width: 38px;
+  padding: 6px 8px;
+  font-size: 1.05rem;
+  line-height: 1;
+}
+
+.scan-rotate-row {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: center;
+  gap: 8px;
+}
+
+.scan-cutout-rotate {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+}
+
 .scan-batch-upload-btn {
   position: relative;
   overflow: hidden;

@@ -179,3 +179,26 @@ export function updateSourcePhoto(
     }
   )
 }
+
+export function replaceSourcePhotoImage(
+  photoId: string,
+  input: {
+    blob: Blob
+    fileName: string
+    widthPx: number
+    heightPx: number
+  }
+): Promise<Result<{ photo: SourcePhoto }, string>> {
+  const formData = new FormData()
+  formData.append('photo', input.blob, input.fileName)
+  formData.append('widthPx', String(input.widthPx))
+  formData.append('heightPx', String(input.heightPx))
+  return requestJson(
+    `/api/admin/source-photos/${encodeURIComponent(photoId)}/image`,
+    z.object({ photo: sourcePhotoSchema }),
+    {
+      body: formData,
+      method: 'PUT'
+    }
+  )
+}

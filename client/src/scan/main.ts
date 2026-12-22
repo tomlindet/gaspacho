@@ -29,6 +29,7 @@ import {
   fetchAdminMe,
   fetchAdminSourcePhotos,
   fetchAssets,
+  replaceSourcePhotoImage,
   updateSourcePhoto,
   uploadSourcePhoto
 } from '../api/client.ts'
@@ -44,7 +45,9 @@ import {
   loadPhotoFromUrl,
   type NormalizedCrop,
   paintRgbaToCanvas,
-  prepareSourcePhotoUpload
+  prepareSourcePhotoUpload,
+  rotateCroppedBuffer,
+  rotateLoadedPhoto
 } from './canvas-export.ts'
 import {
   applyBrushStrokeInPlace,
@@ -53,6 +56,9 @@ import {
   type CutoutEdit,
   removePaperBackground,
   type RgbColor,
+  rotateCutoutEdits,
+  rotateNormalizedCrop,
+  type RotationDirection,
   STICKER_BORDER_PX_DEFAULT,
   type StrokePoint,
   TOLERANCE_DEFAULT,
@@ -81,6 +87,10 @@ type ScanState = {
   statusToast: string | null
   photo: LoadedPhoto | null
   activeSourcePhoto: SourcePhoto | null
+  photoRotationDirty: boolean
+  savingRotation: boolean
+  cutoutRotationQuarterTurns: number
+  editingRawModified: boolean
   sourcePhotos: SourcePhoto[]
   showArchivedSheets: boolean
   busySheetId: string | null
@@ -229,12 +239,14 @@ const state: ScanState = {
   category: initialCategory,
   crop: { ...DEFAULT_CROP },
   cropped: null,
+  cutoutRotationQuarterTurns: 0,
   decorAmount: null,
   decorScale: null,
   decorSolid: true,
   decorWide: false,
   editHistory: [],
   editingAssetId: initialUrlQuery.assetId,
+  editingRawModified: false,
   enemyHp: 2,
   errorMessage: null,
   foodEffect: pickRandomFoodEffect(),
@@ -242,9 +254,11 @@ const state: ScanState = {
   nameIsCustom: false,
   penColor: 'black',
   photo: null,
+  photoRotationDirty: false,
   savedName: '',
   savedPreviewUrl: null,
   savedWasUpdate: false,
+  savingRotation: false,
   showArchivedSheets: false,
   sourcePhotos: [],
   statusToast: null,
@@ -322,6 +336,9 @@ async function openInitialAuthenticatedStep(root: HTMLElement): Promise<void> {
     releasePhoto()
     state.activeSourcePhoto = null
     state.photo = loaded
+    state.photoRotationDirty = false
+    state.cutoutRotationQuarterTurns = 0
+    state.editingRawModified = false
     state.crop = { ...FULL_CROP }
     state.cropped = extractCroppedBuffer(loaded, state.crop)
     state.editHistory = []
@@ -748,6 +765,28 @@ function buildSheetsCard(root: HTMLElement): HTMLElement {
       runAsync(handleSelectSourcePhoto(root, photo))
     })
 
+    const rotateLeftBtn = document.createElement('button')
+    rotateLeftBtn.className = 'scan-btn scan-btn-secondary scan-btn-compact scan-btn-icon'
+    rotateLeftBtn.type = 'button'
+    rotateLeftBtn.disabled = isBusy
+    rotateLeftBtn.title = FR.scan.rotateLeftLabel
+    rotateLeftBtn.setAttribute('aria-label', FR.scan.rotateLeftLabel)
+    rotateLeftBtn.textContent = '↶'
+    rotateLeftBtn.addEventListener('click', () => {
+      runAsync(handleRotateSourcePhotoCard(root, photo, 'ccw'))
+    })
+
+    const rotateRightBtn = document.createElement('button')
+    rotateRightBtn.className = 'scan-btn scan-btn-secondary scan-btn-compact scan-btn-icon'
+    rotateRightBtn.type = 'button'
+    rotateRightBtn.disabled = isBusy
+    rotateRightBtn.title = FR.scan.rotateRightLabel
+    rotateRightBtn.setAttribute('aria-label', FR.scan.rotateRightLabel)
+    rotateRightBtn.textContent = '↷'
+    rotateRightBtn.addEventListener('click', () => {
+      runAsync(handleRotateSourcePhotoCard(root, photo, 'cw'))
+    })
+
     const archiveBtn = document.createElement('button')
     archiveBtn.className = 'scan-btn scan-btn-secondary scan-btn-compact'
     archiveBtn.type = 'button'
@@ -757,7 +796,7 @@ function buildSheetsCard(root: HTMLElement): HTMLElement {
       runAsync(handleToggleArchiveSourcePhoto(root, photo))
     })
 
-    rowActions.append(cutBtn, archiveBtn)
+    rowActions.append(cutBtn, rotateLeftBtn, rotateRightBtn, archiveBtn)
     meta.append(nameEl, badges, rowActions)
     tile.append(thumbBtn, meta)
     grid.append(tile)
@@ -818,6 +857,9 @@ async function handleSelectSourcePhoto(root: HTMLElement, photo: SourcePhoto): P
     state.editingAssetId = null
     state.activeSourcePhoto = photo
     state.photo = loaded
+    state.photoRotationDirty = false
+    state.cutoutRotationQuarterTurns = 0
+    state.editingRawModified = false
     state.crop = { ...DEFAULT_CROP }
     state.cropped = null
     state.editHistory = []
@@ -826,6 +868,46 @@ async function handleSelectSourcePhoto(root: HTMLElement, photo: SourcePhoto): P
   } catch {
     state.step = 'sheets'
     state.errorMessage = FR.scan.loadImageError
+  }
+  render(root)
+}
+
+async function handleRotateSourcePhotoCard(
+  root: HTMLElement,
+  photo: SourcePhoto,
+  direction: RotationDirection
+): Promise<void> {
+  state.busySheetId = photo.id
+  state.errorMessage = null
+  state.batchNotice = null
+  render(root)
+
+  let loaded: LoadedPhoto | null = null
+  let rotated: LoadedPhoto | null = null
+  try {
+    loaded = await loadPhotoFromUrl(photo.url)
+    rotated = await rotateLoadedPhoto(loaded, direction)
+    const exported = await exportRawCropBlob(rotated, FULL_CROP)
+    const result = await replaceSourcePhotoImage(photo.id, {
+      blob: exported.blob,
+      fileName: `sheet.${exported.extension}`,
+      heightPx: rotated.height,
+      widthPx: rotated.width
+    })
+    if (!result.ok) {
+      state.errorMessage = result.error
+    } else {
+      state.sourcePhotos = state.sourcePhotos.map((item) =>
+        item.id === photo.id ? result.value.photo : item
+      )
+      state.batchNotice = FR.scan.rotateSavedToast
+    }
+  } catch {
+    state.errorMessage = FR.scan.rotateError
+  } finally {
+    loaded?.cleanup()
+    rotated?.cleanup()
+    state.busySheetId = null
   }
   render(root)
 }
@@ -896,6 +978,9 @@ async function handlePhotoSelected(root: HTMLElement, file: File): Promise<void>
     state.editingAssetId = null
     state.activeSourcePhoto = null
     state.photo = loaded
+    state.photoRotationDirty = false
+    state.cutoutRotationQuarterTurns = 0
+    state.editingRawModified = false
     state.crop = { ...DEFAULT_CROP }
     state.cropped = null
     state.editHistory = []
@@ -957,9 +1042,49 @@ function buildCropCard(root: HTMLElement): HTMLElement {
 
   stage.append(img, cropBox)
 
+  const rotateRow = document.createElement('div')
+  rotateRow.className = 'scan-rotate-row'
+
+  const rotateLeftBtn = document.createElement('button')
+  rotateLeftBtn.className = 'scan-btn scan-btn-secondary scan-btn-compact'
+  rotateLeftBtn.type = 'button'
+  rotateLeftBtn.disabled = state.savingRotation
+  rotateLeftBtn.title = FR.scan.rotateLeftLabel
+  rotateLeftBtn.textContent = FR.scan.rotateLeft
+  rotateLeftBtn.addEventListener('click', () => {
+    runAsync(handleRotateLoadedPhoto(root, 'ccw'))
+  })
+
+  const rotateRightBtn = document.createElement('button')
+  rotateRightBtn.className = 'scan-btn scan-btn-secondary scan-btn-compact'
+  rotateRightBtn.type = 'button'
+  rotateRightBtn.disabled = state.savingRotation
+  rotateRightBtn.title = FR.scan.rotateRightLabel
+  rotateRightBtn.textContent = FR.scan.rotateRight
+  rotateRightBtn.addEventListener('click', () => {
+    runAsync(handleRotateLoadedPhoto(root, 'cw'))
+  })
+
+  rotateRow.append(rotateLeftBtn, rotateRightBtn)
+
+  if (state.activeSourcePhoto) {
+    const saveRotBtn = document.createElement('button')
+    saveRotBtn.className = state.photoRotationDirty
+      ? 'scan-btn scan-btn-success scan-btn-compact'
+      : 'scan-btn scan-btn-secondary scan-btn-compact'
+    saveRotBtn.type = 'button'
+    saveRotBtn.disabled = !state.photoRotationDirty || state.savingRotation
+    saveRotBtn.textContent = state.savingRotation ? FR.scan.rotateSaving : FR.scan.rotateSaveButton
+    saveRotBtn.addEventListener('click', () => {
+      runAsync(handleSaveActiveSourcePhotoRotation(root))
+    })
+    rotateRow.append(saveRotBtn)
+  }
+
   const applyBtn = document.createElement('button')
   applyBtn.className = 'scan-btn scan-btn-primary'
   applyBtn.type = 'button'
+  applyBtn.disabled = state.savingRotation
   applyBtn.textContent = FR.scan.applyCrop
   applyBtn.addEventListener('click', () => {
     if (!state.photo) {
@@ -967,6 +1092,7 @@ function buildCropCard(root: HTMLElement): HTMLElement {
     }
     try {
       state.cropped = extractCroppedBuffer(state.photo, state.crop)
+      state.cutoutRotationQuarterTurns = 0
       state.editHistory = []
       if (!state.editingAssetId) {
         prepareFreshCutoutDefaults()
@@ -1007,11 +1133,70 @@ function buildCropCard(root: HTMLElement): HTMLElement {
 
   secondaryRow.append(resetBtn, changeBtn)
   if (activeBanner) {
-    card.append(title, activeBanner, hint, stage, applyBtn, secondaryRow)
+    card.append(title, activeBanner, hint, stage, rotateRow, applyBtn, secondaryRow)
   } else {
-    card.append(title, hint, stage, applyBtn, secondaryRow)
+    card.append(title, hint, stage, rotateRow, applyBtn, secondaryRow)
   }
   return card
+}
+
+async function handleRotateLoadedPhoto(
+  root: HTMLElement,
+  direction: RotationDirection
+): Promise<void> {
+  if (!state.photo || state.savingRotation) return
+  state.errorMessage = null
+  state.statusToast = null
+  const previous = state.photo
+  try {
+    const rotated = await rotateLoadedPhoto(previous, direction)
+    previous.cleanup()
+    state.photo = rotated
+    state.crop = rotateNormalizedCrop(state.crop, direction)
+    if (state.activeSourcePhoto) {
+      state.photoRotationDirty = true
+    }
+    if (state.editingAssetId) {
+      state.editingRawModified = true
+    }
+  } catch {
+    state.errorMessage = FR.scan.rotateError
+  }
+  render(root)
+}
+
+async function handleSaveActiveSourcePhotoRotation(root: HTMLElement): Promise<void> {
+  if (!state.photo || !state.activeSourcePhoto || state.savingRotation) return
+  state.savingRotation = true
+  state.errorMessage = null
+  state.statusToast = null
+  render(root)
+
+  try {
+    const exported = await exportRawCropBlob(state.photo, FULL_CROP)
+    const result = await replaceSourcePhotoImage(state.activeSourcePhoto.id, {
+      blob: exported.blob,
+      fileName: `sheet.${exported.extension}`,
+      heightPx: state.photo.height,
+      widthPx: state.photo.width
+    })
+    if (!result.ok) {
+      state.errorMessage = result.error
+    } else {
+      state.activeSourcePhoto = result.value.photo
+      state.sourcePhotos = state.sourcePhotos.map((item) =>
+        item.id === result.value.photo.id ? result.value.photo : item
+      )
+      state.photoRotationDirty = false
+      releaseSavedPreview()
+      state.statusToast = FR.scan.rotateSavedToast
+    }
+  } catch {
+    state.errorMessage = FR.scan.rotateError
+  } finally {
+    state.savingRotation = false
+  }
+  render(root)
 }
 
 function bindCropInteractions(
@@ -1884,6 +2069,49 @@ function buildCutoutCard(root: HTMLElement): HTMLElement {
   const leftHead = document.createElement('div')
   leftHead.className = 'scan-cutout-head'
   leftHead.append(title)
+
+  const cutoutRotateWrap = document.createElement('div')
+  cutoutRotateWrap.className = 'scan-cutout-rotate'
+
+  const rotateCutout = (direction: RotationDirection): void => {
+    if (!state.cropped) return
+    const prevW = state.cropped.width
+    const prevH = state.cropped.height
+    state.cropped = rotateCroppedBuffer(state.cropped, direction)
+    state.editHistory = rotateCutoutEdits(state.editHistory, prevW, prevH, direction)
+    state.cutoutRotationQuarterTurns =
+      (state.cutoutRotationQuarterTurns + (direction === 'cw' ? 1 : 3)) % 4
+    if (state.editingAssetId) {
+      state.editingRawModified = true
+    }
+    cachedTolerance = -1
+    cachedBaseCutout = null
+    renderPreview()
+  }
+
+  const cutoutRotLeftBtn = document.createElement('button')
+  cutoutRotLeftBtn.className = 'scan-btn scan-btn-secondary scan-btn-compact'
+  cutoutRotLeftBtn.type = 'button'
+  cutoutRotLeftBtn.disabled = state.uploading
+  cutoutRotLeftBtn.title = FR.scan.rotateLeftLabel
+  cutoutRotLeftBtn.textContent = FR.scan.rotateLeft
+  cutoutRotLeftBtn.addEventListener('click', () => {
+    rotateCutout('ccw')
+  })
+
+  const cutoutRotRightBtn = document.createElement('button')
+  cutoutRotRightBtn.className = 'scan-btn scan-btn-secondary scan-btn-compact'
+  cutoutRotRightBtn.type = 'button'
+  cutoutRotRightBtn.disabled = state.uploading
+  cutoutRotRightBtn.title = FR.scan.rotateRightLabel
+  cutoutRotRightBtn.textContent = FR.scan.rotateRight
+  cutoutRotRightBtn.addEventListener('click', () => {
+    rotateCutout('cw')
+  })
+
+  cutoutRotateWrap.append(cutoutRotLeftBtn, cutoutRotRightBtn)
+  leftHead.append(cutoutRotateWrap)
+
   const activeBanner = buildActiveSourceBanner()
   if (activeBanner) {
     leftHead.append(activeBanner)
@@ -1939,6 +2167,14 @@ async function handleUpload(root: HTMLElement, afterAction: AfterUploadAction): 
     if (state.editingAssetId) {
       const formData = new FormData()
       formData.append('sprite', sprite.blob, `sprite.${sprite.extension}`)
+      if (state.editingRawModified) {
+        const raw = await exportRawCropBlob(
+          state.photo,
+          state.crop,
+          state.cutoutRotationQuarterTurns
+        )
+        formData.append('raw', raw.blob, `raw.${raw.extension}`)
+      }
       formData.append('name', finalName)
       formData.append('category', state.category)
       formData.append('widthPx', String(sprite.widthPx))
@@ -1953,7 +2189,7 @@ async function handleUpload(root: HTMLElement, afterAction: AfterUploadAction): 
         }
       )
     } else {
-      const raw = await exportRawCropBlob(state.photo, state.crop)
+      const raw = await exportRawCropBlob(state.photo, state.crop, state.cutoutRotationQuarterTurns)
 
       const formData = new FormData()
       formData.append('raw', raw.blob, `raw.${raw.extension}`)
@@ -2024,6 +2260,7 @@ async function handleUpload(root: HTMLElement, afterAction: AfterUploadAction): 
       state.statusToast = FR.scan.savedToast(finalName)
       state.crop = { ...DEFAULT_CROP }
       state.cropped = null
+      state.cutoutRotationQuarterTurns = 0
       state.editHistory = []
       state.assetName = ''
       state.nameIsCustom = false
@@ -2032,6 +2269,9 @@ async function handleUpload(root: HTMLElement, afterAction: AfterUploadAction): 
       releasePhoto()
       state.activeSourcePhoto = null
       state.editingAssetId = null
+      state.photoRotationDirty = false
+      state.cutoutRotationQuarterTurns = 0
+      state.editingRawModified = false
       state.crop = { ...DEFAULT_CROP }
       state.cropped = null
       state.editHistory = []
@@ -2044,6 +2284,9 @@ async function handleUpload(root: HTMLElement, afterAction: AfterUploadAction): 
       releasePhoto()
       state.activeSourcePhoto = null
       state.editingAssetId = null
+      state.photoRotationDirty = false
+      state.cutoutRotationQuarterTurns = 0
+      state.editingRawModified = false
       state.crop = { ...DEFAULT_CROP }
       state.cropped = null
       state.editHistory = []
@@ -2052,6 +2295,7 @@ async function handleUpload(root: HTMLElement, afterAction: AfterUploadAction): 
       state.statusToast = FR.scan.savedToast(finalName)
       state.step = 'pick'
     } else {
+      state.editingRawModified = false
       state.step = 'success'
     }
   } catch {
@@ -2178,6 +2422,7 @@ function continueCuttingSameSourcePhoto(root: HTMLElement): void {
   releaseSavedPreview()
   state.crop = { ...DEFAULT_CROP }
   state.cropped = null
+  state.cutoutRotationQuarterTurns = 0
   state.editHistory = []
   state.assetName = ''
   state.nameIsCustom = false
@@ -2198,6 +2443,9 @@ function returnToSheetsStep(root: HTMLElement): void {
   releaseSavedPreview()
   state.activeSourcePhoto = null
   state.editingAssetId = null
+  state.photoRotationDirty = false
+  state.cutoutRotationQuarterTurns = 0
+  state.editingRawModified = false
   clearAssetIdFromUrl()
   state.crop = { ...DEFAULT_CROP }
   state.cropped = null
@@ -2218,6 +2466,9 @@ function resetScannerState(): void {
   releaseSavedPreview()
   state.activeSourcePhoto = null
   state.editingAssetId = null
+  state.photoRotationDirty = false
+  state.cutoutRotationQuarterTurns = 0
+  state.editingRawModified = false
   state.lockedStoryRole = null
   if (state.category === 'story') {
     state.category = 'character'

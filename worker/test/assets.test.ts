@@ -668,4 +668,90 @@ describe('asset routes', () => {
     )
     expect(withArchived.photos).toHaveLength(1)
   })
+
+  it('replaces a rotated source photo image with a versioned key while keeping the original R2 backup', async () => {
+    const env = createTestEnv()
+    const adminCookie = await loginAsAdmin(env)
+
+    const uploadForm = new FormData()
+    uploadForm.set(
+      'photo',
+      new File([new Uint8Array([1, 2, 3])], 'sheet.jpg', { type: 'image/jpeg' })
+    )
+    uploadForm.set('label', 'Feuille tournée')
+    uploadForm.set('widthPx', '1600')
+    uploadForm.set('heightPx', '1200')
+
+    const createdRes = await app.request(
+      '/api/admin/source-photos',
+      { body: uploadForm, headers: { cookie: adminCookie }, method: 'POST' },
+      env.bindings
+    )
+    expect(createdRes.status).toBe(201)
+    const { photo: original } = sourcePhotoResponseSchema.parse(await createdRes.json())
+
+    const rotatedForm = new FormData()
+    rotatedForm.set(
+      'photo',
+      new File([new Uint8Array([9, 8, 7, 6])], 'sheet-rot.jpg', { type: 'image/jpeg' })
+    )
+    rotatedForm.set('widthPx', '1200')
+    rotatedForm.set('heightPx', '1600')
+
+    const putRes = await app.request(
+      `/api/admin/source-photos/${original.id}/image`,
+      { body: rotatedForm, headers: { cookie: adminCookie }, method: 'PUT' },
+      env.bindings
+    )
+    expect(putRes.status).toBe(200)
+    const { photo: rotated } = sourcePhotoResponseSchema.parse(await putRes.json())
+    expect(rotated.id).toBe(original.id)
+    expect(rotated.url).not.toBe(original.url)
+    expect(rotated.url.startsWith(`/media/sheets/${original.id}-`)).toBe(true)
+    expect(rotated.widthPx).toBe(1200)
+    expect(rotated.heightPx).toBe(1600)
+
+    // Both the original R2 object and the new rotated version remain readable.
+    expect((await app.request(original.url, undefined, env.bindings)).status).toBe(200)
+    const rotatedMediaRes = await app.request(rotated.url, undefined, env.bindings)
+    expect(rotatedMediaRes.status).toBe(200)
+    expect(new Uint8Array(await rotatedMediaRes.arrayBuffer())).toEqual(
+      new Uint8Array([9, 8, 7, 6])
+    )
+
+    const missingRes = await app.request(
+      '/api/admin/source-photos/does-not-exist/image',
+      { body: rotatedForm, headers: { cookie: adminCookie }, method: 'PUT' },
+      env.bindings
+    )
+    expect(missingRes.status).toBe(404)
+  })
+
+  it('replaces optional rotated raw backup alongside sprite on PUT /api/admin/assets/:id/sprite', async () => {
+    const env = createTestEnv()
+    const adminCookie = await loginAsAdmin(env)
+    const original = await uploadSampleAsset(env, adminCookie)
+
+    const form = new FormData()
+    form.set('sprite', new File([new Uint8Array([5, 5])], 'rot.webp', { type: 'image/webp' }))
+    form.set('raw', new File([new Uint8Array([6, 6, 6])], 'raw-rot.jpg', { type: 'image/jpeg' }))
+    form.set('widthPx', '160')
+    form.set('heightPx', '128')
+
+    const putRes = await app.request(
+      `/api/admin/assets/${original.id}/sprite`,
+      { body: form, headers: { cookie: adminCookie }, method: 'PUT' },
+      env.bindings
+    )
+    expect(putRes.status).toBe(200)
+    const { asset: updated } = assetResponseSchema.parse(await putRes.json())
+    expect(updated.rawUrl).not.toBe(original.rawUrl)
+    expect(updated.rawUrl.startsWith(`/media/raw/${original.id}-`)).toBe(true)
+    expect((await app.request(original.rawUrl, undefined, env.bindings)).status).toBe(200)
+    expect(
+      new Uint8Array(
+        await (await app.request(updated.rawUrl, undefined, env.bindings)).arrayBuffer()
+      )
+    ).toEqual(new Uint8Array([6, 6, 6]))
+  })
 })
