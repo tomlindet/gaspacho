@@ -189,7 +189,7 @@ export type GroundWeapon = {
   ammoAssetId: string | null
   scale: number
   bobPhase: number
-  isNearby: boolean
+  pickupCooldownSec: number
 }
 
 export type GroundFood = {
@@ -211,6 +211,7 @@ export type DecorEntity = {
   y: number
   scale: number
   solid: boolean
+  wide: boolean
   rustleTimerSec: number
 }
 
@@ -514,7 +515,7 @@ export function stepSimulation(sim: GameSimulation, input: InputState, rawDtSec:
   if (sim.story.location === 'world') {
     streamChunksAroundPlayer(sim)
     updateDecors(sim, dt)
-    updateWeapons(sim, input, dt)
+    updateWeapons(sim, dt)
     updateMounts(sim, input, dt)
     updateFoods(sim, dt)
     updateEnemies(sim, dt)
@@ -627,11 +628,13 @@ function updatePlayer(sim: GameSimulation, input: InputState, dt: number): void 
       for (const decor of sim.decors) {
         if (!decor.solid) continue
         const moverRect = { h: boxH, w: boxW, x: p.x - boxW / 2, y: p.y - boxH }
+        const obsW = 52 * decor.scale * (decor.wide ? 1.85 : 1)
+        const obsH = 34 * decor.scale * (decor.wide ? 0.85 : 1)
         const obstacleRect = {
-          h: 34 * decor.scale,
-          w: 52 * decor.scale,
-          x: decor.x - 26 * decor.scale,
-          y: decor.y - 34 * decor.scale
+          h: obsH,
+          w: obsW,
+          x: decor.x - obsW / 2,
+          y: decor.y - obsH
         }
         const push = resolveAabbOverlap(moverRect, obstacleRect)
         if (push) {
@@ -946,7 +949,12 @@ function updateProjectiles(sim: GameSimulation, dt: number): void {
     // Clink off solid decor
     for (const decor of sim.decors) {
       if (!decor.solid) continue
-      if (Math.hypot(decor.x - proj.x, decor.y - 20 * decor.scale - proj.y) < 30 * decor.scale) {
+      const halfW = 30 * decor.scale * (decor.wide ? 1.85 : 1)
+      const halfH = 26 * decor.scale * (decor.wide ? 0.85 : 1)
+      if (
+        Math.abs(decor.x - proj.x) < halfW &&
+        Math.abs(decor.y - 20 * decor.scale - proj.y) < halfH
+      ) {
         spawnDust(sim, proj.x, proj.y)
         sim.projectiles.splice(i, 1)
         break
@@ -1180,16 +1188,16 @@ function updateEnemies(sim: GameSimulation, dt: number): void {
   }
 }
 
-function updateWeapons(sim: GameSimulation, input: InputState, dt: number): void {
+function updateWeapons(sim: GameSimulation, dt: number): void {
   const p = sim.player
-  let closestIdx = -1
-  let closestDist = 72
 
   for (let i = sim.weapons.length - 1; i >= 0; i--) {
     const w = sim.weapons[i]
     if (!w) continue
     w.bobPhase += dt * 3.5
-    w.isNearby = false
+    if (w.pickupCooldownSec > 0) {
+      w.pickupCooldownSec = Math.max(0, w.pickupCooldownSec - dt)
+    }
 
     const dist = Math.hypot(p.x - w.x, p.y - w.y)
     if (dist > ENEMY_DESPAWN_RANGE_PX) {
@@ -1197,41 +1205,25 @@ function updateWeapons(sim: GameSimulation, input: InputState, dt: number): void
       continue
     }
 
-    if (dist < 48 && !p.weapon) {
+    if (dist < 48 && w.pickupCooldownSec <= 0) {
+      const previous = p.weapon
       equipWeapon(sim, i)
-      continue
-    }
-
-    if (dist < closestDist) {
-      closestDist = dist
-      closestIdx = i
-    }
-  }
-
-  if (closestIdx >= 0) {
-    const nearby = sim.weapons[closestIdx]
-    if (nearby) {
-      nearby.isNearby = true
-      if (input.swapQueued) {
-        input.swapQueued = false
-        const previous = p.weapon
-        equipWeapon(sim, closestIdx)
-        if (previous) {
-          sim.weapons.push({
-            ammoAssetId: previous.ammoAssetId,
-            assetId: previous.assetId,
-            bobPhase: 0,
-            isNearby: false,
-            kind: previous.kind,
-            reachPx: previous.reachPx,
-            scale: 1,
-            spawnId: `dropped:${String(sim.dropCounter++)}`,
-            variantIndex: previous.variantIndex,
-            x: p.x - p.facingX * 36,
-            y: p.y + 12
-          })
-        }
+      if (previous) {
+        sim.weapons.push({
+          ammoAssetId: previous.ammoAssetId,
+          assetId: previous.assetId,
+          bobPhase: 0,
+          kind: previous.kind,
+          pickupCooldownSec: 1.4,
+          reachPx: previous.reachPx,
+          scale: 1,
+          spawnId: `dropped:${String(sim.dropCounter++)}`,
+          variantIndex: previous.variantIndex,
+          x: p.x - p.facingX * 42,
+          y: p.y + 12
+        })
       }
+      break
     }
   }
 }
@@ -1423,11 +1415,13 @@ function updateDecors(sim: GameSimulation, dt: number): void {
     }
     decor.rustleTimerSec = Math.max(0, decor.rustleTimerSec - dt)
     if (!decor.solid) {
+      const dW = 64 * decor.scale * (decor.wide ? 1.85 : 1)
+      const dH = 48 * decor.scale * (decor.wide ? 0.85 : 1)
       const dRect = {
-        h: 48 * decor.scale,
-        w: 64 * decor.scale,
-        x: decor.x - 32 * decor.scale,
-        y: decor.y - 48 * decor.scale
+        h: dH,
+        w: dW,
+        x: decor.x - dW / 2,
+        y: decor.y - dH
       }
       if (rectsOverlap(pRect, dRect) && Math.hypot(p.vx, p.vy) > 40) {
         decor.rustleTimerSec = 0.4
@@ -1462,8 +1456,8 @@ function updateFallingDrops(sim: GameSimulation, dt: number): void {
           ammoAssetId: drop.ammoAssetId,
           assetId: drop.assetId,
           bobPhase: 0,
-          isNearby: false,
           kind: drop.weaponKind,
+          pickupCooldownSec: 0,
           reachPx: drop.reachPx,
           scale: 1,
           spawnId: drop.id,
@@ -1693,6 +1687,7 @@ function hydrateSingleSpawn(
         solid,
         spawnId: spawn.spawnId,
         variantIndex: hash % 4,
+        wide: asset?.meta.wide ?? false,
         x: spawn.x,
         y: spawn.y
       })
@@ -1776,8 +1771,8 @@ function hydrateSingleSpawn(
         ammoAssetId: asset?.meta.ammoAssetId ?? null,
         assetId: spawn.assetId,
         bobPhase: (hash % 60) / 10,
-        isNearby: false,
         kind: wKind,
+        pickupCooldownSec: 0,
         reachPx: asset?.meta.weaponReachPx ?? 74,
         scale: spawn.scale,
         spawnId: spawn.spawnId,
@@ -1819,8 +1814,8 @@ function dropRandomWeapon(sim: GameSimulation, x: number, y: number): void {
     ammoAssetId: asset.meta.ammoAssetId ?? null,
     assetId: asset.id,
     bobPhase: 0,
-    isNearby: false,
     kind: wKind,
+    pickupCooldownSec: 0,
     reachPx: asset.meta.weaponReachPx ?? 74,
     scale: 1,
     spawnId: `drop-weapon:${String(sim.dropCounter++)}`,

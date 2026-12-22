@@ -48,7 +48,7 @@ export const WEAPON_KIND_LABELS: Record<WeaponKind, string> = {
 }
 
 export const STORY_ROLE_LABELS: Record<StoryRole, string> = {
-  arcade_coin: 'Pièce d’arcade',
+  arcade_coin: 'Pièce de jeu',
   crystal: 'Cristal',
   crystal_cave: 'Grotte de cristal',
   fairy: 'Fée',

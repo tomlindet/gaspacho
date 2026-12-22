@@ -1,5 +1,12 @@
-// Non-reader friendly arcade overlay: player portraits, coin stacks, insert coin, hero picker.
-import { type ActiveSession, type Asset, FR, type Player } from '@gaspacho/shared'
+// Non-reader friendly play overlay: 4 fixed player slots with happy DiceBear avatars, coins, hero picker.
+import {
+  type ActiveSession,
+  type Asset,
+  FR,
+  type Player,
+  PLAYER_SLOT_AVATAR_URLS,
+  PLAYER_SLOTS_MAX
+} from '@gaspacho/shared'
 
 import {
   fetchAssets,
@@ -94,7 +101,9 @@ export function createArcadeUi(options: {
     }
 
     if (playersRes.ok) {
-      players = playersRes.value.players.filter((p) => p.archivedAt === null)
+      players = playersRes.value.players
+        .filter((p) => p.archivedAt === null)
+        .slice(0, PLAYER_SLOTS_MAX)
       setScreen({ errorText: null, phase: 'players' })
     } else {
       players = []
@@ -226,28 +235,19 @@ export function createArcadeUi(options: {
     container.hidden = true
   }
 
-  function getPlayerAvatarUrl(player: Player): string | null {
-    if (player.avatarAssetId) {
-      const found = assets.find((a) => a.id === player.avatarAssetId && a.deletedAt === null)
-      if (found) return found.spriteUrl
-    }
-    const firstCharacter = assets.find((a) => a.category === 'character' && a.deletedAt === null)
-    return firstCharacter?.spriteUrl ?? null
+  function getSlotAvatarUrl(slotIndex: number): string {
+    return (
+      PLAYER_SLOT_AVATAR_URLS[Math.max(0, slotIndex) % PLAYER_SLOT_AVATAR_URLS.length] ??
+      '/avatars/slot-1.svg'
+    )
   }
 
-  function buildPlayerAvatarElement(player: Player, large = false): HTMLElement {
-    const avatarUrl = getPlayerAvatarUrl(player)
-    if (avatarUrl) {
-      const img = document.createElement('img')
-      img.className = large ? 'player-avatar is-large' : 'player-avatar'
-      img.src = avatarUrl
-      img.alt = player.name
-      return img
-    }
-    const badge = document.createElement('div')
-    badge.className = large ? 'player-avatar-initial is-large' : 'player-avatar-initial'
-    badge.textContent = player.name.trim().charAt(0).toUpperCase() || '?'
-    return badge
+  function buildPlayerAvatarElement(player: Player, slotIndex: number, large = false): HTMLElement {
+    const img = document.createElement('img')
+    img.className = large ? 'player-avatar is-slot-avatar is-large' : 'player-avatar is-slot-avatar'
+    img.src = getSlotAvatarUrl(slotIndex)
+    img.alt = player.name
+    return img
   }
 
   function renderCornerTools(): HTMLElement {
@@ -374,12 +374,12 @@ export function createArcadeUi(options: {
       if (players.length > 0) {
         const grid = document.createElement('div')
         grid.className = 'player-grid'
-        players.forEach((player) => {
+        players.forEach((player, slotIndex) => {
           const btn = document.createElement('button')
           btn.type = 'button'
           btn.className = 'player-tile'
 
-          const avatarEl = buildPlayerAvatarElement(player, false)
+          const avatarEl = buildPlayerAvatarElement(player, slotIndex, false)
 
           const name = document.createElement('span')
           name.className = 'player-name'
@@ -422,7 +422,11 @@ export function createArcadeUi(options: {
       })
       card.append(backBtn)
 
-      const avatar = buildPlayerAvatarElement(player, true)
+      const slotIndex = Math.max(
+        0,
+        players.findIndex((p) => p.id === player.id)
+      )
+      const avatar = buildPlayerAvatarElement(player, slotIndex, true)
       card.append(avatar)
 
       const name = document.createElement('h2')

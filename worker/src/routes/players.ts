@@ -1,8 +1,10 @@
-// Player listing (public arcade) and admin provisioning, updates, and atomic coin grants.
+// Fixed 4-slot player listing, admin renaming/updates, and atomic coin grants.
 import {
   createPlayerInputSchema,
   grantCoinsInputSchema,
   type Player,
+  PLAYER_SLOTS_MAX,
+  SESSION_MINUTES_DEFAULT,
   updatePlayerInputSchema
 } from '@gaspacho/shared'
 import { asc, eq, isNull } from 'drizzle-orm'
@@ -12,6 +14,8 @@ import type { AppEnv } from '../env.ts'
 
 import { type AppDb, assets, coinEvents, createDb, players } from '../db/index.ts'
 import { requireAdmin } from './auth.ts'
+
+const DEFAULT_SLOT_NAMES = ['Joueur 1', 'Joueur 2', 'Joueur 3', 'Joueur 4'] as const
 
 type PlayerRowRaw = {
   id: string
@@ -28,11 +32,7 @@ export const adminPlayerRoutes = new Hono<AppEnv>()
 
 playerRoutes.get('/', async (c) => {
   const db = createDb(c.env.DB)
-  const rows = await db
-    .select()
-    .from(players)
-    .where(isNull(players.archivedAt))
-    .orderBy(asc(players.createdAt))
+  const rows = await ensurePlayerSlots(db)
   return c.json({ players: rows.map(toPlayer) })
 })
 
@@ -40,14 +40,7 @@ adminPlayerRoutes.use('*', requireAdmin)
 
 adminPlayerRoutes.get('/', async (c) => {
   const db = createDb(c.env.DB)
-  const includeArchived = c.req.query('includeArchived') === 'true'
-  const rows = includeArchived
-    ? await db.select().from(players).orderBy(asc(players.createdAt))
-    : await db
-        .select()
-        .from(players)
-        .where(isNull(players.archivedAt))
-        .orderBy(asc(players.createdAt))
+  const rows = await ensurePlayerSlots(db)
   return c.json({ players: rows.map(toPlayer) })
 })
 
@@ -185,6 +178,56 @@ adminPlayerRoutes.post('/:id/coins', async (c) => {
 
   return c.json({ player: rawRowToPlayer(updatedRow) })
 })
+
+/**
+ * Guarantees the 4 fixed multiplayer-ready player slots exist while preserving any
+ * previously created players (and their coins/sessions) in slot order.
+ */
+async function ensurePlayerSlots(db: AppDb): Promise<(typeof players.$inferSelect)[]> {
+  const existing = await db
+    .select()
+    .from(players)
+    .where(isNull(players.archivedAt))
+    .orderBy(asc(players.createdAt))
+
+  if (existing.length >= PLAYER_SLOTS_MAX) {
+    return existing.slice(0, PLAYER_SLOTS_MAX)
+  }
+
+  const allRows = await db.select({ id: players.id }).from(players)
+  const takenIds = new Set(allRows.map((row) => row.id))
+  const baseMs = Math.max(Date.now(), (existing[existing.length - 1]?.createdAt ?? 0) + 1)
+  const missingCount = PLAYER_SLOTS_MAX - existing.length
+
+  let createdOffset = 0
+  for (let slotIdx = 0; slotIdx < PLAYER_SLOTS_MAX && createdOffset < missingCount; slotIdx++) {
+    const slotId = `slot-${String(slotIdx + 1)}`
+    if (takenIds.has(slotId)) continue
+    const slotNumber = existing.length + createdOffset + 1
+    const defaultName = DEFAULT_SLOT_NAMES[slotNumber - 1] ?? `Joueur ${String(slotNumber)}`
+    await db
+      .insert(players)
+      .values({
+        archivedAt: null,
+        avatarAssetId: null,
+        coins: 0,
+        createdAt: baseMs + createdOffset,
+        id: slotId,
+        name: defaultName,
+        sessionMinutes: SESSION_MINUTES_DEFAULT
+      })
+      .onConflictDoNothing()
+    takenIds.add(slotId)
+    createdOffset += 1
+  }
+
+  const filled = await db
+    .select()
+    .from(players)
+    .where(isNull(players.archivedAt))
+    .orderBy(asc(players.createdAt))
+  return filled.slice(0, PLAYER_SLOTS_MAX)
+}
 
 async function assetExists(db: AppDb, assetId: string): Promise<boolean> {
   const [row] = await db

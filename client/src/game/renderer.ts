@@ -405,6 +405,40 @@ function drawGraphPaperGrid(
   ctx.restore()
 }
 
+function getSpriteDimensions(sprite: HTMLCanvasElement | HTMLImageElement): {
+  w: number
+  h: number
+} {
+  if ('naturalWidth' in sprite) {
+    return {
+      h: sprite.naturalHeight || sprite.height,
+      w: sprite.naturalWidth || sprite.width
+    }
+  }
+  return { h: sprite.height, w: sprite.width }
+}
+
+function computeSpriteDrawSize(
+  sprite: HTMLCanvasElement | HTMLImageElement,
+  baseSize: number,
+  wide = false
+): { w: number; h: number } {
+  const dims = getSpriteDimensions(sprite)
+  const rawAspect = dims.w > 0 && dims.h > 0 ? dims.w / dims.h : 1
+  const aspect = Math.min(3.2, Math.max(0.45, rawAspect))
+  if (wide) {
+    const h = baseSize * 0.85
+    const w = Math.min(baseSize * 2.8, Math.max(baseSize * 1.65, h * aspect))
+    return { h, w }
+  }
+  if (aspect >= 1) {
+    const w = baseSize * Math.min(1.5, Math.sqrt(aspect))
+    return { h: w / aspect, w }
+  }
+  const h = baseSize * Math.min(1.25, Math.sqrt(1 / aspect))
+  return { h, w: h * aspect }
+}
+
 function drawShadow(ctx: CanvasRenderingContext2D, x: number, y: number, radiusX: number): void {
   ctx.save()
   ctx.fillStyle = 'rgba(42, 34, 24, 0.18)'
@@ -421,26 +455,27 @@ function drawDecor(
   elapsedSec: number
 ): void {
   const sprite = getAssetSprite(sprites, decor.assetId, 'decor', decor.variantIndex)
-  const size = BASE_ENTITY_PX * 1.18 * decor.scale
+  const baseSize = BASE_ENTITY_PX * 1.18 * decor.scale
+  const { h, w } = computeSpriteDrawSize(sprite, baseSize, decor.wide)
   const rustle =
     decor.rustleTimerSec > 0 ? Math.sin(elapsedSec * 36) * 0.14 * (decor.rustleTimerSec / 0.4) : 0
-  drawShadow(ctx, decor.x, decor.y, size * 0.34)
+  drawShadow(ctx, decor.x, decor.y, w * 0.36)
   ctx.save()
   ctx.translate(decor.x, decor.y)
   ctx.rotate(rustle)
-  ctx.drawImage(sprite, -size / 2, -size * 0.92, size, size)
+  ctx.drawImage(sprite, -w / 2, -h * 0.92, w, h)
   ctx.restore()
 }
 
 function drawFood(ctx: CanvasRenderingContext2D, sprites: SpriteCache, food: GroundFood): void {
   const sprite = getAssetSprite(sprites, food.assetId, 'food', food.variantIndex)
   const bob = Math.sin(food.bobPhase) * 6
-  const size = 56 * food.scale
-  drawShadow(ctx, food.x, food.y, size * 0.32)
+  const { h, w } = computeSpriteDrawSize(sprite, 56 * food.scale)
+  drawShadow(ctx, food.x, food.y, w * 0.32)
   ctx.save()
   ctx.translate(food.x, food.y - 6 + bob)
   ctx.rotate(Math.sin(food.bobPhase * 0.7) * 0.08)
-  ctx.drawImage(sprite, -size / 2, -size, size, size)
+  ctx.drawImage(sprite, -w / 2, -h, w, h)
   ctx.restore()
 }
 
@@ -451,24 +486,13 @@ function drawGroundWeapon(
 ): void {
   const sprite = getAssetSprite(sprites, weapon.assetId, 'weapon', weapon.variantIndex)
   const bob = Math.sin(weapon.bobPhase) * 7
-  const size = 62 * weapon.scale
-  drawShadow(ctx, weapon.x, weapon.y, size * 0.3)
-
-  if (weapon.isNearby) {
-    ctx.save()
-    ctx.strokeStyle = '#f5b700'
-    ctx.lineWidth = 4
-    ctx.setLineDash([7, 6])
-    ctx.beginPath()
-    ctx.ellipse(weapon.x, weapon.y, 34, 15, 0, 0, Math.PI * 2)
-    ctx.stroke()
-    ctx.restore()
-  }
+  const { h, w } = computeSpriteDrawSize(sprite, 62 * weapon.scale)
+  drawShadow(ctx, weapon.x, weapon.y, w * 0.3)
 
   ctx.save()
   ctx.translate(weapon.x, weapon.y - 10 + bob)
   ctx.rotate(Math.sin(weapon.bobPhase * 0.8) * 0.12)
-  ctx.drawImage(sprite, -size / 2, -size, size, size)
+  ctx.drawImage(sprite, -w / 2, -h, w, h)
   ctx.restore()
 }
 
@@ -485,23 +509,23 @@ function drawEnemy(
   ) => void
 ): void {
   const sprite = getAssetSprite(sprites, enemy.assetId, 'enemy', enemy.variantIndex)
-  const size = BASE_ENTITY_PX * enemy.scale
+  const { h, w } = computeSpriteDrawSize(sprite, BASE_ENTITY_PX * enemy.scale)
   const hop = Math.abs(Math.sin(enemy.wobblePhase)) * (enemy.isMega ? 12 : 8)
   const tilt = Math.sin(enemy.wobblePhase) * 0.09
-  drawShadow(ctx, enemy.x, enemy.y, size * 0.35 * (1 - hop / 120))
+  drawShadow(ctx, enemy.x, enemy.y, w * 0.35 * (1 - hop / 120))
 
   ctx.save()
   ctx.translate(enemy.x, enemy.y - hop)
   ctx.rotate(tilt)
   ctx.scale(enemy.facingX, 1)
-  drawTinted(ctx, sprite, size, size, enemy.hitFlashSec > 0)
+  drawTinted(ctx, sprite, w, h, enemy.hitFlashSec > 0)
   ctx.restore()
 
   // Tiny visual HP pips (no numbers!) when damaged or mega monster.
   if (enemy.hp < enemy.maxHp || enemy.isMega) {
     const pipSpacing = enemy.isMega ? 14 : 11
     const startX = enemy.x - ((enemy.maxHp - 1) * pipSpacing) / 2
-    const pipY = enemy.y - size - hop - 10
+    const pipY = enemy.y - h - hop - 10
     for (let i = 0; i < enemy.maxHp; i++) {
       ctx.save()
       ctx.fillStyle = i < enemy.hp ? '#ff6b6b' : 'rgba(255,255,255,0.6)'
@@ -522,16 +546,16 @@ function drawAnimal(
   animal: AnimalEntity
 ): void {
   const sprite = getAssetSprite(sprites, animal.assetId, 'animal', animal.variantIndex)
-  const size = BASE_ENTITY_PX * 0.92 * animal.scale
+  const { h, w } = computeSpriteDrawSize(sprite, BASE_ENTITY_PX * 0.92 * animal.scale)
   const hop = Math.abs(Math.sin(animal.wobblePhase)) * (animal.happyTimerSec > 0 ? 15 : 6)
   const tilt = Math.sin(animal.wobblePhase) * 0.08
-  drawShadow(ctx, animal.x, animal.y, size * 0.34 * (1 - hop / 120))
+  drawShadow(ctx, animal.x, animal.y, w * 0.34 * (1 - hop / 120))
 
   ctx.save()
   ctx.translate(animal.x, animal.y - hop)
   ctx.rotate(tilt)
   ctx.scale(animal.facingX, 1)
-  ctx.drawImage(sprite, -size / 2, -size, size, size)
+  ctx.drawImage(sprite, -w / 2, -h, w, h)
   ctx.restore()
 
   if (animal.happyTimerSec > 0) {
@@ -539,17 +563,17 @@ function drawAnimal(
     ctx.font = 'bold 18px system-ui, sans-serif'
     ctx.textAlign = 'center'
     ctx.textBaseline = 'middle'
-    ctx.fillText('💛', animal.x, animal.y - size - hop - 10)
+    ctx.fillText('💛', animal.x, animal.y - h - hop - 10)
     ctx.restore()
   }
 }
 
 function drawMount(ctx: CanvasRenderingContext2D, sprites: SpriteCache, mount: MountEntity): void {
   const sprite = getAssetSprite(sprites, mount.assetId, 'mount', mount.variantIndex)
-  const size = BASE_ENTITY_PX * mount.scale
+  const { h, w } = computeSpriteDrawSize(sprite, BASE_ENTITY_PX * mount.scale)
   const hop = Math.abs(Math.sin(mount.wobblePhase)) * 5
   const tilt = Math.sin(mount.wobblePhase) * 0.05
-  drawShadow(ctx, mount.x, mount.y, size * 0.38)
+  drawShadow(ctx, mount.x, mount.y, w * 0.38)
 
   if (mount.isNearby) {
     ctx.save()
@@ -557,7 +581,7 @@ function drawMount(ctx: CanvasRenderingContext2D, sprites: SpriteCache, mount: M
     ctx.lineWidth = 4
     ctx.setLineDash([7, 6])
     ctx.beginPath()
-    ctx.ellipse(mount.x, mount.y, 46, 19, 0, 0, Math.PI * 2)
+    ctx.ellipse(mount.x, mount.y, Math.max(46, w * 0.44), 19, 0, 0, Math.PI * 2)
     ctx.stroke()
     ctx.restore()
   }
@@ -566,7 +590,7 @@ function drawMount(ctx: CanvasRenderingContext2D, sprites: SpriteCache, mount: M
   ctx.translate(mount.x, mount.y - hop)
   ctx.rotate(tilt)
   ctx.scale(mount.facingX, 1)
-  ctx.drawImage(sprite, -size / 2, -size, size, size)
+  ctx.drawImage(sprite, -w / 2, -h, w, h)
   ctx.restore()
 }
 
@@ -636,15 +660,22 @@ function drawPlayer(
 ): void {
   const p = sim.player
   const scale = getPlayerScale(p)
-  const mountScale = p.mount ? p.mount.scale : 1
   const size = BASE_ENTITY_PX * scale * (p.mount ? 0.84 : 1)
   const heroSprite = getHeroSprite(sprites, p.heroAssetId, p.heroFallbackKey)
+  const heroDims = computeSpriteDrawSize(heroSprite, size)
+  const mountSprite = p.mount
+    ? getAssetSprite(sprites, p.mount.assetId, 'mount', p.mount.variantIndex)
+    : null
+  const mountDims =
+    p.mount && mountSprite
+      ? computeSpriteDrawSize(mountSprite, BASE_ENTITY_PX * p.mount.scale * Math.min(1.25, scale))
+      : null
 
   drawShadow(
     ctx,
     p.x,
     p.y,
-    Math.max(size, BASE_ENTITY_PX * mountScale) * 0.38 * Math.max(0.55, 1 - p.hopHeight / 100)
+    Math.max(heroDims.w, mountDims?.w ?? 0) * 0.38 * Math.max(0.55, 1 - p.hopHeight / 100)
   )
 
   // Rainbow aura ring when powered up!
@@ -655,7 +686,7 @@ function drawPlayer(
     ctx.strokeStyle = color
     ctx.lineWidth = 5
     ctx.beginPath()
-    ctx.ellipse(p.x, p.y, size * 0.45, size * 0.18, 0, 0, Math.PI * 2)
+    ctx.ellipse(p.x, p.y, heroDims.w * 0.45, heroDims.w * 0.18, 0, 0, Math.PI * 2)
     ctx.stroke()
     ctx.restore()
   }
@@ -666,30 +697,28 @@ function drawPlayer(
   const squashX = p.hopHeight > 14 ? 0.94 : p.hopHeight > 3 ? 1.04 : 1
   const squashY = p.hopHeight > 14 ? 1.08 : p.hopHeight > 3 ? 0.96 : 1
 
-  if (p.mount) {
-    const mountSprite = getAssetSprite(sprites, p.mount.assetId, 'mount', p.mount.variantIndex)
-    const mSize = BASE_ENTITY_PX * p.mount.scale * Math.min(1.25, scale)
+  if (mountSprite && mountDims) {
     ctx.save()
     ctx.translate(p.x, p.y - p.hopHeight * 0.7)
     ctx.rotate(walkTilt * 0.85)
     ctx.scale(p.facingX * squashX, squashY)
-    ctx.drawImage(mountSprite, -mSize / 2, -mSize, mSize, mSize)
+    ctx.drawImage(mountSprite, -mountDims.w / 2, -mountDims.h, mountDims.w, mountDims.h)
     ctx.restore()
   }
 
-  const riderOffsetY = p.mount ? 36 * Math.min(1.25, scale) : 0
+  const riderOffsetY = mountDims ? mountDims.h * 0.38 : 0
 
   ctx.save()
   ctx.translate(p.x, p.y - p.hopHeight - riderOffsetY)
   ctx.rotate(walkTilt + waveTilt)
   ctx.scale(p.facingX * squashX, squashY)
-  drawTinted(ctx, heroSprite, size, size, p.hitFlashSec > 0)
+  drawTinted(ctx, heroSprite, heroDims.w, heroDims.h, p.hitFlashSec > 0)
   ctx.restore()
 
   // Draw equipped weapon floating beside the hero (melee swing arc OR shooting recoil!).
   if (p.weapon) {
     const weaponSprite = getAssetSprite(sprites, p.weapon.assetId, 'weapon', p.weapon.variantIndex)
-    const wSize = 58 * scale
+    const wDims = computeSpriteDrawSize(weaponSprite, 58 * scale)
     if (p.swingTimerSec > 0 && p.weapon.kind === 'blunt') {
       const progress = 1 - p.swingTimerSec / 0.24
       const sweepOffset = -1.25 + progress * 2.5
@@ -724,18 +753,18 @@ function drawPlayer(
         p.y - 26 * scale - p.hopHeight + Math.sin(drawAngle) * dist
       )
       ctx.rotate(drawAngle + Math.PI / 4)
-      ctx.drawImage(weaponSprite, -wSize / 2, -wSize * 0.8, wSize, wSize)
+      ctx.drawImage(weaponSprite, -wDims.w / 2, -wDims.h * 0.8, wDims.w, wDims.h)
       ctx.restore()
     } else {
       const recoil = p.swingTimerSec > 0 && p.weapon.kind === 'shooting' ? -10 * scale : 0
       ctx.save()
       ctx.translate(
-        p.x + p.facingX * (size * 0.44 + recoil),
-        p.y - p.hopHeight - size * 0.28 + Math.sin(sim.elapsedSec * 4) * 3
+        p.x + p.facingX * (heroDims.w * 0.44 + recoil),
+        p.y - p.hopHeight - heroDims.h * 0.28 + Math.sin(sim.elapsedSec * 4) * 3
       )
       ctx.scale(p.facingX, 1)
       ctx.rotate((p.weapon.kind === 'shooting' ? -0.06 : 0.22) + walkTilt * 0.8)
-      ctx.drawImage(weaponSprite, -wSize / 2, -wSize * 0.72, wSize, wSize)
+      ctx.drawImage(weaponSprite, -wDims.w / 2, -wDims.h * 0.72, wDims.w, wDims.h)
       ctx.restore()
     }
   }
@@ -837,6 +866,11 @@ function drawScreenHud(
 ): void {
   const p = sim.player
 
+  // Off-screen story compass beacons so kids can always spot where the Fairy, Magician, and Cave are!
+  if (sim.story.location === 'world') {
+    drawStoryWayfinders(ctx, sim, viewW, viewH)
+  }
+
   // Active food power badge + permanent Fairy / Magician / Crystal boon icons (top-left).
   let badgeX = 44
   if (p.foodEffect) {
@@ -859,6 +893,10 @@ function drawScreenHud(
   // Equipped weapon mini-sticker (bottom-left).
   if (p.weapon) {
     const wSprite = getAssetSprite(sprites, p.weapon.assetId, 'weapon', p.weapon.variantIndex)
+    const rawDims = getSpriteDimensions(wSprite)
+    const aspect = rawDims.w > 0 && rawDims.h > 0 ? rawDims.w / rawDims.h : 1
+    const drawW = aspect >= 1 ? 52 : 52 * aspect
+    const drawH = aspect >= 1 ? 52 / aspect : 52
     ctx.save()
     ctx.fillStyle = 'rgba(255, 253, 247, 0.92)'
     ctx.strokeStyle = '#221f1a'
@@ -867,7 +905,7 @@ function drawScreenHud(
     ctx.roundRect(16, viewH - 80, 64, 64, 16)
     ctx.fill()
     ctx.stroke()
-    ctx.drawImage(wSprite, 22, viewH - 74, 52, 52)
+    ctx.drawImage(wSprite, 48 - drawW / 2, viewH - 48 - drawH / 2, drawW, drawH)
     ctx.restore()
   }
 
@@ -883,6 +921,113 @@ function drawScreenHud(
       sim.activeEvent.label,
       sim.activeEvent.remainingSec
     )
+  }
+}
+
+function drawStoryWayfinders(
+  ctx: CanvasRenderingContext2D,
+  sim: GameSimulation,
+  viewW: number,
+  viewH: number
+): void {
+  const targets: {
+    active: boolean
+    x: number
+    y: number
+    emoji: string
+    color: string
+  }[] = [
+    {
+      active: Boolean(sim.story.fairy.assetId) && !sim.story.fairy.boonGranted,
+      color: '#ec88b2',
+      emoji: '🧚',
+      x: sim.story.fairy.x,
+      y: sim.story.fairy.y - 48
+    },
+    {
+      active: Boolean(sim.story.magician.assetId) && !sim.story.magician.boonGranted,
+      color: '#7e3b8c',
+      emoji: '🪄',
+      x: sim.story.magician.x,
+      y: sim.story.magician.y - 48
+    },
+    {
+      active: Boolean(sim.story.crystalCave.assetId) && !sim.story.crystalCave.crystalCollected,
+      color: '#1f8a7b',
+      emoji: '💎',
+      x: sim.story.crystalCave.x,
+      y: sim.story.crystalCave.y - 90
+    }
+  ]
+
+  const padX = 48
+  const padTop = 74
+  const padBottom = 64
+  const halfW = viewW / 2 - padX
+  const halfH = viewH / 2 - (padTop + padBottom) / 2
+  const centerX = viewW / 2
+  const centerY = viewH / 2 + (padTop - padBottom) / 2
+
+  for (const target of targets) {
+    if (!target.active) continue
+    const screenX = target.x - sim.cameraX + viewW / 2
+    const screenY = target.y - sim.cameraY + viewH / 2
+    // Only show wayfinder when the landmark is outside the visible viewport.
+    if (screenX >= 28 && screenX <= viewW - 28 && screenY >= 28 && screenY <= viewH - 28) {
+      continue
+    }
+
+    const dx = target.x - sim.cameraX
+    const dy = target.y - sim.cameraY
+    const angle = Math.atan2(dy, dx)
+    const cos = Math.cos(angle)
+    const sin = Math.sin(angle)
+    const scaleX = Math.abs(cos) > 0.001 ? halfW / Math.abs(cos) : Number.POSITIVE_INFINITY
+    const scaleY = Math.abs(sin) > 0.001 ? halfH / Math.abs(sin) : Number.POSITIVE_INFINITY
+    const t = Math.min(scaleX, scaleY)
+    const bx = centerX + cos * t
+    const by = centerY + sin * t
+    const pulse = 1 + Math.sin(sim.elapsedSec * 5) * 0.08
+
+    ctx.save()
+    ctx.translate(bx, by)
+    ctx.scale(pulse, pulse)
+
+    // Pointer triangle towards the off-screen landmark
+    ctx.save()
+    ctx.rotate(angle)
+    ctx.fillStyle = target.color
+    ctx.strokeStyle = INK_HEX
+    ctx.lineWidth = 2.5
+    ctx.beginPath()
+    ctx.moveTo(28, 0)
+    ctx.lineTo(15, -9)
+    ctx.lineTo(15, 9)
+    ctx.closePath()
+    ctx.fill()
+    ctx.stroke()
+    ctx.restore()
+
+    // Crisp circular sticker badge
+    ctx.fillStyle = '#fffdf7'
+    ctx.strokeStyle = INK_HEX
+    ctx.lineWidth = 3
+    ctx.beginPath()
+    ctx.arc(0, 0, 21, 0, Math.PI * 2)
+    ctx.fill()
+    ctx.stroke()
+
+    ctx.strokeStyle = target.color
+    ctx.lineWidth = 3.5
+    ctx.beginPath()
+    ctx.arc(0, 0, 16.5, 0, Math.PI * 2)
+    ctx.stroke()
+
+    ctx.font = '19px system-ui, sans-serif'
+    ctx.textAlign = 'center'
+    ctx.textBaseline = 'middle'
+    ctx.fillText(target.emoji, 0, 1)
+    ctx.restore()
   }
 }
 
@@ -937,33 +1082,63 @@ function drawStoryNpc(
   elapsedSec: number
 ): void {
   const sprite = getStorySprite(sprites, npc.assetId, npc.role)
-  const size = 104
-  const bob = Math.sin(npc.bobPhase) * (npc.role === 'fairy' ? 12 : 5)
-  const glowColor = npc.role === 'fairy' ? 'rgba(255, 133, 179, 0.32)' : 'rgba(151, 117, 250, 0.32)'
+  const { h, w } = computeSpriteDrawSize(sprite, 128)
+  const bob = Math.sin(npc.bobPhase) * (npc.role === 'fairy' ? 14 : 6)
+  const isFairy = npc.role === 'fairy'
+  const accentColor = isFairy ? '#ec88b2' : '#7e3b8c'
+  const secondaryColor = isFairy ? '#f5c423' : '#29a3d6'
+  const glowColor = isFairy ? 'rgba(236, 136, 178, 0.42)' : 'rgba(126, 59, 140, 0.38)'
 
+  // Radiant magical sanctuary aura + rotating dashed magic circle on the ground
   ctx.save()
+  const pulse = 1 + Math.sin(elapsedSec * 4 + npc.bobPhase) * 0.12
   ctx.fillStyle = glowColor
-  const pulse = 1 + Math.sin(elapsedSec * 4 + npc.bobPhase) * 0.1
   ctx.beginPath()
-  ctx.ellipse(npc.x, npc.y, 52 * pulse, 22 * pulse, 0, 0, Math.PI * 2)
+  ctx.ellipse(npc.x, npc.y, 76 * pulse, 32 * pulse, 0, 0, Math.PI * 2)
   ctx.fill()
+
+  ctx.translate(npc.x, npc.y)
+  ctx.scale(1, 0.42)
+  ctx.rotate(elapsedSec * (isFairy ? 0.9 : -0.7))
+  ctx.strokeStyle = accentColor
+  ctx.lineWidth = 4
+  ctx.setLineDash([12, 10])
+  ctx.beginPath()
+  ctx.arc(0, 0, 68 * pulse, 0, Math.PI * 2)
+  ctx.stroke()
   ctx.restore()
 
-  drawShadow(ctx, npc.x, npc.y, 34)
+  drawShadow(ctx, npc.x, npc.y, Math.max(42, w * 0.36))
   ctx.save()
-  ctx.translate(npc.x, npc.y - 12 + bob)
+  ctx.translate(npc.x, npc.y - 14 + bob)
   ctx.rotate(Math.sin(npc.bobPhase * 0.6) * 0.06)
-  ctx.drawImage(sprite, -size / 2, -size, size, size)
+  ctx.drawImage(sprite, -w / 2, -h, w, h)
   ctx.restore()
+
+  // Orbiting twinkling sparkles so they stand out from regular enemies/animals
+  const sparkleCount = npc.boonGranted ? 3 : 5
+  for (let i = 0; i < sparkleCount; i++) {
+    const a = elapsedSec * (isFairy ? 2.4 : 1.8) + (i * Math.PI * 2) / sparkleCount
+    const sx = npc.x + Math.cos(a) * 62
+    const sy = npc.y - h * 0.55 + bob + Math.sin(a * 1.3) * 18
+    drawStarShape(ctx, sx, sy, 7 + (i % 2) * 3, i % 2 === 0 ? accentColor : secondaryColor)
+  }
 
   if (!npc.boonGranted) {
-    drawStarShape(
-      ctx,
-      npc.x,
-      npc.y - size - 16 + Math.sin(elapsedSec * 5) * 6,
-      11,
-      npc.role === 'fairy' ? '#ff85b3' : '#ffd43b'
-    )
+    const badgeY = npc.y - h - 24 + Math.sin(elapsedSec * 5) * 7
+    ctx.save()
+    ctx.fillStyle = '#fffdf7'
+    ctx.strokeStyle = INK_HEX
+    ctx.lineWidth = 3
+    ctx.beginPath()
+    ctx.arc(npc.x, badgeY, 18, 0, Math.PI * 2)
+    ctx.fill()
+    ctx.stroke()
+    ctx.font = '18px system-ui, sans-serif'
+    ctx.textAlign = 'center'
+    ctx.textBaseline = 'middle'
+    ctx.fillText(isFairy ? '🧚' : '🪄', npc.x, badgeY + 1)
+    ctx.restore()
   }
 }
 
@@ -974,27 +1149,65 @@ function drawCrystalCaveExterior(
   elapsedSec: number
 ): void {
   const sprite = getStorySprite(sprites, cave.assetId, 'crystal_cave')
-  const size = 248
-  const pulse = 0.65 + 0.35 * Math.sin(elapsedSec * 3.5)
+  const { h, w } = computeSpriteDrawSize(sprite, 286)
+  const pulse = 0.7 + 0.3 * Math.sin(elapsedSec * 3.5)
 
+  // Monumental glowing crystal sanctuary floor ring
   ctx.save()
-  ctx.fillStyle = `rgba(59, 201, 219, ${(0.28 * pulse).toFixed(3)})`
+  ctx.fillStyle = `rgba(31, 138, 123, ${(0.28 * pulse).toFixed(3)})`
   ctx.beginPath()
-  ctx.ellipse(cave.x, cave.y + 8, 92, 34, 0, 0, Math.PI * 2)
+  ctx.ellipse(cave.x, cave.y + 8, Math.max(132, w * 0.46), 48, 0, 0, Math.PI * 2)
   ctx.fill()
-  ctx.strokeStyle = '#3bc9db'
-  ctx.lineWidth = 3.5
-  ctx.setLineDash([8, 6])
+
+  ctx.fillStyle = `rgba(41, 163, 214, ${(0.34 * pulse).toFixed(3)})`
   ctx.beginPath()
-  ctx.ellipse(cave.x, cave.y + 6, 48, 20, 0, 0, Math.PI * 2)
+  ctx.ellipse(cave.x, cave.y + 8, 76, 30, 0, 0, Math.PI * 2)
+  ctx.fill()
+
+  ctx.strokeStyle = '#29a3d6'
+  ctx.lineWidth = 4
+  ctx.setLineDash([10, 7])
+  ctx.beginPath()
+  ctx.ellipse(cave.x, cave.y + 6, 56, 23, 0, 0, Math.PI * 2)
   ctx.stroke()
   ctx.restore()
 
-  drawShadow(ctx, cave.x, cave.y + 4, 108)
+  drawShadow(ctx, cave.x, cave.y + 4, Math.max(124, w * 0.44))
   ctx.save()
   ctx.translate(cave.x, cave.y + 12)
-  ctx.drawImage(sprite, -size / 2, -size * 0.92, size, size)
+  ctx.drawImage(sprite, -w / 2, -h * 0.92, w, h)
   ctx.restore()
+
+  // Orbiting rainbow gem sparkles around the Crystal Cave
+  for (let i = 0; i < 6; i++) {
+    const a = elapsedSec * 1.4 + (i * Math.PI * 2) / 6
+    const sx = cave.x + Math.cos(a) * Math.max(126, w * 0.46)
+    const sy = cave.y - h * 0.45 + Math.sin(a) * 44
+    drawStarShape(
+      ctx,
+      sx,
+      sy,
+      8 + (i % 2) * 3,
+      RAINBOW_AURA_COLORS[i % RAINBOW_AURA_COLORS.length] ?? '#29a3d6'
+    )
+  }
+
+  if (!cave.crystalCollected) {
+    const badgeY = cave.y - h * 0.92 - 14 + Math.sin(elapsedSec * 4.5) * 7
+    ctx.save()
+    ctx.fillStyle = '#fffdf7'
+    ctx.strokeStyle = INK_HEX
+    ctx.lineWidth = 3.5
+    ctx.beginPath()
+    ctx.arc(cave.x, badgeY, 21, 0, Math.PI * 2)
+    ctx.fill()
+    ctx.stroke()
+    ctx.font = '22px system-ui, sans-serif'
+    ctx.textAlign = 'center'
+    ctx.textBaseline = 'middle'
+    ctx.fillText('💎', cave.x, badgeY + 1)
+    ctx.restore()
+  }
 }
 
 function drawCrystalCaveInterior(

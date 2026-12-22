@@ -97,6 +97,7 @@ type ScanState = {
   category: AssetCategory
   lockedStoryRole: StoryRole | null
   decorSolid: boolean
+  decorWide: boolean
   decorScale: DecorScaleHint | null
   decorAmount: DecorAmountHint | null
   enemyHp: number
@@ -231,6 +232,7 @@ const state: ScanState = {
   decorAmount: null,
   decorScale: null,
   decorSolid: true,
+  decorWide: false,
   editHistory: [],
   editingAssetId: initialUrlQuery.assetId,
   enemyHp: 2,
@@ -328,6 +330,7 @@ async function openInitialAuthenticatedStep(root: HTMLElement): Promise<void> {
     state.category = asset.category
     state.lockedStoryRole = asset.category === 'story' ? (asset.meta.storyRole ?? 'fairy') : null
     state.decorSolid = asset.meta.solid ?? true
+    state.decorWide = asset.meta.wide ?? false
     state.decorScale = asset.meta.decorScale ?? null
     state.decorAmount = asset.meta.decorAmount ?? null
     state.enemyHp = asset.meta.enemyHp ?? 2
@@ -1705,6 +1708,18 @@ function buildCutoutCard(root: HTMLElement): HTMLElement {
   decorSolidText.textContent = FR.scan.decorSolidLabel
   decorSolidRow.append(decorSolidInput, decorSolidText)
 
+  const decorWideRow = document.createElement('label')
+  decorWideRow.className = 'scan-checkbox-row'
+  const decorWideInput = document.createElement('input')
+  decorWideInput.type = 'checkbox'
+  decorWideInput.checked = state.decorWide
+  decorWideInput.addEventListener('change', () => {
+    state.decorWide = decorWideInput.checked
+  })
+  const decorWideText = document.createElement('span')
+  decorWideText.textContent = FR.scan.decorWideLabel
+  decorWideRow.append(decorWideInput, decorWideText)
+
   const decorScaleLabel = document.createElement('span')
   decorScaleLabel.className = 'scan-sub-label'
   decorScaleLabel.textContent = FR.scan.decorScaleLabel
@@ -1759,6 +1774,7 @@ function buildCutoutCard(root: HTMLElement): HTMLElement {
 
   decorOptionsWrap.append(
     decorSolidRow,
+    decorWideRow,
     decorScaleLabel,
     decorScaleRow,
     decorAmountLabel,
@@ -2217,6 +2233,7 @@ function resetScannerState(): void {
   state.errorMessage = null
   state.activeTool = 'paint-in'
   state.brushSize = 'medium'
+  state.decorWide = false
   state.tolerance = TOLERANCE_DEFAULT
   state.uploading = false
   state.step = 'pick'
@@ -2244,6 +2261,9 @@ function getSelectedPenRgb(): RgbColor {
 function buildUploadMeta(): AssetMeta {
   if (state.category === 'decor') {
     const meta: AssetMeta = { solid: state.decorSolid }
+    if (state.decorWide) {
+      meta.wide = true
+    }
     if (state.decorScale) {
       meta.decorScale = state.decorScale
     }

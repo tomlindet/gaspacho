@@ -299,7 +299,7 @@ describe('Track B: admin auth, players, coins, and arcade sessions', () => {
   })
 
   describe('players and coin ledger', () => {
-    it('creates, updates, archives/restores players and filters public arcade list', async () => {
+    it('auto-provisions 4 player slots, preserves existing players, and allows renaming', async () => {
       const { cookie } = await loginAsAdmin(env)
 
       const createResponse = await app.request(
@@ -323,12 +323,22 @@ describe('Track B: admin auth, players, coins, and arcade sessions', () => {
         .all(created.id) as { delta: number; note: string | null }[]
       expect(initialEvents).toEqual([{ delta: 3, note: 'Initial balance' }])
 
+      // Public and admin lists ensure 4 active slots while preserving the existing player first.
+      const publicList = await app.request('/api/players', {}, env)
+      const publicBody = await publicList.json<{ players: unknown[] }>()
+      expect(publicBody.players).toHaveLength(4)
+      expect(playerSchema.parse(publicBody.players[0]).id).toBe(created.id)
+
+      const adminList = await app.request('/api/admin/players', { headers: { cookie } }, env)
+      const adminBody = await adminList.json<{ players: unknown[] }>()
+      expect(adminBody.players).toHaveLength(4)
+
       const patchResponse = await app.request(
         `/api/admin/players/${created.id}`,
         {
           method: 'PATCH',
           headers: { 'content-type': 'application/json', cookie },
-          body: JSON.stringify({ name: 'Léo Turbo', sessionMinutes: 14, archived: true })
+          body: JSON.stringify({ name: 'Léo Turbo', sessionMinutes: 14 })
         },
         env
       )
@@ -336,13 +346,21 @@ describe('Track B: admin auth, players, coins, and arcade sessions', () => {
       const updated = playerSchema.parse((await patchResponse.json<{ player: unknown }>()).player)
       expect(updated.name).toBe('Léo Turbo')
       expect(updated.sessionMinutes).toBe(14)
-      expect(updated.archivedAt).not.toBeNull()
 
-      const publicArchived = await app.request('/api/players', {}, env)
-      await expect(publicArchived.json()).resolves.toEqual({ players: [] })
-
-      const adminDefault = await app.request('/api/admin/players', { headers: { cookie } }, env)
-      await expect(adminDefault.json()).resolves.toEqual({ players: [] })
+      const archiveResponse = await app.request(
+        `/api/admin/players/${created.id}`,
+        {
+          method: 'PATCH',
+          headers: { 'content-type': 'application/json', cookie },
+          body: JSON.stringify({ archived: true })
+        },
+        env
+      )
+      expect(archiveResponse.status).toBe(200)
+      const archived = playerSchema.parse(
+        (await archiveResponse.json<{ player: unknown }>()).player
+      )
+      expect(archived.archivedAt).not.toBeNull()
 
       const adminWithArchived = await app.request(
         '/api/admin/players?includeArchived=true',
@@ -350,26 +368,7 @@ describe('Track B: admin auth, players, coins, and arcade sessions', () => {
         env
       )
       const withArchivedBody = await adminWithArchived.json<{ players: unknown[] }>()
-      expect(withArchivedBody.players).toHaveLength(1)
-
-      const restoreResponse = await app.request(
-        `/api/admin/players/${created.id}`,
-        {
-          method: 'PATCH',
-          headers: { 'content-type': 'application/json', cookie },
-          body: JSON.stringify({ archived: false })
-        },
-        env
-      )
-      expect(restoreResponse.status).toBe(200)
-      const restored = playerSchema.parse(
-        (await restoreResponse.json<{ player: unknown }>()).player
-      )
-      expect(restored.archivedAt).toBeNull()
-
-      const publicRestored = await app.request('/api/players', {}, env)
-      const publicBody = await publicRestored.json<{ players: unknown[] }>()
-      expect(publicBody.players).toHaveLength(1)
+      expect(withArchivedBody.players.length).toBeGreaterThanOrEqual(4)
     })
 
     it('grants coins, clamps negative deltas at 0, and records actual delta audit rows', async () => {

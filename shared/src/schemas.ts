@@ -25,6 +25,7 @@ export const decorAmountHintSchema = z.enum(DECOR_AMOUNT_HINTS)
 
 export const assetMetaSchema = z.object({
   solid: z.boolean().optional(),
+  wide: z.boolean().optional(),
   decorScale: decorScaleHintSchema.optional(),
   decorAmount: decorAmountHintSchema.optional(),
   enemyHp: z.number().int().min(1).max(10).optional(),

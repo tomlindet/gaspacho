@@ -73,6 +73,7 @@ function buildMetaSummaryBadge(asset: Asset): string | null {
     case 'decor': {
       const parts: string[] = []
       if (asset.meta.solid) parts.push(FR.admin.solidLabel)
+      if (asset.meta.wide) parts.push(FR.admin.decorWideLabel)
       if (asset.meta.decorScale) parts.push(FR.labels.decorScale[asset.meta.decorScale])
       if (asset.meta.decorAmount) parts.push(FR.labels.decorAmount[asset.meta.decorAmount])
       return parts.length > 0 ? parts.join(' · ') : null
@@ -249,6 +250,12 @@ export function renderAssetsPanel(
             solidCheckbox.checked = asset.meta.solid ?? false
             solidLabel.append(solidCheckbox, el('span', undefined, FR.admin.solidLabel))
 
+            const wideLabel = el('label', 'admin-checkbox-label')
+            const wideCheckbox = el('input')
+            wideCheckbox.type = 'checkbox'
+            wideCheckbox.checked = asset.meta.wide ?? false
+            wideLabel.append(wideCheckbox, el('span', undefined, FR.admin.decorWideLabel))
+
             const scaleField = el('label', 'admin-field', FR.admin.decorScaleLabel)
             const scaleSelect = el('select', 'admin-select')
             const scaleNone = el('option', undefined, FR.admin.decorHintNone)
@@ -282,11 +289,16 @@ export function renderAssetsPanel(
             metaContainer.append(
               solidLabel,
               el('p', 'admin-safety-note', FR.admin.solidHint),
+              wideLabel,
+              el('p', 'admin-safety-note', FR.admin.decorWideHint),
               scaleField,
               amountField
             )
             readMeta = () => {
               const meta: AssetMeta = { solid: solidCheckbox.checked }
+              if (wideCheckbox.checked) {
+                meta.wide = true
+              }
               if (isDecorScaleHint(scaleSelect.value)) {
                 meta.decorScale = scaleSelect.value
               }

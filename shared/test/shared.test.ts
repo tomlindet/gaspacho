@@ -241,7 +241,12 @@ describe('zod boundary schemas', () => {
     expect(assetMetaSchema.safeParse({ storyRole: 'splash_tomato' }).success).toBe(true)
     expect(assetMetaSchema.safeParse({ storyRole: 'arcade_coin' }).success).toBe(true)
     expect(
-      assetMetaSchema.safeParse({ decorAmount: 'unique', decorScale: 'large', solid: true }).success
+      assetMetaSchema.safeParse({
+        decorAmount: 'unique',
+        decorScale: 'large',
+        solid: true,
+        wide: true
+      }).success
     ).toBe(true)
     expect(assetMetaSchema.safeParse({ weaponKind: 'laser_bazooka' }).success).toBe(false)
     expect(assetMetaSchema.safeParse({ storyRole: 'dragon_king' }).success).toBe(false)
@@ -384,7 +389,7 @@ describe('random asset name generator & food effect picker', () => {
     expect(generateRandomAssetName('story', { storyRole: 'splash_tomato' })).toBe(
       'Tomate du générique'
     )
-    expect(generateRandomAssetName('story', { storyRole: 'arcade_coin' })).toBe('Pièce d’arcade')
+    expect(generateRandomAssetName('story', { storyRole: 'arcade_coin' })).toBe('Pièce de jeu')
     expect(generateRandomAssetName('animal', undefined, () => 0).length).toBeGreaterThan(0)
     expect(generateRandomAssetName('mount', undefined, () => 0).length).toBeGreaterThan(0)
   })

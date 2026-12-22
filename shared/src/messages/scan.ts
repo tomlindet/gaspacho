@@ -39,6 +39,7 @@ export const SCAN_MESSAGES = {
   decorHintAuto: 'Par défaut',
   decorScaleLabel: 'Taille du décor (facultatif)',
   decorSolidLabel: 'Obstacle solide (bloque le passage)',
+  decorWideLabel: 'Format large (horizontal)',
   editCrop: 'Modifier le recadrage',
   editingExistingTitle: 'Retoucher le détourage',
   enemyHpLabel: 'Coups pour vaincre',

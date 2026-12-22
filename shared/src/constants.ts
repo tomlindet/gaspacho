@@ -17,6 +17,14 @@ export const CHUNK_TILES = 16
 export const TILE_SIZE_PX = 64
 export const CHUNK_SIZE_PX = CHUNK_TILES * TILE_SIZE_PX
 export const PLAYERS_PER_ROOM_MAX = 4
+export const PLAYER_SLOTS_MAX = 4
+
+export const PLAYER_SLOT_AVATAR_URLS = [
+  '/avatars/slot-1.svg',
+  '/avatars/slot-2.svg',
+  '/avatars/slot-3.svg',
+  '/avatars/slot-4.svg'
+] as const
 
 export const ASSET_CATEGORIES = [
   'character',

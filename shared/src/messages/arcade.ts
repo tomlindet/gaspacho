@@ -1,4 +1,4 @@
-// French UI copy for the arcade screen, visual timer, hero picker, and sandbox events (Track F).
+// French UI copy for the play screen, visual timer, hero picker, and sandbox events.
 
 export const ARCADE_MESSAGES = {
   adminLink: 'Admin',
@@ -7,26 +7,26 @@ export const ARCADE_MESSAGES = {
   checkingSession: 'Vérification…',
   coinPlural: 'pièces',
   coinSingular: 'pièce',
-  controlsHint: 'Flèches ou ZQSD / WASD pour bouger · Espace pour taper · E pour arme ou monture',
+  controlsHint: 'Flèches ou ZQSD / WASD pour bouger · Espace pour taper · E pour monture',
   defaultHeroes: {
     chaton: 'Chaton Fusée',
     patate: 'Patate Rigolo',
     robot: 'Robot Carton'
   },
-  emptyJar: 'Plus de pièces ! Demande à tonton.',
+  emptyJar: 'Plus de pièces ! Demande à oncle Tom.',
   events: {
     critterStampede: 'Course de mini-bestioles !',
     foodRain: 'Pluie de goûter !',
     megaMonster: 'Attention, méga-monstre !',
     weaponPile: 'Cadeau surprise !'
   },
-  farewellSubtitle: 'Raconte tes aventures à tonton !',
+  farewellSubtitle: 'Raconte tes aventures à oncle Tom !',
   freePlay: 'Essai libre',
   honkKeyHint: 'Pouet',
   insertCoin: 'Mettre une pièce',
-  loadError: 'Impossible de charger la borne. Tu peux jouer en essai libre !',
+  loadError: 'Impossible de charger le jeu. Tu peux jouer en essai libre !',
   noHeroes: 'Aucun personnage dessiné pour le moment. Ajoute-en un dans Scan / Ajout !',
-  noPlayers: 'Aucun joueur prêt. Demande à un adulte d’ouvrir /admin.',
+  noPlayers: 'Aucun joueur prêt. Demande à oncle Tom d’ouvrir /admin.',
   pickHero: 'Choisis ton personnage',
   pickPlayer: 'Qui joue ?',
   playAgainLater: 'C’est fini pour cette partie ! À bientôt !',
@@ -45,13 +45,13 @@ export const ARCADE_MESSAGES = {
     crystalCollected: '💎 Cristal magique trouvé !',
     exitCave: 'Sortie ↑'
   },
-  swapKeyHint: 'Arme / Monture',
+  swapKeyHint: 'Monture',
   swingKeyHint: 'Taper',
   teaserClosingMode: 'Soirée 🌙',
   teaserOpeningMode: 'Début ☀️',
   teaserReplay: 'Rejouer !',
   teaserSubtitle: 'Touche les lettres !',
-  teaserTitle: 'Gaspacho — Bientôt !',
+  teaserTitle: 'Le monde de Gaspacho — Bientôt !',
   timerLabel: 'Temps restant de la partie',
-  title: 'Gaspacho Arcade'
+  title: 'Le monde de Gaspacho'
 } as const
