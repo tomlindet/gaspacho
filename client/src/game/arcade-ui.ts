@@ -1,0 +1,516 @@
+// Non-reader friendly arcade overlay: player portraits, coin stacks, insert coin, hero picker.
+import { type ActiveSession, type Asset, FR, type Player } from '@gaspacho/shared'
+
+import {
+  fetchAssets,
+  fetchCurrentSession,
+  fetchPlayers,
+  startArcadeSession
+} from '../api/client.ts'
+import { isMuted, playSound, toggleMuted, unlockAudio } from './audio.ts'
+import { getFallbackDataUrl, getHeroDataUrl, type HeroOption, type SpriteCache } from './sprites.ts'
+
+export type ArcadeLaunchPayload = {
+  session: ActiveSession | null
+  hero: HeroOption
+  player: Player | null
+  isFreePlay: boolean
+}
+
+export type ArcadeUiController = {
+  openHome: () => Promise<void>
+  showFarewell: (hero: HeroOption, sprites: SpriteCache) => void
+  hide: () => void
+  refreshAssetsCallback: (assets: Asset[]) => void
+}
+
+type ScreenState =
+  | { phase: 'loading' }
+  | { phase: 'players'; errorText: string | null }
+  | {
+      phase: 'coin-gate'
+      player: Player
+      checking: boolean
+      activeSession: ActiveSession | null
+      errorText: string | null
+      busy: boolean
+    }
+  | {
+      phase: 'hero-pick'
+      player: Player | null
+      session: ActiveSession | null
+      isFreePlay: boolean
+    }
+  | { phase: 'farewell'; hero: HeroOption }
+
+export function createArcadeUi(options: {
+  container: HTMLElement
+  getSprites: () => SpriteCache
+  getHeroOptions: () => HeroOption[]
+  onAssetsLoaded: (assets: Asset[]) => void
+  onLaunchGame: (payload: ArcadeLaunchPayload) => void
+  onReturnToArcade: () => void
+}): ArcadeUiController {
+  const { container } = options
+  let players: Player[] = []
+  let assets: Asset[] = []
+  let screen: ScreenState = { phase: 'loading' }
+  let screenSeq = 0
+  let farewellTimeoutId: number | null = null
+
+  function clearFarewellTimer(): void {
+    if (farewellTimeoutId !== null) {
+      window.clearTimeout(farewellTimeoutId)
+      farewellTimeoutId = null
+    }
+  }
+
+  function refreshAssetsCallback(nextAssets: Asset[]): void {
+    assets = nextAssets
+    options.onAssetsLoaded(nextAssets)
+  }
+
+  function setScreen(next: ScreenState): number {
+    screenSeq += 1
+    screen = next
+    return screenSeq
+  }
+
+  async function openHome(): Promise<void> {
+    clearFarewellTimer()
+    container.hidden = false
+    const seq = setScreen({ phase: 'loading' })
+    render()
+
+    const [playersRes, assetsRes] = await Promise.all([fetchPlayers(), fetchAssets()])
+    if (seq !== screenSeq) return
+
+    if (assetsRes.ok) {
+      refreshAssetsCallback(assetsRes.value.assets)
+    }
+
+    if (playersRes.ok) {
+      players = playersRes.value.players.filter((p) => p.archivedAt === null)
+      setScreen({ errorText: null, phase: 'players' })
+    } else {
+      players = []
+      setScreen({ errorText: FR.arcade.loadError, phase: 'players' })
+    }
+    render()
+  }
+
+  function selectPlayer(player: Player): void {
+    unlockAudio()
+    playSound('stepHop')
+    const seq = setScreen({
+      activeSession: null,
+      busy: false,
+      checking: true,
+      errorText: null,
+      phase: 'coin-gate',
+      player
+    })
+    render()
+
+    void fetchCurrentSession(player.id).then((res) => {
+      if (seq !== screenSeq || screen.phase !== 'coin-gate') return
+      screen = {
+        ...screen,
+        activeSession: res.ok ? res.value.session : null,
+        checking: false
+      }
+      render()
+    })
+  }
+
+  async function handleStartOrResume(): Promise<void> {
+    if (screen.phase !== 'coin-gate' || screen.busy) return
+    unlockAudio()
+    const currentPlayer = screen.player
+    const existing = screen.activeSession
+
+    if (existing) {
+      playSound('powerUp')
+      setScreen({
+        isFreePlay: false,
+        phase: 'hero-pick',
+        player: currentPlayer,
+        session: existing
+      })
+      render()
+      return
+    }
+
+    const currentCoinGate = screen
+    const seq = setScreen({ ...currentCoinGate, busy: true, errorText: null })
+    render()
+
+    const res = await startArcadeSession(currentPlayer.id)
+    if (seq !== screenSeq) return
+
+    if (!res.ok) {
+      playSound('chaosBurst')
+      screen = {
+        ...currentCoinGate,
+        busy: false,
+        errorText: FR.arcade.sessionError
+      }
+      render()
+      return
+    }
+
+    playSound('coinClink')
+    const updatedPlayer: Player = {
+      ...currentPlayer,
+      coins: res.value.coinsRemaining
+    }
+    players = players.map((p) => (p.id === updatedPlayer.id ? updatedPlayer : p))
+    setScreen({
+      isFreePlay: false,
+      phase: 'hero-pick',
+      player: updatedPlayer,
+      session: res.value
+    })
+    render()
+  }
+
+  function startFreePlay(): void {
+    unlockAudio()
+    playSound('coinClink')
+    setScreen({
+      isFreePlay: true,
+      phase: 'hero-pick',
+      player: null,
+      session: null
+    })
+    render()
+  }
+
+  function pickHero(hero: HeroOption): void {
+    if (screen.phase !== 'hero-pick') return
+    unlockAudio()
+    playSound('powerUp')
+    const payload: ArcadeLaunchPayload = {
+      hero,
+      isFreePlay: screen.isFreePlay,
+      player: screen.player,
+      session: screen.session
+    }
+    container.hidden = true
+    options.onLaunchGame(payload)
+  }
+
+  function showFarewell(hero: HeroOption): void {
+    clearFarewellTimer()
+    container.hidden = false
+    setScreen({ hero, phase: 'farewell' })
+    render()
+    farewellTimeoutId = window.setTimeout(() => {
+      options.onReturnToArcade()
+    }, 6500)
+  }
+
+  function hide(): void {
+    clearFarewellTimer()
+    container.hidden = true
+  }
+
+  function getPlayerAvatarUrl(player: Player, index: number): string {
+    if (player.avatarAssetId) {
+      const found = assets.find((a) => a.id === player.avatarAssetId && a.deletedAt === null)
+      if (found) return found.spriteUrl
+    }
+    return getFallbackDataUrl(options.getSprites(), 'character', index)
+  }
+
+  function renderCornerTools(): HTMLElement {
+    const bar = document.createElement('nav')
+    bar.className = 'arcade-corner-tools'
+
+    const muteBtn = document.createElement('button')
+    muteBtn.type = 'button'
+    muteBtn.className = 'arcade-chip-btn'
+    muteBtn.textContent = isMuted() ? `🔇 ${FR.arcade.soundMuted}` : `🔊 ${FR.arcade.soundToggle}`
+    muteBtn.addEventListener('click', () => {
+      toggleMuted()
+      muteBtn.textContent = isMuted() ? `🔇 ${FR.arcade.soundMuted}` : `🔊 ${FR.arcade.soundToggle}`
+    })
+
+    const scanLink = document.createElement('a')
+    scanLink.href = '/scan/'
+    scanLink.className = 'arcade-chip-btn'
+    scanLink.textContent = `📸 ${FR.arcade.scanLink}`
+
+    const adminLink = document.createElement('a')
+    adminLink.href = '/admin/'
+    adminLink.className = 'arcade-chip-btn'
+    adminLink.textContent = `🔑 ${FR.arcade.adminLink}`
+
+    bar.append(muteBtn, scanLink, adminLink)
+    return bar
+  }
+
+  function renderCoinStack(coins: number): HTMLElement {
+    const wrap = document.createElement('div')
+    wrap.className = 'coin-stack'
+    const unit = coins === 1 ? FR.arcade.coinSingular : FR.arcade.coinPlural
+    wrap.setAttribute('aria-label', `${String(coins)} ${unit}`)
+
+    const shown = Math.min(coins, 7)
+    if (shown === 0) {
+      const empty = document.createElement('span')
+      empty.className = 'coin-jar-empty'
+      empty.textContent = '🫙'
+      wrap.append(empty)
+    } else {
+      for (let i = 0; i < shown; i++) {
+        const coin = document.createElement('span')
+        coin.className = 'gold-coin'
+        coin.style.animationDelay = `${String(i * 60)}ms`
+        coin.textContent = '★'
+        wrap.append(coin)
+      }
+      if (coins > shown) {
+        const more = document.createElement('span')
+        more.className = 'coin-more'
+        more.textContent = `+${String(coins - shown)}`
+        wrap.append(more)
+      }
+    }
+    return wrap
+  }
+
+  function render(): void {
+    container.innerHTML = ''
+    container.append(renderCornerTools())
+
+    const card = document.createElement('div')
+    card.className = 'arcade-card'
+
+    if (screen.phase === 'loading') {
+      const title = document.createElement('h1')
+      title.className = 'arcade-title'
+      title.textContent = FR.arcade.title
+      const loading = document.createElement('p')
+      loading.className = 'arcade-subtitle'
+      loading.textContent = FR.common.loading
+      card.append(title, loading)
+      container.append(card)
+      return
+    }
+
+    if (screen.phase === 'players') {
+      const title = document.createElement('h1')
+      title.className = 'arcade-title'
+      title.textContent = FR.arcade.title
+      card.append(title)
+
+      const prompt = document.createElement('p')
+      prompt.className = 'arcade-subtitle'
+      prompt.textContent = FR.arcade.pickPlayer
+      card.append(prompt)
+
+      if (screen.errorText) {
+        const notice = document.createElement('p')
+        notice.className = 'arcade-notice'
+        notice.textContent = screen.errorText
+        card.append(notice)
+      }
+
+      if (players.length > 0) {
+        const grid = document.createElement('div')
+        grid.className = 'player-grid'
+        players.forEach((player, index) => {
+          const btn = document.createElement('button')
+          btn.type = 'button'
+          btn.className = 'player-tile'
+
+          const img = document.createElement('img')
+          img.className = 'player-avatar'
+          img.src = getPlayerAvatarUrl(player, index)
+          img.alt = player.name
+          img.addEventListener('error', () => {
+            img.src = getFallbackDataUrl(options.getSprites(), 'character', index)
+          })
+
+          const name = document.createElement('span')
+          name.className = 'player-name'
+          name.textContent = player.name
+
+          btn.append(img, name, renderCoinStack(player.coins))
+          btn.addEventListener('click', () => {
+            selectPlayer(player)
+          })
+          grid.append(btn)
+        })
+        card.append(grid)
+      } else {
+        const empty = document.createElement('p')
+        empty.className = 'arcade-notice'
+        empty.textContent = FR.arcade.noPlayers
+        card.append(empty)
+
+        const freeBtn = document.createElement('button')
+        freeBtn.type = 'button'
+        freeBtn.className = 'big-arcade-btn is-gold'
+        freeBtn.textContent = `🎮 ${FR.arcade.freePlay}`
+        freeBtn.addEventListener('click', startFreePlay)
+        card.append(freeBtn)
+      }
+
+      container.append(card)
+      return
+    }
+
+    if (screen.phase === 'coin-gate') {
+      const player = screen.player
+      const backBtn = document.createElement('button')
+      backBtn.type = 'button'
+      backBtn.className = 'arcade-back-btn'
+      backBtn.textContent = `← ${FR.arcade.backToArcade}`
+      backBtn.addEventListener('click', () => {
+        setScreen({ errorText: null, phase: 'players' })
+        render()
+      })
+      card.append(backBtn)
+
+      const avatar = document.createElement('img')
+      avatar.className = 'player-avatar is-large'
+      avatar.src = getPlayerAvatarUrl(player, Math.max(0, players.indexOf(player)))
+      avatar.alt = player.name
+      card.append(avatar)
+
+      const name = document.createElement('h2')
+      name.className = 'arcade-title is-medium'
+      name.textContent = player.name
+      card.append(name, renderCoinStack(player.coins))
+
+      if (screen.checking) {
+        const wait = document.createElement('p')
+        wait.className = 'arcade-subtitle'
+        wait.textContent = FR.arcade.checkingSession
+        card.append(wait)
+      } else if (screen.activeSession) {
+        const badge = document.createElement('div')
+        badge.className = 'arcade-badge is-green'
+        badge.textContent = `● ${FR.arcade.sessionActiveBadge}`
+        const resumeBtn = document.createElement('button')
+        resumeBtn.type = 'button'
+        resumeBtn.className = 'big-arcade-btn is-green'
+        resumeBtn.textContent = `▶ ${FR.arcade.resumeSession}`
+        resumeBtn.addEventListener('click', () => {
+          void handleStartOrResume()
+        })
+        card.append(badge, resumeBtn)
+      } else if (player.coins > 0) {
+        const coinBtn = document.createElement('button')
+        coinBtn.type = 'button'
+        coinBtn.className = 'big-arcade-btn is-gold is-pulsing'
+        coinBtn.disabled = screen.busy
+        coinBtn.textContent = `🪙 ${FR.arcade.insertCoin}`
+        coinBtn.addEventListener('click', () => {
+          void handleStartOrResume()
+        })
+        card.append(coinBtn)
+      } else {
+        const jar = document.createElement('div')
+        jar.className = 'empty-jar-banner'
+        const icon = document.createElement('span')
+        icon.className = 'empty-jar-icon'
+        icon.textContent = '🫙'
+        const msg = document.createElement('span')
+        msg.textContent = FR.arcade.emptyJar
+        jar.append(icon, msg)
+        card.append(jar)
+      }
+
+      if (screen.errorText) {
+        const errP = document.createElement('p')
+        errP.className = 'arcade-notice'
+        errP.textContent = screen.errorText
+        card.append(errP)
+      }
+
+      container.append(card)
+      return
+    }
+
+    if (screen.phase === 'hero-pick') {
+      const title = document.createElement('h2')
+      title.className = 'arcade-title is-medium'
+      title.textContent = FR.arcade.pickHero
+      card.append(title)
+
+      const grid = document.createElement('div')
+      grid.className = 'hero-grid'
+      const heroes = options.getHeroOptions()
+      for (const hero of heroes) {
+        const tile = document.createElement('button')
+        tile.type = 'button'
+        tile.className = 'hero-tile'
+
+        const img = document.createElement('img')
+        img.className = 'hero-portrait'
+        img.src = hero.spriteUrl ?? getHeroDataUrl(options.getSprites(), hero.fallbackKey)
+        img.alt = hero.name
+        img.addEventListener('error', () => {
+          img.src = getHeroDataUrl(options.getSprites(), hero.fallbackKey)
+        })
+
+        const label = document.createElement('span')
+        label.className = 'hero-name'
+        label.textContent = hero.name
+
+        tile.append(img, label)
+        tile.addEventListener('click', () => {
+          pickHero(hero)
+        })
+        grid.append(tile)
+      }
+
+      card.append(grid)
+
+      const hint = document.createElement('p')
+      hint.className = 'arcade-controls-hint'
+      hint.textContent = FR.arcade.controlsHint
+      card.append(hint)
+
+      container.append(card)
+      return
+    }
+
+    // Farewell sunset screen!
+    card.className = 'arcade-card is-farewell'
+    const heroImg = document.createElement('img')
+    heroImg.className = 'player-avatar is-large is-waving'
+    heroImg.src =
+      screen.hero.spriteUrl ?? getHeroDataUrl(options.getSprites(), screen.hero.fallbackKey)
+    heroImg.alt = screen.hero.name
+
+    const title = document.createElement('h2')
+    title.className = 'arcade-title is-medium'
+    title.textContent = FR.arcade.playAgainLater
+
+    const sub = document.createElement('p')
+    sub.className = 'arcade-subtitle'
+    sub.textContent = FR.arcade.farewellSubtitle
+
+    const back = document.createElement('button')
+    back.type = 'button'
+    back.className = 'big-arcade-btn is-gold'
+    back.textContent = `☀ ${FR.arcade.backToArcade}`
+    back.addEventListener('click', () => {
+      options.onReturnToArcade()
+    })
+
+    card.append(heroImg, title, sub, back)
+    container.append(card)
+  }
+
+  return {
+    hide,
+    openHome,
+    refreshAssetsCallback,
+    showFarewell
+  }
+}

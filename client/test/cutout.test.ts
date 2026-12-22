@@ -1,22 +1,255 @@
-// Unit tests for client-side pure cutout utilities.
+// Unit tests for pure client-side paper cutout utilities (Track D).
 import { describe, expect, it } from 'vitest'
 
-import { computeTrimBounds } from '../src/scan/cutout.ts'
+import {
+  applyStickerBorder,
+  computeScaledDimensions,
+  computeTrimBounds,
+  eraseConnectedRegion,
+  interpolatePaperColor,
+  removePaperBackground,
+  runCutoutPipeline,
+  sampleCornerPaperColors,
+  STICKER_BORDER_COLOR_DEFAULT
+} from '../src/scan/cutout.ts'
+
+function createBuffer(w: number, h: number, r: number, g: number, b: number, a = 255) {
+  const rgba = new Uint8ClampedArray(w * h * 4)
+  for (let i = 0; i < w * h; i++) {
+    const offset = i * 4
+    rgba[offset] = r
+    rgba[offset + 1] = g
+    rgba[offset + 2] = b
+    rgba[offset + 3] = a
+  }
+  return rgba
+}
+
+function setPixel(
+  rgba: Uint8ClampedArray,
+  w: number,
+  x: number,
+  y: number,
+  r: number,
+  g: number,
+  b: number,
+  a = 255
+): void {
+  const offset = (y * w + x) * 4
+  rgba[offset] = r
+  rgba[offset + 1] = g
+  rgba[offset + 2] = b
+  rgba[offset + 3] = a
+}
+
+function getPixel(rgba: Uint8ClampedArray, w: number, x: number, y: number) {
+  const offset = (y * w + x) * 4
+  return {
+    a: rgba[offset + 3] ?? 0,
+    b: rgba[offset + 2] ?? 0,
+    g: rgba[offset + 1] ?? 0,
+    r: rgba[offset] ?? 0
+  }
+}
+
+describe('corner paper sampling and interpolation', () => {
+  it('interpolates a smooth shadow gradient across the four corners', () => {
+    const w = 10
+    const h = 10
+    const rgba = new Uint8ClampedArray(w * h * 4)
+    for (let y = 0; y < h; y++) {
+      for (let x = 0; x < w; x++) {
+        // Bright top-left (250) sloping to shadowed bottom-right (170).
+        const shade = Math.round(250 - (x / (w - 1)) * 40 - (y / (h - 1)) * 40)
+        setPixel(rgba, w, x, y, shade, shade - 2, shade - 6)
+      }
+    }
+
+    const corners = sampleCornerPaperColors(rgba, w, h, 2)
+    const center = interpolatePaperColor(corners, 4.5, 4.5, w, h)
+    expect(center.r).toBeGreaterThan(205)
+    expect(center.r).toBeLessThan(215)
+    expect(center.g).toBeLessThan(center.r)
+    expect(center.b).toBeLessThan(center.g)
+  })
+})
+
+describe('removePaperBackground', () => {
+  it('removes shadowed exterior paper while keeping an enclosed white interior intact', () => {
+    const w = 20
+    const h = 20
+    const rgba = new Uint8ClampedArray(w * h * 4)
+
+    // Strong lighting gradient: bright (250) at top-left to shaded (170) at bottom-right.
+    for (let y = 0; y < h; y++) {
+      for (let x = 0; x < w; x++) {
+        const shade = Math.round(250 - (x / (w - 1)) * 45 - (y / (h - 1)) * 35)
+        setPixel(rgba, w, x, y, shade, shade, shade)
+      }
+    }
+
+    // Draw a closed black rectangular outline from (5,5) to (14,14).
+    for (let x = 5; x <= 14; x++) {
+      setPixel(rgba, w, x, 5, 20, 20, 20)
+      setPixel(rgba, w, x, 14, 20, 20, 20)
+    }
+    for (let y = 5; y <= 14; y++) {
+      setPixel(rgba, w, 5, y, 20, 20, 20)
+      setPixel(rgba, w, 14, y, 20, 20, 20)
+    }
+
+    // Fill enclosed interior with pure white (e.g. ghost body or eyeball).
+    for (let y = 6; y <= 13; y++) {
+      for (let x = 6; x <= 13; x++) {
+        setPixel(rgba, w, x, y, 255, 255, 255)
+      }
+    }
+
+    const result = removePaperBackground(rgba, w, h, 35)
+
+    // Exterior corners (both bright and shadowed) are transparent.
+    expect(getPixel(result, w, 0, 0).a).toBe(0)
+    expect(getPixel(result, w, 19, 19).a).toBe(0)
+    expect(getPixel(result, w, 2, 17).a).toBe(0)
+    expect(getPixel(result, w, 17, 2).a).toBe(0)
+
+    // Outline and enclosed white center remain fully opaque.
+    expect(getPixel(result, w, 5, 5).a).toBe(255)
+    expect(getPixel(result, w, 14, 14).a).toBe(255)
+    expect(getPixel(result, w, 9, 9).a).toBe(255)
+    expect(getPixel(result, w, 10, 10).a).toBe(255)
+  })
+})
+
+describe('eraseConnectedRegion', () => {
+  it('punches out a trapped white gap without crossing a dark outline', () => {
+    const w = 12
+    const h = 12
+    const rgba = createBuffer(w, h, 250, 250, 250)
+
+    // Closed dark box from (3,3) to (8,8).
+    for (let i = 3; i <= 8; i++) {
+      setPixel(rgba, w, i, 3, 15, 15, 15)
+      setPixel(rgba, w, i, 8, 15, 15, 15)
+      setPixel(rgba, w, 3, i, 15, 15, 15)
+      setPixel(rgba, w, 8, i, 15, 15, 15)
+    }
+
+    const result = eraseConnectedRegion(rgba, w, h, 5, 5, 30)
+
+    // Inner trapped gap is now transparent.
+    expect(getPixel(result, w, 4, 4).a).toBe(0)
+    expect(getPixel(result, w, 5, 5).a).toBe(0)
+    expect(getPixel(result, w, 7, 7).a).toBe(0)
+
+    // Dark outline and exterior remain untouched.
+    expect(getPixel(result, w, 3, 5).a).toBe(255)
+    expect(getPixel(result, w, 1, 1).a).toBe(255)
+  })
+
+  it('safely ignores out-of-bounds or already-transparent start coordinates', () => {
+    const rgba = createBuffer(4, 4, 255, 255, 255)
+    setPixel(rgba, 4, 1, 1, 255, 255, 255, 0)
+
+    expect(eraseConnectedRegion(rgba, 4, 4, -1, 0, 30)).toEqual(rgba)
+    expect(eraseConnectedRegion(rgba, 4, 4, 1, 1, 30)).toEqual(rgba)
+  })
+})
+
+describe('applyStickerBorder', () => {
+  it('expands opaque pixels with a rounded off-white halo of the requested radius', () => {
+    const w = 11
+    const h = 11
+    const rgba = createBuffer(w, h, 0, 0, 0, 0)
+    setPixel(rgba, w, 5, 5, 200, 40, 30, 255)
+
+    const result = applyStickerBorder(rgba, w, h, 3)
+
+    // Original center pixel keeps its color.
+    expect(getPixel(result, w, 5, 5)).toEqual({ a: 255, b: 30, g: 40, r: 200 })
+
+    // Axial pixel at distance 3 receives the off-white sticker rim.
+    expect(getPixel(result, w, 8, 5)).toEqual({
+      a: 255,
+      b: STICKER_BORDER_COLOR_DEFAULT.b,
+      g: STICKER_BORDER_COLOR_DEFAULT.g,
+      r: STICKER_BORDER_COLOR_DEFAULT.r
+    })
+
+    // Diagonal corner (8, 8) has distance sqrt(18) > 3 so stays transparent.
+    expect(getPixel(result, w, 8, 8).a).toBe(0)
+  })
+
+  it('returns an unchanged copy when borderPx is 0', () => {
+    const rgba = createBuffer(5, 5, 0, 0, 0, 0)
+    setPixel(rgba, 5, 2, 2, 10, 20, 30, 255)
+    expect(applyStickerBorder(rgba, 5, 5, 0)).toEqual(rgba)
+  })
+})
+
+describe('runCutoutPipeline', () => {
+  it('removes background, applies inner tap-to-erase, then adds sticker rim', () => {
+    const w = 16
+    const h = 16
+    const rgba = createBuffer(w, h, 248, 248, 248)
+
+    for (let i = 4; i <= 11; i++) {
+      setPixel(rgba, w, i, 4, 20, 20, 20)
+      setPixel(rgba, w, i, 11, 20, 20, 20)
+      setPixel(rgba, w, 4, i, 20, 20, 20)
+      setPixel(rgba, w, 11, i, 20, 20, 20)
+    }
+
+    const result = runCutoutPipeline(rgba, w, h, { stickerBorderPx: 1, tolerance: 30 }, [
+      { tolerance: 30, x: 7, y: 7 }
+    ])
+
+    // Deep exterior and deep interior remain transparent.
+    expect(getPixel(result, w, 0, 0).a).toBe(0)
+    expect(getPixel(result, w, 7, 7).a).toBe(0)
+
+    // Both outer border (3, 7) and inner gap border (5, 7) get the sticker rim.
+    expect(getPixel(result, w, 3, 7).a).toBe(255)
+    expect(getPixel(result, w, 5, 7).a).toBe(255)
+    expect(getPixel(result, w, 3, 7).r).toBe(STICKER_BORDER_COLOR_DEFAULT.r)
+  })
+})
 
 describe('computeTrimBounds', () => {
   it('tightly trims transparent margins around opaque pixels', () => {
     const w = 4
     const h = 4
     const rgba = new Uint8ClampedArray(w * h * 4)
-    // Mark (1, 1) and (2, 2) opaque.
     rgba[(1 * w + 1) * 4 + 3] = 255
     rgba[(2 * w + 2) * 4 + 3] = 255
 
     expect(computeTrimBounds(rgba, w, h)).toEqual({ h: 2, w: 2, x: 1, y: 1 })
   })
 
+  it('expands bounds by paddingPx clamped to image dimensions', () => {
+    const w = 6
+    const h = 6
+    const rgba = new Uint8ClampedArray(w * h * 4)
+    setPixel(rgba, w, 1, 2, 10, 10, 10, 255)
+    setPixel(rgba, w, 4, 3, 10, 10, 10, 255)
+
+    expect(computeTrimBounds(rgba, w, h, 2)).toEqual({ h: 6, w: 6, x: 0, y: 0 })
+    expect(computeTrimBounds(rgba, w, h, 1)).toEqual({ h: 4, w: 6, x: 0, y: 1 })
+  })
+
   it('returns full bounds when image is completely transparent', () => {
     const rgba = new Uint8ClampedArray(3 * 3 * 4)
     expect(computeTrimBounds(rgba, 3, 3)).toEqual({ h: 3, w: 3, x: 0, y: 0 })
+  })
+})
+
+describe('computeScaledDimensions', () => {
+  it('downscales wide and tall images preserving aspect ratio', () => {
+    expect(computeScaledDimensions(1024, 512, 512)).toEqual({ h: 256, w: 512 })
+    expect(computeScaledDimensions(400, 1000, 512)).toEqual({ h: 512, w: 205 })
+  })
+
+  it('leaves images already within maxDimPx unchanged', () => {
+    expect(computeScaledDimensions(240, 180, 512)).toEqual({ h: 180, w: 240 })
   })
 })

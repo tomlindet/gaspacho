@@ -1,0 +1,274 @@
+// Tiny procedural Web Audio micro-synth (ZzFX-inspired, zero external files) for playful game SFX.
+
+export type SoundName =
+  | 'chaosBurst'
+  | 'coinClink'
+  | 'enemyHit'
+  | 'enemyPop'
+  | 'eventFanfare'
+  | 'foodCrunch'
+  | 'powerUp'
+  | 'sessionEnd'
+  | 'sillyHonk'
+  | 'stepHop'
+  | 'timerWarn'
+  | 'weaponSwing'
+
+type ToneSpec = {
+  volume: number
+  freqStart: number
+  freqEnd: number
+  durationSec: number
+  wave: OscillatorType
+  delaySec?: number
+  wobbleHz?: number
+  wobbleDepth?: number
+  noiseMix?: number
+}
+
+const MASTER_GAIN = 0.24
+const STEP_MIN_GAP_MS = 160
+
+let audioCtx: AudioContext | null = null
+let noiseBuffer: AudioBuffer | null = null
+let muted = false
+let lastStepMs = 0
+
+export function unlockAudio(): void {
+  if (typeof window === 'undefined') return
+  if (!audioCtx) {
+    const AudioCtor = window.AudioContext
+    if (typeof AudioCtor !== 'function') return
+    audioCtx = new AudioCtor()
+    noiseBuffer = createNoiseBuffer(audioCtx)
+  }
+  if (audioCtx.state === 'suspended') {
+    void audioCtx.resume().catch(() => {
+      // Ignore autoplay rejections until next user gesture.
+    })
+  }
+}
+
+export function isMuted(): boolean {
+  return muted
+}
+
+export function setMuted(value: boolean): void {
+  muted = value
+}
+
+export function toggleMuted(): boolean {
+  muted = !muted
+  if (!muted) unlockAudio()
+  return muted
+}
+
+export function playSound(name: SoundName): void {
+  if (muted || audioCtx?.state !== 'running') return
+  if (name === 'stepHop') {
+    const nowMs = performance.now()
+    if (nowMs - lastStepMs < STEP_MIN_GAP_MS) return
+    lastStepMs = nowMs
+  }
+  const specs = SOUND_RECIPES[name]
+  const baseTime = audioCtx.currentTime
+  for (const spec of specs) {
+    triggerTone(audioCtx, spec, baseTime + (spec.delaySec ?? 0))
+  }
+}
+
+function triggerTone(ctx: AudioContext, spec: ToneSpec, startTime: number): void {
+  const endTime = startTime + Math.max(0.02, spec.durationSec)
+  const gainNode = ctx.createGain()
+  const peak = Math.max(0.001, spec.volume * MASTER_GAIN)
+  gainNode.gain.setValueAtTime(0.0001, startTime)
+  gainNode.gain.linearRampToValueAtTime(peak, startTime + 0.008)
+  gainNode.gain.exponentialRampToValueAtTime(0.0001, endTime)
+  gainNode.connect(ctx.destination)
+
+  if ((spec.noiseMix ?? 0) > 0 && noiseBuffer) {
+    const noise = ctx.createBufferSource()
+    noise.buffer = noiseBuffer
+    const filter = ctx.createBiquadFilter()
+    filter.type = 'bandpass'
+    filter.frequency.setValueAtTime(spec.freqStart, startTime)
+    filter.frequency.exponentialRampToValueAtTime(Math.max(80, spec.freqEnd), endTime)
+    filter.Q.value = 1.4
+    const noiseGain = ctx.createGain()
+    noiseGain.gain.value = spec.noiseMix ?? 0.5
+    noise.connect(filter)
+    filter.connect(noiseGain)
+    noiseGain.connect(gainNode)
+    noise.start(startTime)
+    noise.stop(endTime + 0.02)
+  }
+
+  const osc = ctx.createOscillator()
+  osc.type = spec.wave
+  osc.frequency.setValueAtTime(Math.max(30, spec.freqStart), startTime)
+  osc.frequency.exponentialRampToValueAtTime(Math.max(30, spec.freqEnd), endTime)
+
+  if (spec.wobbleHz && spec.wobbleDepth) {
+    const lfo = ctx.createOscillator()
+    const lfoGain = ctx.createGain()
+    lfo.frequency.value = spec.wobbleHz
+    lfoGain.gain.value = spec.wobbleDepth
+    lfo.connect(lfoGain)
+    lfoGain.connect(osc.frequency)
+    lfo.start(startTime)
+    lfo.stop(endTime + 0.02)
+  }
+
+  osc.connect(gainNode)
+  osc.start(startTime)
+  osc.stop(endTime + 0.02)
+}
+
+function createNoiseBuffer(ctx: AudioContext): AudioBuffer {
+  const sampleCount = Math.floor(ctx.sampleRate * 0.4)
+  const buffer = ctx.createBuffer(1, sampleCount, ctx.sampleRate)
+  const data = buffer.getChannelData(0)
+  for (let i = 0; i < sampleCount; i++) {
+    data[i] = Math.random() * 2 - 1
+  }
+  return buffer
+}
+
+const SOUND_RECIPES: Record<SoundName, readonly ToneSpec[]> = {
+  chaosBurst: [
+    {
+      durationSec: 0.34,
+      freqEnd: 52,
+      freqStart: 145,
+      noiseMix: 0.45,
+      volume: 0.72,
+      wave: 'sawtooth',
+      wobbleDepth: 48,
+      wobbleHz: 26
+    },
+    {
+      delaySec: 0.14,
+      durationSec: 0.24,
+      freqEnd: 540,
+      freqStart: 180,
+      volume: 0.5,
+      wave: 'sine',
+      wobbleDepth: 65,
+      wobbleHz: 18
+    }
+  ],
+  coinClink: [
+    { durationSec: 0.11, freqEnd: 1050, freqStart: 980, volume: 0.65, wave: 'triangle' },
+    {
+      delaySec: 0.07,
+      durationSec: 0.28,
+      freqEnd: 1580,
+      freqStart: 1480,
+      volume: 0.72,
+      wave: 'sine'
+    }
+  ],
+  enemyHit: [
+    { durationSec: 0.13, freqEnd: 110, freqStart: 290, noiseMix: 0.2, volume: 0.7, wave: 'square' }
+  ],
+  enemyPop: [
+    { durationSec: 0.1, freqEnd: 680, freqStart: 240, volume: 0.55, wave: 'sine' },
+    {
+      delaySec: 0.06,
+      durationSec: 0.18,
+      freqEnd: 920,
+      freqStart: 420,
+      volume: 0.45,
+      wave: 'triangle'
+    }
+  ],
+  eventFanfare: [
+    { durationSec: 0.12, freqEnd: 523, freqStart: 523, volume: 0.55, wave: 'triangle' },
+    {
+      delaySec: 0.1,
+      durationSec: 0.12,
+      freqEnd: 659,
+      freqStart: 659,
+      volume: 0.55,
+      wave: 'triangle'
+    },
+    { delaySec: 0.2, durationSec: 0.26, freqEnd: 784, freqStart: 784, volume: 0.65, wave: 'sine' }
+  ],
+  foodCrunch: [
+    {
+      durationSec: 0.08,
+      freqEnd: 700,
+      freqStart: 1800,
+      noiseMix: 0.85,
+      volume: 0.55,
+      wave: 'triangle'
+    },
+    {
+      delaySec: 0.09,
+      durationSec: 0.1,
+      freqEnd: 520,
+      freqStart: 1400,
+      noiseMix: 0.85,
+      volume: 0.5,
+      wave: 'triangle'
+    }
+  ],
+  powerUp: [
+    { durationSec: 0.1, freqEnd: 460, freqStart: 392, volume: 0.5, wave: 'triangle' },
+    {
+      delaySec: 0.08,
+      durationSec: 0.11,
+      freqEnd: 587,
+      freqStart: 523,
+      volume: 0.52,
+      wave: 'triangle'
+    },
+    { delaySec: 0.16, durationSec: 0.22, freqEnd: 880, freqStart: 659, volume: 0.6, wave: 'sine' }
+  ],
+  sessionEnd: [
+    { durationSec: 0.24, freqEnd: 523, freqStart: 523, volume: 0.48, wave: 'sine' },
+    { delaySec: 0.2, durationSec: 0.24, freqEnd: 440, freqStart: 440, volume: 0.48, wave: 'sine' },
+    {
+      delaySec: 0.4,
+      durationSec: 0.55,
+      freqEnd: 349,
+      freqStart: 392,
+      volume: 0.52,
+      wave: 'triangle'
+    }
+  ],
+  sillyHonk: [
+    {
+      durationSec: 0.18,
+      freqEnd: 360,
+      freqStart: 440,
+      volume: 0.58,
+      wave: 'sawtooth',
+      wobbleDepth: 32,
+      wobbleHz: 22
+    },
+    {
+      delaySec: 0.12,
+      durationSec: 0.14,
+      freqEnd: 620,
+      freqStart: 490,
+      volume: 0.48,
+      wave: 'triangle'
+    }
+  ],
+  stepHop: [{ durationSec: 0.055, freqEnd: 140, freqStart: 220, volume: 0.16, wave: 'sine' }],
+  timerWarn: [
+    { durationSec: 0.18, freqEnd: 587, freqStart: 587, volume: 0.32, wave: 'sine' },
+    { delaySec: 0.16, durationSec: 0.24, freqEnd: 440, freqStart: 440, volume: 0.32, wave: 'sine' }
+  ],
+  weaponSwing: [
+    {
+      durationSec: 0.14,
+      freqEnd: 160,
+      freqStart: 680,
+      noiseMix: 0.55,
+      volume: 0.55,
+      wave: 'triangle'
+    }
+  ]
+}
