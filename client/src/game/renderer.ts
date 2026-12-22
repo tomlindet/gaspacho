@@ -1261,22 +1261,54 @@ function drawCrystalCaveExterior(
     )
   }
 
-  if (!cave.crystalCollected) {
-    const badgeY = cave.y - h * 0.92 - 14 + Math.sin(elapsedSec * 4.5) * 7
-    ctx.save()
-    ctx.fillStyle = '#fffdf7'
-    ctx.strokeStyle = INK_HEX
-    ctx.lineWidth = 3.5
-    ctx.beginPath()
-    ctx.arc(cave.x, badgeY, 21, 0, Math.PI * 2)
-    ctx.fill()
-    ctx.stroke()
-    ctx.font = '22px system-ui, sans-serif'
-    ctx.textAlign = 'center'
-    ctx.textBaseline = 'middle'
-    ctx.fillText('💎', cave.x, badgeY + 1)
-    ctx.restore()
+  // Animated chunky golden arrows pointing directly into the cave doorway.
+  const entryX = cave.x
+  const entryY = cave.y + 6
+  const arrowSpecs: readonly { dx: number; dy: number; phase: number }[] = [
+    { dx: 0, dy: 64, phase: 0 },
+    { dx: -78, dy: 42, phase: 0.7 },
+    { dx: 78, dy: 42, phase: 1.4 }
+  ]
+  for (const spec of arrowSpecs) {
+    const angle = Math.atan2(-spec.dy, -spec.dx)
+    const nudge = Math.sin(elapsedSec * 5.5 + spec.phase) * 7
+    const ax = entryX + spec.dx + Math.cos(angle) * nudge
+    const ay = entryY + spec.dy + Math.sin(angle) * nudge
+    drawCaveEntryArrow(ctx, ax, ay, angle)
   }
+}
+
+function drawCaveEntryArrow(
+  ctx: CanvasRenderingContext2D,
+  x: number,
+  y: number,
+  angleRad: number
+): void {
+  ctx.save()
+  ctx.translate(x, y)
+  ctx.rotate(angleRad)
+
+  // Paper-cut white halo so the arrow pops cleanly on any floor color.
+  ctx.strokeStyle = 'rgba(255, 253, 247, 0.92)'
+  ctx.lineWidth = 8
+  ctx.lineJoin = 'round'
+  ctx.beginPath()
+  ctx.moveTo(18, 0)
+  ctx.lineTo(0, -13)
+  ctx.lineTo(0, -6)
+  ctx.lineTo(-16, -6)
+  ctx.lineTo(-16, 6)
+  ctx.lineTo(0, 6)
+  ctx.lineTo(0, 13)
+  ctx.closePath()
+  ctx.stroke()
+
+  ctx.fillStyle = '#f5c423'
+  ctx.strokeStyle = INK_HEX
+  ctx.lineWidth = 3
+  ctx.fill()
+  ctx.stroke()
+  ctx.restore()
 }
 
 function drawCrystalCaveInterior(
