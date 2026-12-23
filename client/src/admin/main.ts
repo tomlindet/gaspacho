@@ -203,6 +203,9 @@ async function startAdminApp(root: HTMLElement): Promise<void> {
     const scanLink = el('a', 'admin-link-btn admin-btn-primary', FR.admin.openScanner)
     scanLink.href = '/scan/'
 
+    const statsLink = el('a', 'admin-link-btn', FR.admin.openStats)
+    statsLink.href = '/admin/stats/'
+
     const refreshBtn = el('button', 'admin-btn', FR.admin.refresh)
     refreshBtn.type = 'button'
     refreshBtn.addEventListener('click', () => {
@@ -226,7 +229,7 @@ async function startAdminApp(root: HTMLElement): Promise<void> {
       })()
     })
 
-    nav.append(arcadeLink, scanLink, refreshBtn, logoutBtn)
+    nav.append(arcadeLink, scanLink, statsLink, refreshBtn, logoutBtn)
     topbar.append(brand, nav)
 
     clearAndAppend(root, topbar, bannerHost, playersHost, storyHost, assetsHost)

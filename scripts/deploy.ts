@@ -34,6 +34,7 @@ const REQUIRED_ASSET_FILES = [
   'index.html',
   'scan/index.html',
   'admin/index.html',
+  'admin/stats/index.html',
   'splash/index.html',
   'favicon.svg'
 ] as const

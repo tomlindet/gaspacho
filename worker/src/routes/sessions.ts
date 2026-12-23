@@ -1,5 +1,10 @@
-// Server-enforced arcade coin spending and active session resume/query endpoints.
-import { type ActiveSession, startSessionInputSchema } from '@gaspacho/shared'
+// Server-enforced arcade coin spending, active session resume/query, and stats reporting endpoints.
+import {
+  type ActiveSession,
+  SESSION_STATS_GRACE_MS,
+  sessionStatsDeltaSchema,
+  startSessionInputSchema
+} from '@gaspacho/shared'
 import { and, desc, eq, gt, isNull } from 'drizzle-orm'
 import { Hono } from 'hono'
 
@@ -92,8 +97,7 @@ sessionRoutes.post('/start', async (c) => {
           playerId: createdRow.player_id,
           worldSeed: createdRow.world_seed,
           startsAt: createdRow.starts_at,
-          endsAt: createdRow.ends_at,
-          endedAt: null
+          endsAt: createdRow.ends_at
         },
         updatedCoinsRow.coins,
         nowMs,
@@ -137,6 +141,82 @@ sessionRoutes.get('/current', async (c) => {
   return c.json({ session: toActiveSession(activeSession, player.coins, nowMs, true) })
 })
 
+sessionRoutes.post('/:id/stats', async (c) => {
+  const sessionId = c.req.param('id').trim()
+  if (sessionId.length === 0) {
+    return c.json({ error: 'Invalid session id', code: 'INVALID_ID' }, 400)
+  }
+
+  const body: unknown = await c.req.json().catch(() => null)
+  const parsed = sessionStatsDeltaSchema.safeParse(body)
+  if (!parsed.success) {
+    return c.json({ error: 'Invalid session stats payload', code: 'INVALID_INPUT' }, 400)
+  }
+
+  const db = createDb(c.env.DB)
+  const data = parsed.data
+  const [session] = await db
+    .select()
+    .from(sessions)
+    .where(and(eq(sessions.id, sessionId), eq(sessions.playerId, data.playerId)))
+    .limit(1)
+
+  if (!session) {
+    return c.json({ error: 'Session not found', code: 'NOT_FOUND' }, 404)
+  }
+
+  const nowMs = Date.now()
+  if (nowMs > session.endsAt + SESSION_STATS_GRACE_MS) {
+    return c.json({ error: 'Session stats window closed', code: 'SESSION_EXPIRED' }, 409)
+  }
+
+  const maxPlayTimeMs = Math.max(0, session.endsAt - session.startsAt) + SESSION_STATS_GRACE_MS
+  const endedAtValue = data.ended ? nowMs : null
+
+  await c.env.DB.prepare(
+    `UPDATE sessions
+     SET play_time_ms = MIN(?, play_time_ms + ?),
+         geode_time_ms = MIN(MIN(?, play_time_ms + ?), geode_time_ms + ?),
+         enemies_killed = enemies_killed + ?,
+         boss_killed = boss_killed + ?,
+         food_eaten = food_eaten + ?,
+         random_events_seen = random_events_seen + ?,
+         weather_events_seen = weather_events_seen + ?,
+         boons_collected = boons_collected + ?,
+         crystals_collected = crystals_collected + ?,
+         weapons_picked = weapons_picked + ?,
+         mounts_ridden = mounts_ridden + ?,
+         chaos_triggered = chaos_triggered + ?,
+         hero_name = COALESCE(?, hero_name),
+         ended_at = COALESCE(ended_at, ?)
+     WHERE id = ? AND player_id = ?`
+  )
+    .bind(
+      maxPlayTimeMs,
+      data.playTimeMsDelta,
+      maxPlayTimeMs,
+      data.playTimeMsDelta,
+      data.geodeTimeMsDelta,
+      data.enemiesKilledDelta,
+      data.bossKilledDelta,
+      data.foodEatenDelta,
+      data.randomEventsSeenDelta,
+      data.weatherEventsSeenDelta,
+      data.boonsCollectedDelta,
+      data.crystalsCollectedDelta,
+      data.weaponsPickedDelta,
+      data.mountsRiddenDelta,
+      data.chaosTriggeredDelta,
+      data.heroName ?? null,
+      endedAtValue,
+      sessionId,
+      data.playerId
+    )
+    .run()
+
+  return c.json({ ok: true })
+})
+
 async function findActivePlayer(
   db: AppDb,
   playerId: string
@@ -166,7 +246,7 @@ async function findActiveSession(
 }
 
 function toActiveSession(
-  row: typeof sessions.$inferSelect,
+  row: Pick<typeof sessions.$inferSelect, 'endsAt' | 'id' | 'playerId' | 'startsAt' | 'worldSeed'>,
   coinsRemaining: number,
   nowMs: number,
   resumed: boolean

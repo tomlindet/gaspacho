@@ -337,6 +337,20 @@ export type InputState = {
   chaosQueued: boolean
 }
 
+export type SimulationStats = {
+  playTimeSec: number
+  geodeTimeSec: number
+  enemiesKilled: number
+  bossKilled: number
+  foodEaten: number
+  randomEventsSeen: number
+  weatherEventsSeen: number
+  boonsCollected: number
+  crystalsCollected: number
+  weaponsPicked: number
+  mountsRidden: number
+}
+
 export type GameSimulation = {
   worldSeed: number
   catalog: AssetCatalog
@@ -357,6 +371,7 @@ export type GameSimulation = {
   weather: WeatherState
   fx: FxParticle[]
   chaos: ChaosState
+  stats: SimulationStats
   cameraX: number
   cameraY: number
   shakeIntensity: number
@@ -485,6 +500,19 @@ export function createGameSimulation(options: {
     },
     projectiles: [],
     shakeIntensity: 0,
+    stats: {
+      boonsCollected: 0,
+      bossKilled: 0,
+      crystalsCollected: 0,
+      enemiesKilled: 0,
+      foodEaten: 0,
+      geodeTimeSec: 0,
+      mountsRidden: 0,
+      playTimeSec: 0,
+      randomEventsSeen: 0,
+      weaponsPicked: 0,
+      weatherEventsSeen: 0
+    },
     story: {
       caveTransitionCooldownSec: 0,
       crystalCave: {
@@ -579,6 +607,10 @@ export function stepSimulation(sim: GameSimulation, input: InputState, rawDtSec:
   }
 
   const p = sim.player
+  sim.stats.playTimeSec += dt
+  if (sim.story.location === 'cave') {
+    sim.stats.geodeTimeSec += dt
+  }
 
   if (input.chaosQueued) {
     input.chaosQueued = false
@@ -1130,6 +1162,7 @@ function updateStoryElements(sim: GameSimulation, dt: number): void {
     if (!cave.crystalCollected && Math.hypot(p.x - CAVE_CRYSTAL_X, p.y - CAVE_CRYSTAL_Y) < 62) {
       cave.crystalCollected = true
       p.hasCrystal = true
+      sim.stats.crystalsCollected += 1
       p.hopHeight = 32
       playSound('magicChime')
       playSound('eventFanfare')
@@ -1218,6 +1251,7 @@ function updateStoryElements(sim: GameSimulation, dt: number): void {
   ) {
     story.fairy.boonGranted = true
     p.hasFairyBoon = true
+    sim.stats.boonsCollected += 1
     p.hopHeight = 30
     playSound('magicChime')
     spawnConfettiBurst(sim, story.fairy.x, story.fairy.y - 36, 30)
@@ -1239,6 +1273,7 @@ function updateStoryElements(sim: GameSimulation, dt: number): void {
   ) {
     story.magician.boonGranted = true
     p.hasMagicianBoon = true
+    sim.stats.boonsCollected += 1
     p.hopHeight = 30
     playSound('magicChime')
     spawnConfettiBurst(sim, story.magician.x, story.magician.y - 36, 30)
@@ -1354,12 +1389,14 @@ function defeatEnemy(sim: GameSimulation, index: number): void {
   if (!enemy) return
   sim.enemies.splice(index, 1)
   sim.clearedSpawnIds.add(enemy.spawnId)
+  sim.stats.enemiesKilled += 1
   playSound('enemyPop')
 
   if (enemy.isGigaBoss) {
     sim.story.pedestal.bossActive = false
     sim.story.pedestal.bossDefeated = true
     sim.player.hasBossCrown = true
+    sim.stats.bossKilled += 1
     sim.player.hopHeight = 34
     sim.shakeIntensity = Math.max(sim.shakeIntensity, 14)
     playSound('eventFanfare')
@@ -1576,6 +1613,7 @@ function updateMounts(sim: GameSimulation, input: InputState, dt: number): void 
           scale: nearby.scale,
           variantIndex: nearby.variantIndex
         }
+        sim.stats.mountsRidden += 1
         p.hopHeight = Math.max(p.hopHeight, 26)
         playSound('powerUp')
         spawnFxRing(sim, p.x, p.y - 24, '#f5c423', 56)
@@ -1669,6 +1707,7 @@ function equipWeapon(sim: GameSimulation, index: number): void {
     reachPx: ground.reachPx,
     variantIndex: ground.variantIndex
   }
+  sim.stats.weaponsPicked += 1
   sim.player.hopHeight = Math.max(sim.player.hopHeight, 16)
   playSound('powerUp')
   spawnFxRing(sim, sim.player.x, sim.player.y - 20, '#ffd43b', 46)
@@ -1690,6 +1729,7 @@ function updateFoods(sim: GameSimulation, dt: number): void {
     if (dist < 44) {
       sim.foods.splice(i, 1)
       sim.clearedSpawnIds.add(food.spawnId)
+      sim.stats.foodEaten += 1
       p.foodEffect = food.effect
       p.foodEffectDurationSec = FOOD_EFFECT_DURATION_SEC
       p.foodEffectTimerSec = FOOD_EFFECT_DURATION_SEC
@@ -1812,6 +1852,7 @@ function updateEvents(sim: GameSimulation, dt: number): void {
 }
 
 function triggerSandboxEvent(sim: GameSimulation, kind: SandboxEventKind, rng: () => number): void {
+  sim.stats.randomEventsSeen += 1
   playSound('eventFanfare')
   const icon: IconName =
     kind === 'foodRain'
@@ -1988,6 +2029,7 @@ function updateWeather(sim: GameSimulation, dt: number): void {
   weather.remainingSec = WEATHER_DURATION_SEC
   weather.totalSec = WEATHER_DURATION_SEC
   weather.triggeredCount += 1
+  sim.stats.weatherEventsSeen += 1
   weather.usedKinds.push(chosen)
   weather.particles = createWeatherParticles(chosen, sim.cameraX, sim.cameraY, rng)
 

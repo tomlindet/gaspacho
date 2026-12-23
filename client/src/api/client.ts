@@ -13,6 +13,7 @@ import {
   type Player,
   playerSchema,
   type Result,
+  type SessionStatsDelta,
   type SourcePhoto,
   sourcePhotoSchema,
   type SourcePhotoUpdateInput,
@@ -67,6 +68,23 @@ export function fetchCurrentSession(
   return requestJson(
     `/api/sessions/current?${params.toString()}`,
     z.object({ session: activeSessionSchema.nullable() })
+  )
+}
+
+export function reportSessionStats(
+  sessionId: string,
+  delta: SessionStatsDelta,
+  options?: { keepalive?: boolean }
+): Promise<Result<{ ok: boolean }, string>> {
+  return requestJson(
+    `/api/sessions/${encodeURIComponent(sessionId)}/stats`,
+    z.object({ ok: z.boolean() }),
+    {
+      body: JSON.stringify(delta),
+      headers: { 'content-type': 'application/json' },
+      keepalive: options?.keepalive ?? false,
+      method: 'POST'
+    }
   )
 }
 

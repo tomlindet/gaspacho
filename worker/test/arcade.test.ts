@@ -1,5 +1,5 @@
 // Integration tests for admin auth cookie gate, players, coin ledger, and arcade sessions.
-import { activeSessionSchema, playerSchema } from '@gaspacho/shared'
+import { activeSessionSchema, adminStatsResponseSchema, playerSchema } from '@gaspacho/shared'
 import { readdirSync, readFileSync } from 'node:fs'
 import { resolve } from 'node:path'
 import { DatabaseSync, type SQLInputValue } from 'node:sqlite'
@@ -706,6 +706,200 @@ describe('Track B: admin auth, players, coins, and arcade sessions', () => {
       )
       expect(archivedCurrent.status).toBe(200)
       await expect(archivedCurrent.json()).resolves.toEqual({ session: null })
+    })
+  })
+
+  describe('session stats and admin stats endpoint', () => {
+    it('rejects unauthenticated access to /api/admin/stats', async () => {
+      const res = await app.request('/api/admin/stats', {}, env)
+      expect(res.status).toBe(401)
+    })
+
+    it('accumulates per-session stats and returns per-game, aggregated, and coin history data', async () => {
+      const { cookie } = await loginAsAdmin(env)
+
+      const createRes = await app.request(
+        '/api/admin/players',
+        {
+          method: 'POST',
+          headers: { 'content-type': 'application/json', cookie },
+          body: JSON.stringify({ name: 'Gaspard', coins: 2, sessionMinutes: 10 })
+        },
+        env
+      )
+      const player = playerSchema.parse((await createRes.json<{ player: unknown }>()).player)
+
+      await app.request(
+        `/api/admin/players/${player.id}/coins`,
+        {
+          method: 'POST',
+          headers: { 'content-type': 'application/json', cookie },
+          body: JSON.stringify({ delta: 3, note: 'Rangement chambre' })
+        },
+        env
+      )
+
+      const startRes = await app.request(
+        '/api/sessions/start',
+        {
+          method: 'POST',
+          headers: { 'content-type': 'application/json' },
+          body: JSON.stringify({ playerId: player.id })
+        },
+        env
+      )
+      expect(startRes.status).toBe(201)
+      const session = activeSessionSchema.parse(await startRes.json())
+
+      const flush1 = await app.request(
+        `/api/sessions/${session.sessionId}/stats`,
+        {
+          method: 'POST',
+          headers: { 'content-type': 'application/json' },
+          body: JSON.stringify({
+            boonsCollectedDelta: 1,
+            chaosTriggeredDelta: 2,
+            crystalsCollectedDelta: 0,
+            enemiesKilledDelta: 4,
+            foodEatenDelta: 2,
+            geodeTimeMsDelta: 5_000,
+            heroName: 'Patate',
+            mountsRiddenDelta: 1,
+            playTimeMsDelta: 20_000,
+            playerId: player.id,
+            randomEventsSeenDelta: 1,
+            weaponsPickedDelta: 2,
+            weatherEventsSeenDelta: 1
+          })
+        },
+        env
+      )
+      expect(flush1.status).toBe(200)
+
+      const flush2 = await app.request(
+        `/api/sessions/${session.sessionId}/stats`,
+        {
+          method: 'POST',
+          headers: { 'content-type': 'application/json' },
+          body: JSON.stringify({
+            boonsCollectedDelta: 1,
+            bossKilledDelta: 1,
+            chaosTriggeredDelta: 1,
+            crystalsCollectedDelta: 1,
+            ended: true,
+            enemiesKilledDelta: 3,
+            foodEatenDelta: 1,
+            geodeTimeMsDelta: 12_000,
+            playTimeMsDelta: 25_000,
+            playerId: player.id,
+            randomEventsSeenDelta: 1,
+            weaponsPickedDelta: 1,
+            weatherEventsSeenDelta: 0
+          })
+        },
+        env
+      )
+      expect(flush2.status).toBe(200)
+
+      const statsRes = await app.request('/api/admin/stats', { headers: { cookie } }, env)
+      expect(statsRes.status).toBe(200)
+      const stats = adminStatsResponseSchema.parse(await statsRes.json())
+
+      const playerAgg = stats.players.find((entry) => entry.player.id === player.id)
+      expect(playerAgg).toBeDefined()
+      expect(playerAgg?.gamesPlayed).toBe(1)
+      expect(playerAgg?.playTimeMs).toBe(45_000)
+      expect(playerAgg?.geodeTimeMs).toBe(17_000)
+      expect(playerAgg?.enemiesKilled).toBe(7)
+      expect(playerAgg?.bossKilled).toBe(1)
+      expect(playerAgg?.foodEaten).toBe(3)
+      expect(playerAgg?.randomEventsSeen).toBe(2)
+      expect(playerAgg?.weatherEventsSeen).toBe(1)
+      expect(playerAgg?.boonsCollected).toBe(2)
+      expect(playerAgg?.crystalsCollected).toBe(1)
+      expect(playerAgg?.weaponsPicked).toBe(3)
+      expect(playerAgg?.mountsRidden).toBe(1)
+      expect(playerAgg?.chaosTriggered).toBe(3)
+      expect(playerAgg?.coinsGiven).toBe(5)
+      expect(playerAgg?.coinsSpent).toBe(1)
+
+      expect(stats.sessions).toHaveLength(1)
+      expect(stats.sessions[0]?.heroName).toBe('Patate')
+      expect(stats.sessions[0]?.endedAt).not.toBeNull()
+      expect(stats.sessions[0]?.enemiesKilled).toBe(7)
+
+      expect(stats.coinEvents).toHaveLength(3)
+      expect(stats.coinEvents.map((e) => e.delta).sort((a, b) => a - b)).toEqual([-1, 2, 3])
+    })
+
+    it('rejects invalid stats deltas, wrong playerId, and expired sessions', async () => {
+      const { cookie } = await loginAsAdmin(env)
+      const createRes = await app.request(
+        '/api/admin/players',
+        {
+          method: 'POST',
+          headers: { 'content-type': 'application/json', cookie },
+          body: JSON.stringify({ name: 'Lina', coins: 1, sessionMinutes: 3 })
+        },
+        env
+      )
+      const player = playerSchema.parse((await createRes.json<{ player: unknown }>()).player)
+
+      const startRes = await app.request(
+        '/api/sessions/start',
+        {
+          method: 'POST',
+          headers: { 'content-type': 'application/json' },
+          body: JSON.stringify({ playerId: player.id })
+        },
+        env
+      )
+      const session = activeSessionSchema.parse(await startRes.json())
+
+      const geodeExceedsPlay = await app.request(
+        `/api/sessions/${session.sessionId}/stats`,
+        {
+          method: 'POST',
+          headers: { 'content-type': 'application/json' },
+          body: JSON.stringify({
+            geodeTimeMsDelta: 10_000,
+            playTimeMsDelta: 5_000,
+            playerId: player.id
+          })
+        },
+        env
+      )
+      expect(geodeExceedsPlay.status).toBe(400)
+
+      const wrongPlayer = await app.request(
+        `/api/sessions/${session.sessionId}/stats`,
+        {
+          method: 'POST',
+          headers: { 'content-type': 'application/json' },
+          body: JSON.stringify({
+            enemiesKilledDelta: 1,
+            playerId: 'someone-else'
+          })
+        },
+        env
+      )
+      expect(wrongPlayer.status).toBe(404)
+
+      // Advance time past session end + 5 min grace window.
+      vi.setSystemTime(new Date(session.endsAt + 6 * 60_000))
+      const tooLate = await app.request(
+        `/api/sessions/${session.sessionId}/stats`,
+        {
+          method: 'POST',
+          headers: { 'content-type': 'application/json' },
+          body: JSON.stringify({
+            enemiesKilledDelta: 1,
+            playerId: player.id
+          })
+        },
+        env
+      )
+      expect(tooLate.status).toBe(409)
     })
   })
 })

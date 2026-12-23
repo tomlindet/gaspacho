@@ -10,6 +10,8 @@ import {
   SESSION_MINUTES_DEFAULT,
   SESSION_MINUTES_MAX,
   SESSION_MINUTES_MIN,
+  SESSION_STATS_COUNT_DELTA_MAX,
+  SESSION_STATS_TIME_DELTA_MS_MAX,
   SOURCE_PHOTO_DIM_PX_MAX,
   SPRITE_DIM_PX_MAX,
   STORY_ROLES,
@@ -162,3 +164,94 @@ export const sourcePhotoUpdateInputSchema = z.object({
 })
 
 export type SourcePhotoUpdateInput = z.infer<typeof sourcePhotoUpdateInputSchema>
+
+export const sessionStatsDeltaSchema = z
+  .object({
+    playerId: z.string().min(1),
+    playTimeMsDelta: z.number().int().min(0).max(SESSION_STATS_TIME_DELTA_MS_MAX).default(0),
+    geodeTimeMsDelta: z.number().int().min(0).max(SESSION_STATS_TIME_DELTA_MS_MAX).default(0),
+    enemiesKilledDelta: z.number().int().min(0).max(SESSION_STATS_COUNT_DELTA_MAX).default(0),
+    bossKilledDelta: z.number().int().min(0).max(10).default(0),
+    foodEatenDelta: z.number().int().min(0).max(SESSION_STATS_COUNT_DELTA_MAX).default(0),
+    randomEventsSeenDelta: z.number().int().min(0).max(50).default(0),
+    weatherEventsSeenDelta: z.number().int().min(0).max(50).default(0),
+    boonsCollectedDelta: z.number().int().min(0).max(10).default(0),
+    crystalsCollectedDelta: z.number().int().min(0).max(10).default(0),
+    weaponsPickedDelta: z.number().int().min(0).max(SESSION_STATS_COUNT_DELTA_MAX).default(0),
+    mountsRiddenDelta: z.number().int().min(0).max(SESSION_STATS_COUNT_DELTA_MAX).default(0),
+    chaosTriggeredDelta: z.number().int().min(0).max(SESSION_STATS_COUNT_DELTA_MAX).default(0),
+    heroName: z.string().trim().min(1).max(60).optional(),
+    ended: z.boolean().optional()
+  })
+  .refine((data) => data.geodeTimeMsDelta <= data.playTimeMsDelta, {
+    error: 'geodeTimeMsDelta cannot exceed playTimeMsDelta'
+  })
+
+export type SessionStatsDelta = z.infer<typeof sessionStatsDeltaSchema>
+
+export const sessionStatsSchema = z.object({
+  sessionId: z.string().min(1),
+  playerId: z.string().min(1),
+  playerName: z.string().min(1),
+  worldSeed: z.number().int(),
+  startsAt: z.number().int(),
+  endsAt: z.number().int(),
+  endedAt: z.number().int().nullable(),
+  heroName: z.string().nullable(),
+  playTimeMs: z.number().int().min(0),
+  geodeTimeMs: z.number().int().min(0),
+  enemiesKilled: z.number().int().min(0),
+  bossKilled: z.number().int().min(0),
+  foodEaten: z.number().int().min(0),
+  randomEventsSeen: z.number().int().min(0),
+  weatherEventsSeen: z.number().int().min(0),
+  boonsCollected: z.number().int().min(0),
+  crystalsCollected: z.number().int().min(0),
+  weaponsPicked: z.number().int().min(0),
+  mountsRidden: z.number().int().min(0),
+  chaosTriggered: z.number().int().min(0)
+})
+
+export type SessionStats = z.infer<typeof sessionStatsSchema>
+
+export const playerAggregatedStatsSchema = z.object({
+  player: playerSchema,
+  slotNumber: z.number().int().min(1).nullable(),
+  gamesPlayed: z.number().int().min(0),
+  playTimeMs: z.number().int().min(0),
+  geodeTimeMs: z.number().int().min(0),
+  enemiesKilled: z.number().int().min(0),
+  bossKilled: z.number().int().min(0),
+  foodEaten: z.number().int().min(0),
+  randomEventsSeen: z.number().int().min(0),
+  weatherEventsSeen: z.number().int().min(0),
+  boonsCollected: z.number().int().min(0),
+  crystalsCollected: z.number().int().min(0),
+  weaponsPicked: z.number().int().min(0),
+  mountsRidden: z.number().int().min(0),
+  chaosTriggered: z.number().int().min(0),
+  coinsGiven: z.number().int().min(0),
+  coinsSpent: z.number().int().min(0),
+  lastPlayedAt: z.number().int().nullable()
+})
+
+export type PlayerAggregatedStats = z.infer<typeof playerAggregatedStatsSchema>
+
+export const coinEventSchema = z.object({
+  id: z.string().min(1),
+  playerId: z.string().min(1),
+  playerName: z.string().min(1),
+  delta: z.number().int(),
+  note: z.string().nullable(),
+  createdAt: z.number().int()
+})
+
+export type CoinEvent = z.infer<typeof coinEventSchema>
+
+export const adminStatsResponseSchema = z.object({
+  players: z.array(playerAggregatedStatsSchema),
+  sessions: z.array(sessionStatsSchema),
+  coinEvents: z.array(coinEventSchema)
+})
+
+export type AdminStatsResponse = z.infer<typeof adminStatsResponseSchema>

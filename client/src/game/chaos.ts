@@ -22,6 +22,7 @@ export type ChaosState = {
   particles: ChaosParticle[]
   lastSoundMs: number
   shakeRequested: number
+  totalTriggered: number
 }
 
 const CHAOS_PARTICLES_MAX = 240
@@ -41,11 +42,13 @@ export function createChaosState(): ChaosState {
   return {
     lastSoundMs: 0,
     particles: [],
-    shakeRequested: 0
+    shakeRequested: 0,
+    totalTriggered: 0
   }
 }
 
 export function triggerChaos(state: ChaosState, x: number, y: number, reason: string): void {
+  state.totalTriggered += 1
   console.warn('[gaspacho:chaos]', reason, { x, y })
   const safeX = Number.isFinite(x) ? x : 0
   const safeY = Number.isFinite(y) ? y : 0

@@ -44,7 +44,20 @@ export const sessions = sqliteTable('sessions', {
   worldSeed: integer('world_seed').notNull(),
   startsAt: integer('starts_at').notNull(),
   endsAt: integer('ends_at').notNull(),
-  endedAt: integer('ended_at')
+  endedAt: integer('ended_at'),
+  heroName: text('hero_name'),
+  playTimeMs: integer('play_time_ms').notNull().default(0),
+  geodeTimeMs: integer('geode_time_ms').notNull().default(0),
+  enemiesKilled: integer('enemies_killed').notNull().default(0),
+  bossKilled: integer('boss_killed').notNull().default(0),
+  foodEaten: integer('food_eaten').notNull().default(0),
+  randomEventsSeen: integer('random_events_seen').notNull().default(0),
+  weatherEventsSeen: integer('weather_events_seen').notNull().default(0),
+  boonsCollected: integer('boons_collected').notNull().default(0),
+  crystalsCollected: integer('crystals_collected').notNull().default(0),
+  weaponsPicked: integer('weapons_picked').notNull().default(0),
+  mountsRidden: integer('mounts_ridden').notNull().default(0),
+  chaosTriggered: integer('chaos_triggered').notNull().default(0)
 })
 
 export const sourcePhotos = sqliteTable('source_photos', {

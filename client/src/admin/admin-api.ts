@@ -1,5 +1,7 @@
 // Local fetch helpers for admin endpoints not yet exported by client/src/api/client.ts.
 import {
+  type AdminStatsResponse,
+  adminStatsResponseSchema,
   apiErrorSchema,
   type Asset,
   assetSchema,
@@ -58,4 +60,13 @@ export function adminLogout(): Promise<Result<{ ok: boolean }, string>> {
   return requestAdminJson('/api/admin/logout', z.object({ ok: z.boolean() }), {
     method: 'POST'
   })
+}
+
+export function fetchAdminStats(
+  playerId?: string | null
+): Promise<Result<AdminStatsResponse, string>> {
+  const url = playerId
+    ? `/api/admin/stats?${new URLSearchParams({ playerId }).toString()}`
+    : '/api/admin/stats'
+  return requestAdminJson(url, adminStatsResponseSchema)
 }

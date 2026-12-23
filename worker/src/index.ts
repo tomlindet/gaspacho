@@ -8,6 +8,7 @@ import { authRoutes } from './routes/auth.ts'
 import { adminPlayerRoutes, playerRoutes } from './routes/players.ts'
 import { sessionRoutes } from './routes/sessions.ts'
 import { adminSourcePhotoRoutes } from './routes/source-photos.ts'
+import { adminStatsRoutes } from './routes/stats.ts'
 
 export const app = new Hono<AppEnv>()
 
@@ -19,6 +20,7 @@ app.route('/api/admin', authRoutes)
 app.route('/api/admin/players', adminPlayerRoutes)
 app.route('/api/admin/assets', adminAssetRoutes)
 app.route('/api/admin/source-photos', adminSourcePhotoRoutes)
+app.route('/api/admin/stats', adminStatsRoutes)
 app.route('/api/players', playerRoutes)
 app.route('/api/sessions', sessionRoutes)
 app.route('/api/assets', assetRoutes)

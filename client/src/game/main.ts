@@ -1,6 +1,14 @@
 // Entry point for the arcade sandbox client (/, opening & closing wooden-letter splashes).
-import { type Asset, partitionAssetCatalog } from '@gaspacho/shared'
+import {
+  type Asset,
+  partitionAssetCatalog,
+  SESSION_STATS_COUNT_DELTA_MAX,
+  SESSION_STATS_FLUSH_INTERVAL_MS,
+  SESSION_STATS_TIME_DELTA_MS_MAX,
+  type SessionStatsDelta
+} from '@gaspacho/shared'
 
+import { reportSessionStats } from '../api/client.ts'
 import './game.css'
 import { type ArcadeLaunchPayload, createArcadeUi } from './arcade-ui.ts'
 import { unlockAudio } from './audio.ts'
@@ -70,6 +78,169 @@ function bootArcade(
   let isPlaying = false
   let finaleTriggered = false
   let farewellShown = false
+  let activeSessionMeta: { sessionId: string; playerId: string; heroName: string } | null = null
+  let lastReportedStats = {
+    boonsCollected: 0,
+    bossKilled: 0,
+    chaosTriggered: 0,
+    crystalsCollected: 0,
+    enemiesKilled: 0,
+    foodEaten: 0,
+    geodeTimeMs: 0,
+    mountsRidden: 0,
+    playTimeMs: 0,
+    randomEventsSeen: 0,
+    weaponsPicked: 0,
+    weatherEventsSeen: 0
+  }
+  let heroNameReported = false
+  let lastStatsFlushMs = 0
+  let statsFlushInFlight = false
+
+  function resetReportedStats(): void {
+    lastReportedStats = {
+      boonsCollected: 0,
+      bossKilled: 0,
+      chaosTriggered: 0,
+      crystalsCollected: 0,
+      enemiesKilled: 0,
+      foodEaten: 0,
+      geodeTimeMs: 0,
+      mountsRidden: 0,
+      playTimeMs: 0,
+      randomEventsSeen: 0,
+      weaponsPicked: 0,
+      weatherEventsSeen: 0
+    }
+    heroNameReported = false
+    lastStatsFlushMs = performance.now()
+    statsFlushInFlight = false
+  }
+
+  function flushSessionStats(options?: { ended?: boolean; keepalive?: boolean }): void {
+    if (!activeSim || !activeSessionMeta) return
+    const keepalive = options?.keepalive ?? false
+    const ended = options?.ended ?? false
+    if (statsFlushInFlight && !keepalive && !ended) return
+
+    const sim = activeSim
+    const current = {
+      boonsCollected: sim.stats.boonsCollected,
+      bossKilled: sim.stats.bossKilled,
+      chaosTriggered: sim.chaos.totalTriggered,
+      crystalsCollected: sim.stats.crystalsCollected,
+      enemiesKilled: sim.stats.enemiesKilled,
+      foodEaten: sim.stats.foodEaten,
+      geodeTimeMs: Math.floor(sim.stats.geodeTimeSec * 1000),
+      mountsRidden: sim.stats.mountsRidden,
+      playTimeMs: Math.floor(sim.stats.playTimeSec * 1000),
+      randomEventsSeen: sim.stats.randomEventsSeen,
+      weaponsPicked: sim.stats.weaponsPicked,
+      weatherEventsSeen: sim.stats.weatherEventsSeen
+    }
+
+    const rawPlayDelta = Math.max(0, current.playTimeMs - lastReportedStats.playTimeMs)
+    const playTimeMsDelta = Math.min(SESSION_STATS_TIME_DELTA_MS_MAX, rawPlayDelta)
+    const rawGeodeDelta = Math.max(0, current.geodeTimeMs - lastReportedStats.geodeTimeMs)
+    const geodeTimeMsDelta = Math.min(playTimeMsDelta, rawGeodeDelta)
+
+    const delta: SessionStatsDelta = {
+      boonsCollectedDelta: Math.min(
+        10,
+        Math.max(0, current.boonsCollected - lastReportedStats.boonsCollected)
+      ),
+      bossKilledDelta: Math.min(10, Math.max(0, current.bossKilled - lastReportedStats.bossKilled)),
+      chaosTriggeredDelta: Math.min(
+        SESSION_STATS_COUNT_DELTA_MAX,
+        Math.max(0, current.chaosTriggered - lastReportedStats.chaosTriggered)
+      ),
+      crystalsCollectedDelta: Math.min(
+        10,
+        Math.max(0, current.crystalsCollected - lastReportedStats.crystalsCollected)
+      ),
+      ended: ended ? true : undefined,
+      enemiesKilledDelta: Math.min(
+        SESSION_STATS_COUNT_DELTA_MAX,
+        Math.max(0, current.enemiesKilled - lastReportedStats.enemiesKilled)
+      ),
+      foodEatenDelta: Math.min(
+        SESSION_STATS_COUNT_DELTA_MAX,
+        Math.max(0, current.foodEaten - lastReportedStats.foodEaten)
+      ),
+      geodeTimeMsDelta,
+      heroName:
+        !heroNameReported && activeSessionMeta.heroName ? activeSessionMeta.heroName : undefined,
+      mountsRiddenDelta: Math.min(
+        SESSION_STATS_COUNT_DELTA_MAX,
+        Math.max(0, current.mountsRidden - lastReportedStats.mountsRidden)
+      ),
+      playTimeMsDelta,
+      playerId: activeSessionMeta.playerId,
+      randomEventsSeenDelta: Math.min(
+        50,
+        Math.max(0, current.randomEventsSeen - lastReportedStats.randomEventsSeen)
+      ),
+      weaponsPickedDelta: Math.min(
+        SESSION_STATS_COUNT_DELTA_MAX,
+        Math.max(0, current.weaponsPicked - lastReportedStats.weaponsPicked)
+      ),
+      weatherEventsSeenDelta: Math.min(
+        50,
+        Math.max(0, current.weatherEventsSeen - lastReportedStats.weatherEventsSeen)
+      )
+    }
+
+    const hasChange =
+      delta.playTimeMsDelta > 0 ||
+      delta.geodeTimeMsDelta > 0 ||
+      delta.enemiesKilledDelta > 0 ||
+      delta.bossKilledDelta > 0 ||
+      delta.foodEatenDelta > 0 ||
+      delta.randomEventsSeenDelta > 0 ||
+      delta.weatherEventsSeenDelta > 0 ||
+      delta.boonsCollectedDelta > 0 ||
+      delta.crystalsCollectedDelta > 0 ||
+      delta.weaponsPickedDelta > 0 ||
+      delta.mountsRiddenDelta > 0 ||
+      delta.chaosTriggeredDelta > 0 ||
+      delta.heroName !== undefined ||
+      delta.ended === true
+
+    if (!hasChange) return
+
+    const prevReported = { ...lastReportedStats }
+    const prevHeroReported = heroNameReported
+    lastReportedStats = {
+      boonsCollected: lastReportedStats.boonsCollected + delta.boonsCollectedDelta,
+      bossKilled: lastReportedStats.bossKilled + delta.bossKilledDelta,
+      chaosTriggered: lastReportedStats.chaosTriggered + delta.chaosTriggeredDelta,
+      crystalsCollected: lastReportedStats.crystalsCollected + delta.crystalsCollectedDelta,
+      enemiesKilled: lastReportedStats.enemiesKilled + delta.enemiesKilledDelta,
+      foodEaten: lastReportedStats.foodEaten + delta.foodEatenDelta,
+      geodeTimeMs: lastReportedStats.geodeTimeMs + delta.geodeTimeMsDelta,
+      mountsRidden: lastReportedStats.mountsRidden + delta.mountsRiddenDelta,
+      playTimeMs: lastReportedStats.playTimeMs + delta.playTimeMsDelta,
+      randomEventsSeen: lastReportedStats.randomEventsSeen + delta.randomEventsSeenDelta,
+      weaponsPicked: lastReportedStats.weaponsPicked + delta.weaponsPickedDelta,
+      weatherEventsSeen: lastReportedStats.weatherEventsSeen + delta.weatherEventsSeenDelta
+    }
+    if (delta.heroName !== undefined) {
+      heroNameReported = true
+    }
+    lastStatsFlushMs = performance.now()
+
+    const sessionId = activeSessionMeta.sessionId
+    statsFlushInFlight = true
+    void reportSessionStats(sessionId, delta, { keepalive }).then((result) => {
+      statsFlushInFlight = false
+      // If a normal periodic flush failed while still on the same session, roll back so the next
+      // flush retries without losing counts.
+      if (!result.ok && !keepalive && activeSessionMeta?.sessionId === sessionId) {
+        lastReportedStats = prevReported
+        heroNameReported = prevHeroReported
+      }
+    })
+  }
 
   const ctx = canvas.getContext('2d')
   const input = createInputState()
@@ -157,16 +328,28 @@ function bootArcade(
         ? createFreePlayTimer()
         : createVisualTimer(payload.session)
 
+    activeSessionMeta =
+      !payload.isFreePlay && payload.session
+        ? {
+            heroName: payload.hero.name,
+            playerId: payload.session.playerId,
+            sessionId: payload.session.sessionId
+          }
+        : null
+    resetReportedStats()
+
     timerHud.show()
     arcadeUi.hide()
     music.setMode('world')
   }
 
   function returnToArcade(): void {
+    flushSessionStats({ keepalive: true })
     isPlaying = false
     activeSim = null
     activeTimer = null
     activeHero = null
+    activeSessionMeta = null
     activeSplash = null
     pendingLaunchPayload = null
     finaleTriggered = false
@@ -280,7 +463,12 @@ function bootArcade(
     music.setHidden(document.hidden)
     if (document.hidden) {
       input.heldCodes.clear()
+      flushSessionStats({ keepalive: true })
     }
+  })
+
+  window.addEventListener('pagehide', () => {
+    flushSessionStats({ keepalive: true })
   })
 
   let lastFrameMs = performance.now()
@@ -296,9 +484,13 @@ function bootArcade(
         finaleTriggered = true
         music.setMode('silent')
         triggerFinale(activeSim)
+        flushSessionStats({ ended: true, keepalive: true })
       }
 
       stepSimulation(activeSim, input, rawDtSec)
+      if (!finaleTriggered && nowMs - lastStatsFlushMs >= SESSION_STATS_FLUSH_INTERVAL_MS) {
+        flushSessionStats()
+      }
       if (!finaleTriggered) {
         music.setMode(
           activeSim.story.location === 'cave'
