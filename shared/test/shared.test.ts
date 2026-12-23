@@ -348,7 +348,9 @@ describe('decor scale & amount generator hints', () => {
     ])
 
     let clusterFound = false
-    for (let cx = 1; cx <= 3; cx++) {
+    const clusterScales: number[] = []
+    const singleScales: number[] = []
+    for (let cx = 1; cx <= 5; cx++) {
       const chunkA = generateChunk(777, cx, 1, clusterCatalog)
       const chunkB = generateChunk(777, cx, 1, clusterCatalog)
       expect(chunkA).toEqual(chunkB)
@@ -358,23 +360,33 @@ describe('decor scale & amount generator hints', () => {
       expect(plainClusterSpawns).toHaveLength(0)
 
       // Group clustered spawns by their anchor prefix (`cx:cy:decor:i`).
-      const groupSizes = new Map<string, number>()
+      const groups = new Map<string, number[]>()
       for (const spawn of chunkA.spawns) {
         if (spawn.kind !== 'decor') continue
         const match = /^([^:]+:[^:]+:decor:\d+)(?::c\d+)?$/.exec(spawn.spawnId)
         const groupKey = match?.[1]
         if (!groupKey) continue
-        groupSizes.set(groupKey, (groupSizes.get(groupKey) ?? 0) + 1)
+        const list = groups.get(groupKey) ?? []
+        list.push(spawn.scale)
+        groups.set(groupKey, list)
       }
-      for (const size of groupSizes.values()) {
-        expect(size).toBeLessThanOrEqual(10)
-        if (size >= 3) {
+      for (const scales of groups.values()) {
+        expect(scales.length).toBeLessThanOrEqual(10)
+        if (scales.length >= 3) {
           clusterFound = true
+          clusterScales.push(...scales)
+        } else {
+          singleScales.push(...scales)
         }
       }
     }
 
     expect(clusterFound).toBe(true)
+    expect(singleScales.length).toBeGreaterThan(0)
+    const avgClusterScale = clusterScales.reduce((a, b) => a + b, 0) / clusterScales.length
+    const avgSingleScale = singleScales.reduce((a, b) => a + b, 0) / singleScales.length
+    expect(avgClusterScale).toBeLessThan(avgSingleScale)
+    expect(Math.max(...clusterScales) - Math.min(...clusterScales)).toBeGreaterThan(0.1)
   })
 })
 

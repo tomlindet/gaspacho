@@ -367,10 +367,12 @@ export function getUniqueDecorHomeChunk(
   }
 }
 
-const DECOR_CLUSTER_CHANCE = 0.55
+const DECOR_CLUSTER_CHANCE = 0.44
 const DECOR_CLUSTER_SIZE_MIN = 3
 const DECOR_CLUSTER_SIZE_MAX = 10
 const DECOR_CLUSTER_ATTEMPTS_PER_MEMBER = 20
+const DECOR_CLUSTER_SCALE_MIN = 0.52
+const DECOR_CLUSTER_SCALE_SPAN = 0.36
 
 function addDecorSpawns(
   worldSeed: number,
@@ -445,17 +447,19 @@ function addDecorSpawns(
       rng
     )
     if (!position) continue
+    const isCluster = Boolean(asset?.meta.decorCluster && rng() < DECOR_CLUSTER_CHANCE)
     spawns.push({
       assetId: asset?.id ?? null,
       kind: 'decor',
-      scale: computeDecorScale(asset, rng),
+      scale:
+        isCluster && asset ? computeClusterDecorScale(asset, rng) : computeDecorScale(asset, rng),
       spawnId: `${String(chunkX)}:${String(chunkY)}:decor:${String(i)}`,
       x: position.x,
       y: position.y
     })
     placed.push({ radiusPx, x: position.x, y: position.y })
 
-    if (asset?.meta.decorCluster && rng() < DECOR_CLUSTER_CHANCE) {
+    if (isCluster && asset) {
       addDecorClusterMembers(
         chunkX,
         chunkY,
@@ -525,7 +529,7 @@ function addDecorClusterMembers(
       spawns.push({
         assetId: asset.id,
         kind: 'decor',
-        scale: computeDecorScale(asset, rng),
+        scale: computeClusterDecorScale(asset, rng),
         spawnId: `${String(chunkX)}:${String(chunkY)}:decor:${String(anchorIndex)}:c${String(c)}`,
         x,
         y
@@ -547,6 +551,13 @@ function computeDecorFootprintRadius(asset: Asset | undefined): number {
 function computeDecorScale(asset: Asset | undefined, rng: () => number): number {
   const jitter = 0.85 + rng() * 0.3
   const hint = asset?.meta.decorScale
+  const multiplier = hint ? DECOR_SCALE_MULTIPLIER[hint] : 1
+  return jitter * multiplier
+}
+
+function computeClusterDecorScale(asset: Asset, rng: () => number): number {
+  const jitter = DECOR_CLUSTER_SCALE_MIN + rng() * DECOR_CLUSTER_SCALE_SPAN
+  const hint = asset.meta.decorScale
   const multiplier = hint ? DECOR_SCALE_MULTIPLIER[hint] : 1
   return jitter * multiplier
 }
