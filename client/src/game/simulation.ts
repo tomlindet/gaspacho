@@ -334,6 +334,9 @@ export type ActiveEventBanner = {
 
 export type InputState = {
   heldCodes: Set<string>
+  pointerActive: boolean
+  pointerOffsetX: number
+  pointerOffsetY: number
   swingQueued: boolean
   swapQueued: boolean
   honkQueued: boolean
@@ -390,6 +393,8 @@ export type GameSimulation = {
 const PLAYER_SPEED_BASE = 250
 const PLAYER_RADIUS_W = 46
 const PLAYER_RADIUS_H = 32
+export const POINTER_DEADZONE_RADIUS_PX = 48
+export const POINTER_FULL_SPEED_RADIUS_PX = 130
 const SWING_DURATION_SEC = 0.24
 const SWING_COOLDOWN_SEC = 0.28
 const FOOD_EFFECT_DURATION_SEC = 12
@@ -414,6 +419,9 @@ export function createInputState(): InputState {
     chaosQueued: false,
     heldCodes: new Set(),
     honkQueued: false,
+    pointerActive: false,
+    pointerOffsetX: 0,
+    pointerOffsetY: 0,
     swapQueued: false,
     swingQueued: false
   }
@@ -712,20 +720,41 @@ function updatePlayer(sim: GameSimulation, input: InputState, dt: number): void 
     if (input.heldCodes.has('ArrowUp') || input.heldCodes.has('KeyW')) moveY -= 1
     if (input.heldCodes.has('ArrowDown') || input.heldCodes.has('KeyS')) moveY += 1
 
-    const moveLen = Math.hypot(moveX, moveY)
+    const playerScale = getPlayerScale(p, sim.story.location === 'cave')
+    let moveLen = Math.hypot(moveX, moveY)
     if (moveLen > 0) {
       moveX /= moveLen
       moveY /= moveLen
       p.facingAngle = Math.atan2(moveY, moveX)
       if (moveX < -0.1) p.facingX = -1
       else if (moveX > 0.1) p.facingX = 1
+    } else if (input.pointerActive) {
+      // Steer toward the cursor once it leaves the cozy deadzone around the hero.
+      const cursorWorldX = sim.cameraX + input.pointerOffsetX
+      const cursorWorldY = sim.cameraY + input.pointerOffsetY
+      const dx = cursorWorldX - p.x
+      const dy = cursorWorldY - (p.y - 28 * playerScale)
+      const dist = Math.hypot(dx, dy)
+      if (dist > POINTER_DEADZONE_RADIUS_PX) {
+        const throttle = Math.min(
+          1,
+          (dist - POINTER_DEADZONE_RADIUS_PX) /
+            (POINTER_FULL_SPEED_RADIUS_PX - POINTER_DEADZONE_RADIUS_PX)
+        )
+        moveX = (dx / dist) * throttle
+        moveY = (dy / dist) * throttle
+        moveLen = throttle
+        p.facingAngle = Math.atan2(dy, dx)
+        if (dx < -4) p.facingX = -1
+        else if (dx > 4) p.facingX = 1
+      }
     }
 
     const fairyBoost = p.hasFairyBoon ? 1.24 : 1
     const mountBoost = p.mount ? 1.55 : 1
     const speedBoost = p.foodEffect === 'turbo' ? 1.72 : p.foodEffect === 'giant' ? 0.9 : 1
     const rawMaxSpeed = PLAYER_SPEED_BASE * speedBoost * fairyBoost * mountBoost
-    // Inside the geode platforming room, keep pace crisp and non-slippery for 90° keyboard turns.
+    // Inside the geode platforming room, keep pace crisp and non-slippery.
     const maxSpeed = sim.story.location === 'cave' ? Math.min(rawMaxSpeed, 235) : rawMaxSpeed
     const accel = sim.story.location === 'cave' ? 16 : moveLen > 0 ? 12 : 8.5
     p.vx += (moveX * maxSpeed - p.vx) * Math.min(1, accel * dt)
@@ -737,9 +766,8 @@ function updatePlayer(sim: GameSimulation, input: InputState, dt: number): void 
     p.y += p.vy * dt
 
     // Resolve collisions against cave walls OR surface solid decor.
-    const scale = getPlayerScale(p, sim.story.location === 'cave')
-    const boxW = PLAYER_RADIUS_W * Math.min(1.25, scale)
-    const boxH = PLAYER_RADIUS_H * Math.min(1.25, scale)
+    const boxW = PLAYER_RADIUS_W * Math.min(1.25, playerScale)
+    const boxH = PLAYER_RADIUS_H * Math.min(1.25, playerScale)
     let collidedSolid = false
 
     if (sim.story.location === 'cave') {

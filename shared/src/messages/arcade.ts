@@ -7,7 +7,8 @@ export const ARCADE_MESSAGES = {
   checkingSession: 'Vérification…',
   coinPlural: 'pièces',
   coinSingular: 'pièce',
-  controlsHint: 'Flèches ou ZQSD / WASD pour bouger · Espace pour taper · E pour monture',
+  controlsHint:
+    'Souris / trackpad ou flèches pour bouger · Clic / Espace pour taper · E pour monture',
   defaultHeroes: {
     chaton: 'Chaton Fusée',
     patate: 'Patate Rigolo',

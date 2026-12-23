@@ -308,6 +308,7 @@ function bootArcade(
     farewellShown = false
     activeHero = payload.hero
     input.heldCodes.clear()
+    input.pointerActive = false
     input.swingQueued = false
     input.swapQueued = false
     input.honkQueued = false
@@ -355,6 +356,7 @@ function bootArcade(
     finaleTriggered = false
     farewellShown = false
     input.heldCodes.clear()
+    input.pointerActive = false
     timerHud.hide()
     music.setMode('silent')
     void arcadeUi.openHome()
@@ -389,24 +391,68 @@ function bootArcade(
     }
   })
 
-  // Unlock Web Audio cleanly on any first user gesture and handle splash taps.
+  const updatePointerFromEvent = (event: PointerEvent): void => {
+    const rect = canvas.getBoundingClientRect()
+    input.pointerOffsetX = event.clientX - rect.left - rect.width / 2
+    input.pointerOffsetY = event.clientY - rect.top - rect.height / 2
+    input.pointerActive = true
+  }
+
+  // Unlock Web Audio cleanly on any first user gesture, handle splash taps, and click-to-swing.
   window.addEventListener(
     'pointerdown',
     (event) => {
       unlockAudio()
       music.unlock()
-      if (!activeSplash) return
-      const rect = canvas.getBoundingClientRect()
-      const x = event.clientX - rect.left
-      const y = event.clientY - rect.top
-      const hitLetter = tapSplashAt(activeSplash, x, y)
-      // Tapping empty space during an opening splash skips right ahead; letters just boing!
-      if (!hitLetter && activeSplash.mode !== 'closing' && activeSplash.elapsedSec > 0.25) {
-        finishOpeningSplash()
+      if (activeSplash) {
+        const rect = canvas.getBoundingClientRect()
+        const x = event.clientX - rect.left
+        const y = event.clientY - rect.top
+        const hitLetter = tapSplashAt(activeSplash, x, y)
+        // Tapping empty space during an opening splash skips right ahead; letters just boing!
+        if (!hitLetter && activeSplash.mode !== 'closing' && activeSplash.elapsedSec > 0.25) {
+          finishOpeningSplash()
+        }
+        return
+      }
+      if (!isPlaying || event.target !== canvas) return
+      updatePointerFromEvent(event)
+      if (event.button === 0 && event.pointerType !== 'touch') {
+        input.swingQueued = true
       }
     },
     { passive: true }
   )
+
+  window.addEventListener(
+    'pointermove',
+    (event) => {
+      if (!isPlaying || activeSplash) return
+      // On touchscreens, only steer while a finger is actively pressed.
+      if (event.pointerType === 'touch' && event.buttons === 0) return
+      updatePointerFromEvent(event)
+    },
+    { passive: true }
+  )
+
+  window.addEventListener(
+    'pointerup',
+    (event) => {
+      if (event.pointerType === 'touch') {
+        input.pointerActive = false
+      }
+    },
+    { passive: true }
+  )
+
+  document.documentElement.addEventListener('pointerleave', () => {
+    input.pointerActive = false
+  })
+
+  window.addEventListener('blur', () => {
+    input.heldCodes.clear()
+    input.pointerActive = false
+  })
 
   window.addEventListener('resize', () => {
     renderer.resize()
@@ -433,6 +479,10 @@ function bootArcade(
 
     if (MOVEMENT_CODES.has(event.code) || event.code === 'Space' || event.code === 'Enter') {
       event.preventDefault()
+    }
+
+    if (MOVEMENT_CODES.has(event.code)) {
+      input.pointerActive = false
     }
 
     input.heldCodes.add(event.code)
@@ -463,6 +513,7 @@ function bootArcade(
     music.setHidden(document.hidden)
     if (document.hidden) {
       input.heldCodes.clear()
+      input.pointerActive = false
       flushSessionStats({ keepalive: true })
     }
   })
