@@ -7,6 +7,8 @@ import {
   type StoryRole
 } from '@gaspacho/shared'
 
+import { HAND_FONT } from '../hand-drawn.ts'
+
 export type BuiltinHeroKey = 'chaton' | 'patate' | 'robot'
 
 export type HeroOption = {
@@ -1169,7 +1171,7 @@ function drawLetterDoodle(letter: string): HTMLCanvasElement {
     ctx.stroke()
 
     ctx.fillStyle = '#df3b2c'
-    ctx.font = '900 62px system-ui, -apple-system, sans-serif'
+    ctx.font = `62px ${HAND_FONT}`
     ctx.textAlign = 'center'
     ctx.textBaseline = 'middle'
     ctx.fillText(letter, 64, 68)
@@ -1415,7 +1417,7 @@ function drawStoryDoodle(role: StoryRole): HTMLCanvasElement {
       ctx.stroke()
 
       ctx.fillStyle = '#7a3b28'
-      ctx.font = '900 36px system-ui, sans-serif'
+      ctx.font = `36px ${HAND_FONT}`
       ctx.textAlign = 'center'
       ctx.textBaseline = 'middle'
       ctx.fillText('★', 64, 66)

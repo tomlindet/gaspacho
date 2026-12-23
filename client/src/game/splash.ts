@@ -1,6 +1,7 @@
 // Opening (GASPARD -> GASPACHO bonk gag) and closing (sunset bunting) wooden-letter splash scenes.
 import { type Asset, clampDt, FR } from '@gaspacho/shared'
 
+import { HAND_FONT } from '../hand-drawn.ts'
 import { playLullabyNote, playSound, playWoodNote } from './audio.ts'
 import {
   type ChaosState,
@@ -678,7 +679,7 @@ export function drawSplashScene(
   // Subtle skip hint at bottom during auto-finishing opening splash
   if (scene.autoFinish && scene.mode !== 'closing' && scene.elapsedSec > 0.35) {
     ctx.save()
-    ctx.font = '700 14px system-ui, -apple-system, sans-serif'
+    ctx.font = `16px ${HAND_FONT}`
     ctx.textAlign = 'center'
     ctx.fillStyle = 'rgba(34, 31, 26, 0.52)'
     ctx.fillText(FR.arcade.splashSkipHint, viewW / 2, viewH - 26)
@@ -914,7 +915,7 @@ function createWoodenLetterFallback(char: string, isGagAccent: boolean): HTMLCan
   }
 
   // Bold colored letter with hand-drawn ink outline
-  ctx.font = '900 84px system-ui, -apple-system, sans-serif'
+  ctx.font = `84px ${HAND_FONT}`
   ctx.textAlign = 'center'
   ctx.textBaseline = 'middle'
   ctx.lineWidth = 8

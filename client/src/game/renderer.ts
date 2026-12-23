@@ -1,6 +1,7 @@
 // 2D paper-cutout canvas renderer with paper grain, Y-sorting, wobble hops, sunset tint, and HUD.
 import { type FoodEffect, FR } from '@gaspacho/shared'
 
+import { drawIcon, HAND_FONT, type IconName } from '../hand-drawn.ts'
 import {
   drawChaosParticles,
   drawFallbackChaosSticker,
@@ -595,12 +596,7 @@ function drawAnimal(
   ctx.restore()
 
   if (animal.happyTimerSec > 0) {
-    ctx.save()
-    ctx.font = 'bold 18px system-ui, sans-serif'
-    ctx.textAlign = 'center'
-    ctx.textBaseline = 'middle'
-    ctx.fillText('💛', animal.x, animal.y - h - hop - 10)
-    ctx.restore()
+    drawStarShape(ctx, animal.x, animal.y - h - hop - 10, 10, '#f5c423')
   }
 }
 
@@ -684,15 +680,9 @@ function drawKeyPromptBubble(
   ctx.fill()
   ctx.stroke()
 
-  // Subtle top highlight stripe.
-  ctx.fillStyle = 'rgba(255, 253, 247, 0.45)'
-  ctx.beginPath()
-  ctx.roundRect(-size / 2 + 5, -size + 4, size - 10, 8, 4)
-  ctx.fill()
-
   // Large high-contrast letter.
   ctx.fillStyle = INK_HEX
-  ctx.font = '900 28px system-ui, sans-serif'
+  ctx.font = `28px ${HAND_FONT}`
   ctx.textAlign = 'center'
   ctx.textBaseline = 'middle'
   ctx.fillText(keyLetter, 0, -size / 2 + 2)
@@ -899,11 +889,7 @@ function drawPlayer(
     ctx.arc(0, 0, 14, 0, Math.PI * 2)
     ctx.fill()
     ctx.stroke()
-    ctx.fillStyle = '#ff6b6b'
-    ctx.font = 'bold 16px system-ui, sans-serif'
-    ctx.textAlign = 'center'
-    ctx.textBaseline = 'middle'
-    ctx.fillText('♪', 0, 1)
+    drawIcon(ctx, 'note', 0, 0, 18, INK_HEX)
     ctx.restore()
   }
 }
@@ -988,19 +974,19 @@ function drawScreenHud(
     badgeX += 64
   }
   if (p.hasFairyBoon) {
-    drawPermanentBoonBadge(ctx, badgeX, 44, '🧚', '#ff85b3')
+    drawPermanentBoonBadge(ctx, badgeX, 44, 'fairy', '#ff85b3')
     badgeX += 56
   }
   if (p.hasMagicianBoon) {
-    drawPermanentBoonBadge(ctx, badgeX, 44, '🪄', '#9775fa')
+    drawPermanentBoonBadge(ctx, badgeX, 44, 'wand', '#9775fa')
     badgeX += 56
   }
   if (p.hasCrystal) {
-    drawPermanentBoonBadge(ctx, badgeX, 44, '💎', '#3bc9db')
+    drawPermanentBoonBadge(ctx, badgeX, 44, 'crystal', '#3bc9db')
     badgeX += 56
   }
   if (p.hasBossCrown) {
-    drawPermanentBoonBadge(ctx, badgeX, 44, '👑', '#f5c423')
+    drawPermanentBoonBadge(ctx, badgeX, 44, 'crown', '#f5c423')
   }
 
   // Giga-Boss health bar at top-center while the boss battle is raging!
@@ -1054,34 +1040,34 @@ function drawStoryWayfinders(
     active: boolean
     x: number
     y: number
-    emoji: string
+    icon: IconName
     color: string
   }[] = [
     {
       active: Boolean(sim.story.fairy.assetId) && !sim.story.fairy.boonGranted,
       color: '#ec88b2',
-      emoji: '🧚',
+      icon: 'fairy',
       x: sim.story.fairy.x,
       y: sim.story.fairy.y - 48
     },
     {
       active: Boolean(sim.story.magician.assetId) && !sim.story.magician.boonGranted,
       color: '#7e3b8c',
-      emoji: '🪄',
+      icon: 'wand',
       x: sim.story.magician.x,
       y: sim.story.magician.y - 48
     },
     {
       active: Boolean(sim.story.crystalCave.assetId) && !sim.story.crystalCave.crystalCollected,
       color: '#1f8a7b',
-      emoji: '💎',
+      icon: 'crystal',
       x: sim.story.crystalCave.x,
       y: sim.story.crystalCave.y - 90
     },
     {
       active: sim.player.hasCrystal && !sim.story.pedestal.activated,
       color: '#f5c423',
-      emoji: '⚡',
+      icon: 'bolt',
       x: sim.story.pedestal.x,
       y: sim.story.pedestal.y - 36
     }
@@ -1150,10 +1136,7 @@ function drawStoryWayfinders(
     ctx.arc(0, 0, 16.5, 0, Math.PI * 2)
     ctx.stroke()
 
-    ctx.font = '19px system-ui, sans-serif'
-    ctx.textAlign = 'center'
-    ctx.textBaseline = 'middle'
-    ctx.fillText(target.emoji, 0, 1)
+    drawIcon(ctx, target.icon, 0, 0, 22, INK_HEX)
     ctx.restore()
   }
 }
@@ -1162,7 +1145,7 @@ function drawPermanentBoonBadge(
   ctx: CanvasRenderingContext2D,
   cx: number,
   cy: number,
-  emoji: string,
+  icon: IconName,
   ringColor: string
 ): void {
   ctx.save()
@@ -1180,10 +1163,7 @@ function drawPermanentBoonBadge(
   ctx.arc(cx, cy, 19, 0, Math.PI * 2)
   ctx.stroke()
 
-  ctx.font = '20px system-ui, sans-serif'
-  ctx.textAlign = 'center'
-  ctx.textBaseline = 'middle'
-  ctx.fillText(emoji, cx, cy + 1)
+  drawIcon(ctx, icon, cx, cy, 24, '#2b292d')
   ctx.restore()
 }
 
@@ -1261,10 +1241,7 @@ function drawStoryNpc(
     ctx.arc(npc.x, badgeY, 18, 0, Math.PI * 2)
     ctx.fill()
     ctx.stroke()
-    ctx.font = '18px system-ui, sans-serif'
-    ctx.textAlign = 'center'
-    ctx.textBaseline = 'middle'
-    ctx.fillText(isFairy ? '🧚' : '🪄', npc.x, badgeY + 1)
+    drawIcon(ctx, isFairy ? 'fairy' : 'wand', npc.x, badgeY, 24, INK_HEX)
     ctx.restore()
   }
 }
@@ -1616,7 +1593,7 @@ function drawCrystalCaveInterior(
   ctx.stroke()
 
   ctx.fillStyle = INK_HEX
-  ctx.font = '800 15px system-ui, sans-serif'
+  ctx.font = `16px ${HAND_FONT}`
   ctx.textAlign = 'center'
   ctx.textBaseline = 'middle'
   ctx.fillText(FR.arcade.story.exitCave, CAVE_EXIT_X, CAVE_EXIT_Y + 6)
@@ -1765,10 +1742,7 @@ function drawBossHealthBar(
   ctx.fill()
   ctx.stroke()
 
-  ctx.font = '20px system-ui, sans-serif'
-  ctx.textAlign = 'center'
-  ctx.textBaseline = 'middle'
-  ctx.fillText('👑', x + 24, y + 22)
+  drawIcon(ctx, 'crown', x + 24, y + 21, 24, INK_HEX)
 
   const startX = x + 50
   for (let i = 0; i < hearts; i++) {
@@ -1923,12 +1897,12 @@ function drawPowerBadge(
     tiny: '#29a3d6',
     turbo: '#f5c423'
   }
-  const icons: Record<FoodEffect, string> = {
-    bouncy: '⤒',
-    giant: '⬆',
-    rainbow: '✦',
-    tiny: '⬇',
-    turbo: '⚡'
+  const icons: Record<FoodEffect, IconName> = {
+    bouncy: 'bounce',
+    giant: 'arrowUp',
+    rainbow: 'star',
+    tiny: 'arrowDown',
+    turbo: 'bolt'
   }
 
   ctx.save()
@@ -1946,18 +1920,14 @@ function drawPowerBadge(
   ctx.arc(cx, cy, 22, -Math.PI / 2, -Math.PI / 2 + Math.PI * 2 * ratio)
   ctx.stroke()
 
-  ctx.fillStyle = INK_HEX
-  ctx.font = 'bold 20px system-ui, sans-serif'
-  ctx.textAlign = 'center'
-  ctx.textBaseline = 'middle'
-  ctx.fillText(icons[effect], cx, cy + 1)
+  drawIcon(ctx, icons[effect], cx, cy, 24, INK_HEX)
   ctx.restore()
 }
 
 function drawEventBanner(
   ctx: CanvasRenderingContext2D,
   viewW: number,
-  icon: string,
+  icon: IconName,
   label: string,
   remainingSec: number,
   topY = 74
@@ -1965,7 +1935,7 @@ function drawEventBanner(
   const fade = Math.min(1, remainingSec / 0.6)
   ctx.save()
   ctx.globalAlpha = fade
-  ctx.font = '800 20px system-ui, sans-serif'
+  ctx.font = `20px ${HAND_FONT}`
   const textW = ctx.measureText(label).width
   const pillW = textW + 72
   const x = (viewW - pillW) / 2
@@ -1982,7 +1952,8 @@ function drawEventBanner(
   ctx.textAlign = 'left'
   ctx.textBaseline = 'middle'
   ctx.fillStyle = '#221f1a'
-  ctx.fillText(`${icon}  ${label}`, x + 20, y + 24)
+  drawIcon(ctx, icon, x + 32, y + 23, 26, INK_HEX)
+  ctx.fillText(label, x + 52, y + 24)
   ctx.restore()
 }
 
@@ -2000,7 +1971,7 @@ function drawKeyHints(
     { key: 'C', label: FR.arcade.chaosKeyHint }
   ]
   ctx.save()
-  ctx.font = '700 12px system-ui, sans-serif'
+  ctx.font = `16px ${HAND_FONT}`
   let rightX = viewW - 16
   for (let i = pills.length - 1; i >= 0; i--) {
     const pill = pills[i]

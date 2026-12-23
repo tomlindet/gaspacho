@@ -11,6 +11,7 @@ import {
 } from '@gaspacho/shared'
 
 import { deletePlayerAvatar, grantCoins, updatePlayer, uploadPlayerAvatar } from '../api/client.ts'
+import { createIcon } from '../hand-drawn.ts'
 import { clearAndAppend, el, getInitial } from './dom.ts'
 
 const COIN_DELTAS = [1, 3, 5, -1] as const
@@ -285,7 +286,7 @@ export function renderPlayersPanel(
     const actions = el('div', 'admin-card-actions')
 
     const uploadLabel = el('label', 'admin-btn admin-btn-sm admin-avatar-upload-btn')
-    uploadLabel.append(el('span', undefined, `📷 ${FR.admin.avatarUploadButton}`))
+    uploadLabel.append(createIcon('camera'), el('span', undefined, FR.admin.avatarUploadButton))
     const fileInput = el('input', 'admin-avatar-file-input')
     fileInput.type = 'file'
     fileInput.accept = 'image/*'

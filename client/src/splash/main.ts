@@ -16,6 +16,7 @@ import {
   tapSplashAt
 } from '../game/splash.ts'
 import { createSpriteCache, updateSpriteCacheAssets } from '../game/sprites.ts'
+import { setIconLabel } from '../hand-drawn.ts'
 import './splash-page.css'
 
 const canvasEl = document.querySelector<HTMLCanvasElement>('#splash-canvas')
@@ -76,7 +77,7 @@ function bootTeaserPage(canvas: HTMLCanvasElement, controlsHost: HTMLElement): v
   const replayBtn = document.createElement('button')
   replayBtn.type = 'button'
   replayBtn.className = 'splash-btn splash-btn-gold'
-  replayBtn.textContent = `🎬 ${FR.arcade.teaserReplay}`
+  setIconLabel(replayBtn, 'replay', FR.arcade.teaserReplay)
   replayBtn.addEventListener('click', () => {
     unlockAudio()
     launchScene(mode)
@@ -99,10 +100,11 @@ function bootTeaserPage(canvas: HTMLCanvasElement, controlsHost: HTMLElement): v
   })
 
   const syncButtons = (): void => {
-    modeBtn.textContent =
-      mode === 'opening-boot' ? FR.arcade.teaserClosingMode : FR.arcade.teaserOpeningMode
+    if (mode === 'opening-boot') setIconLabel(modeBtn, 'moon', FR.arcade.teaserClosingMode)
+    else setIconLabel(modeBtn, 'sun', FR.arcade.teaserOpeningMode)
     const muted = isMuted()
-    soundBtn.textContent = muted ? `🔇 ${FR.arcade.soundMuted}` : `🔊 ${FR.arcade.soundToggle}`
+    if (muted) setIconLabel(soundBtn, 'soundOff', FR.arcade.soundMuted)
+    else setIconLabel(soundBtn, 'soundOn', FR.arcade.soundToggle)
     soundBtn.setAttribute('aria-pressed', String(!muted))
   }
 

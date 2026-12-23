@@ -14,6 +14,7 @@ import {
   fetchPlayers,
   startArcadeSession
 } from '../api/client.ts'
+import { createIcon, setIconLabel } from '../hand-drawn.ts'
 import { isMuted, playSound, toggleMuted, unlockAudio } from './audio.ts'
 import { getHeroDataUrl, type HeroOption, type SpriteCache } from './sprites.ts'
 
@@ -255,6 +256,32 @@ export function createArcadeUi(options: {
     return badge
   }
 
+  // The child's painted wooden letters spell the name, so the title is art rather than chrome.
+  function buildLetterTitle(): HTMLElement {
+    const title = document.createElement('h1')
+    title.className = 'arcade-logo'
+    title.setAttribute('aria-label', FR.arcade.title)
+
+    const prefix = document.createElement('span')
+    prefix.className = 'arcade-logo-prefix'
+    prefix.textContent = FR.arcade.titlePrefix
+
+    const word = document.createElement('span')
+    word.className = 'arcade-logo-word'
+    const seen = new Set<string>()
+    for (const letter of FR.common.appName.toUpperCase()) {
+      const img = document.createElement('img')
+      // The second "A" has its own painted block.
+      img.src = `/letters/${letter === 'A' && seen.has(letter) ? 'A2' : letter}.webp?v=3`
+      img.alt = ''
+      seen.add(letter)
+      word.append(img)
+    }
+
+    title.append(prefix, word)
+    return title
+  }
+
   function renderCornerTools(): HTMLElement {
     const bar = document.createElement('nav')
     bar.className = 'arcade-corner-tools'
@@ -262,21 +289,25 @@ export function createArcadeUi(options: {
     const muteBtn = document.createElement('button')
     muteBtn.type = 'button'
     muteBtn.className = 'arcade-chip-btn'
-    muteBtn.textContent = isMuted() ? `🔇 ${FR.arcade.soundMuted}` : `🔊 ${FR.arcade.soundToggle}`
+    const syncMuteLabel = (): void => {
+      if (isMuted()) setIconLabel(muteBtn, 'soundOff', FR.arcade.soundMuted)
+      else setIconLabel(muteBtn, 'soundOn', FR.arcade.soundToggle)
+    }
+    syncMuteLabel()
     muteBtn.addEventListener('click', () => {
       toggleMuted()
-      muteBtn.textContent = isMuted() ? `🔇 ${FR.arcade.soundMuted}` : `🔊 ${FR.arcade.soundToggle}`
+      syncMuteLabel()
     })
 
     const scanLink = document.createElement('a')
     scanLink.href = '/scan/'
     scanLink.className = 'arcade-chip-btn'
-    scanLink.textContent = `📸 ${FR.arcade.scanLink}`
+    setIconLabel(scanLink, 'camera', FR.arcade.scanLink)
 
     const adminLink = document.createElement('a')
     adminLink.href = '/admin/'
     adminLink.className = 'arcade-chip-btn'
-    adminLink.textContent = `🔑 ${FR.arcade.adminLink}`
+    setIconLabel(adminLink, 'key', FR.arcade.adminLink)
 
     bar.append(muteBtn, scanLink, adminLink)
     return bar
@@ -308,8 +339,7 @@ export function createArcadeUi(options: {
     const shown = Math.min(coins, 7)
     if (shown === 0) {
       const empty = document.createElement('span')
-      empty.className = 'coin-jar-empty'
-      empty.textContent = '🫙'
+      empty.className = 'gold-coin is-missing'
       wrap.append(empty)
     } else {
       const customCoinUrl = getCustomCoinUrl()
@@ -325,7 +355,6 @@ export function createArcadeUi(options: {
           const coin = document.createElement('span')
           coin.className = 'gold-coin'
           coin.style.animationDelay = `${String(i * 60)}ms`
-          coin.textContent = '★'
           wrap.append(coin)
         }
       }
@@ -347,9 +376,7 @@ export function createArcadeUi(options: {
     card.className = 'arcade-card'
 
     if (screen.phase === 'loading') {
-      const title = document.createElement('h1')
-      title.className = 'arcade-title'
-      title.textContent = FR.arcade.title
+      const title = buildLetterTitle()
       const loading = document.createElement('p')
       loading.className = 'arcade-subtitle'
       loading.textContent = FR.common.loading
@@ -359,9 +386,7 @@ export function createArcadeUi(options: {
     }
 
     if (screen.phase === 'players') {
-      const title = document.createElement('h1')
-      title.className = 'arcade-title'
-      title.textContent = FR.arcade.title
+      const title = buildLetterTitle()
       card.append(title)
 
       const prompt = document.createElement('p')
@@ -406,7 +431,7 @@ export function createArcadeUi(options: {
         const freeBtn = document.createElement('button')
         freeBtn.type = 'button'
         freeBtn.className = 'big-arcade-btn is-gold'
-        freeBtn.textContent = `🎮 ${FR.arcade.freePlay}`
+        setIconLabel(freeBtn, 'play', FR.arcade.freePlay)
         freeBtn.addEventListener('click', startFreePlay)
         card.append(freeBtn)
       }
@@ -420,7 +445,7 @@ export function createArcadeUi(options: {
       const backBtn = document.createElement('button')
       backBtn.type = 'button'
       backBtn.className = 'arcade-back-btn'
-      backBtn.textContent = `← ${FR.arcade.backToArcade}`
+      setIconLabel(backBtn, 'back', FR.arcade.backToArcade)
       backBtn.addEventListener('click', () => {
         setScreen({ errorText: null, phase: 'players' })
         render()
@@ -447,11 +472,11 @@ export function createArcadeUi(options: {
       } else if (screen.activeSession) {
         const badge = document.createElement('div')
         badge.className = 'arcade-badge is-green'
-        badge.textContent = `● ${FR.arcade.sessionActiveBadge}`
+        badge.textContent = FR.arcade.sessionActiveBadge
         const resumeBtn = document.createElement('button')
         resumeBtn.type = 'button'
         resumeBtn.className = 'big-arcade-btn is-green'
-        resumeBtn.textContent = `▶ ${FR.arcade.resumeSession}`
+        setIconLabel(resumeBtn, 'play', FR.arcade.resumeSession)
         resumeBtn.addEventListener('click', () => {
           void handleStartOrResume()
         })
@@ -471,7 +496,11 @@ export function createArcadeUi(options: {
           text.textContent = FR.arcade.insertCoin
           coinBtn.append(icon, text)
         } else {
-          coinBtn.textContent = `🪙 ${FR.arcade.insertCoin}`
+          const coin = document.createElement('span')
+          coin.className = 'gold-coin'
+          const text = document.createElement('span')
+          text.textContent = FR.arcade.insertCoin
+          coinBtn.append(coin, text)
         }
         coinBtn.addEventListener('click', () => {
           void handleStartOrResume()
@@ -481,8 +510,7 @@ export function createArcadeUi(options: {
         const jar = document.createElement('div')
         jar.className = 'empty-jar-banner'
         const icon = document.createElement('span')
-        icon.className = 'empty-jar-icon'
-        icon.textContent = '🫙'
+        icon.className = 'gold-coin is-missing'
         const msg = document.createElement('span')
         msg.textContent = FR.arcade.emptyJar
         jar.append(icon, msg)
@@ -516,7 +544,7 @@ export function createArcadeUi(options: {
         const scanCta = document.createElement('a')
         scanCta.href = '/scan/'
         scanCta.className = 'big-arcade-btn is-gold'
-        scanCta.textContent = `📸 ${FR.arcade.scanLink}`
+        setIconLabel(scanCta, 'camera', FR.arcade.scanLink)
         card.append(scanCta)
       } else {
         const grid = document.createElement('div')
@@ -572,7 +600,7 @@ export function createArcadeUi(options: {
     const back = document.createElement('button')
     back.type = 'button'
     back.className = 'big-arcade-btn is-gold'
-    back.textContent = `☀ ${FR.arcade.backToArcade}`
+    back.replaceChildren(createIcon('sun'), FR.arcade.backToArcade)
     back.addEventListener('click', () => {
       options.onReturnToArcade()
     })
