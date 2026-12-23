@@ -31,6 +31,8 @@ import {
   type GroundFood,
   type GroundWeapon,
   type MountEntity,
+  POINTER_CAPTURE_RADIUS_PX,
+  POINTER_DEADZONE_RADIUS_PX,
   type ProjectileEntity,
   type StoryNpcState
 } from './simulation.ts'
@@ -362,6 +364,11 @@ export function createGameRenderer(canvas: HTMLCanvasElement, sprites: SpriteCac
     // World-space weather particles (rain, swirling leaves, bouncy snow).
     if (sim.story.location === 'world' && sim.weather.activeKind) {
       drawWorldWeatherParticles(ctx, sim)
+    }
+
+    // Captured circular cursor zone + hand-drawn virtual pointer dot.
+    if (showHud && sim.pointerCursor.locked) {
+      drawCapturedPointer(ctx, sim)
     }
 
     ctx.restore()
@@ -1756,6 +1763,60 @@ function drawBossHealthBar(
     ctx.fill()
     ctx.stroke()
   }
+  ctx.restore()
+}
+
+function drawCapturedPointer(ctx: CanvasRenderingContext2D, sim: GameSimulation): void {
+  const { cursorX, cursorY, heroCenterX, heroCenterY } = sim.pointerCursor
+  const dist = Math.hypot(cursorX - heroCenterX, cursorY - heroCenterY)
+  const inDeadzone = dist <= POINTER_DEADZONE_RADIUS_PX
+
+  ctx.save()
+
+  // Subtle outer circular boundary showing the captured cursor leash.
+  ctx.beginPath()
+  ctx.setLineDash([7, 7])
+  ctx.arc(heroCenterX, heroCenterY, POINTER_CAPTURE_RADIUS_PX, 0, Math.PI * 2)
+  ctx.strokeStyle = 'rgba(43, 41, 45, 0.14)'
+  ctx.lineWidth = 2
+  ctx.stroke()
+
+  // Inner deadzone ring (stop zone).
+  ctx.beginPath()
+  ctx.setLineDash([4, 5])
+  ctx.arc(heroCenterX, heroCenterY, POINTER_DEADZONE_RADIUS_PX, 0, Math.PI * 2)
+  ctx.strokeStyle = inDeadzone ? 'rgba(79, 164, 68, 0.28)' : 'rgba(43, 41, 45, 0.12)'
+  ctx.lineWidth = 1.75
+  ctx.stroke()
+  ctx.setLineDash([])
+
+  // Hand-drawn cartoon cursor: soft cream dot inside the stop zone, chunky directional arrowhead outside.
+  if (inDeadzone) {
+    ctx.beginPath()
+    ctx.arc(cursorX, cursorY, 7, 0, Math.PI * 2)
+    ctx.fillStyle = '#fffdf7'
+    ctx.fill()
+    ctx.strokeStyle = INK_HEX
+    ctx.lineWidth = 2.5
+    ctx.stroke()
+  } else {
+    const angle = Math.atan2(cursorY - heroCenterY, cursorX - heroCenterX)
+    ctx.translate(cursorX, cursorY)
+    ctx.rotate(angle)
+    ctx.beginPath()
+    ctx.moveTo(13, 0)
+    ctx.lineTo(-8, -10)
+    ctx.quadraticCurveTo(-3.5, 0, -8, 10)
+    ctx.closePath()
+    ctx.fillStyle = '#f5c423'
+    ctx.fill()
+    ctx.strokeStyle = INK_HEX
+    ctx.lineWidth = 2.8
+    ctx.lineJoin = 'round'
+    ctx.lineCap = 'round'
+    ctx.stroke()
+  }
+
   ctx.restore()
 }
 

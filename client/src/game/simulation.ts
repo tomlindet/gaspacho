@@ -335,12 +335,23 @@ export type ActiveEventBanner = {
 export type InputState = {
   heldCodes: Set<string>
   pointerActive: boolean
+  pointerLocked: boolean
   pointerOffsetX: number
   pointerOffsetY: number
+  pointerIdleSec: number
   swingQueued: boolean
   swapQueued: boolean
   honkQueued: boolean
   chaosQueued: boolean
+}
+
+export type PointerCursorState = {
+  active: boolean
+  locked: boolean
+  heroCenterX: number
+  heroCenterY: number
+  cursorX: number
+  cursorY: number
 }
 
 export type SimulationStats = {
@@ -378,6 +389,8 @@ export type GameSimulation = {
   fx: FxParticle[]
   chaos: ChaosState
   stats: SimulationStats
+  easyMode: boolean
+  pointerCursor: PointerCursorState
   cameraX: number
   cameraY: number
   shakeIntensity: number
@@ -395,6 +408,22 @@ const PLAYER_RADIUS_W = 46
 const PLAYER_RADIUS_H = 32
 export const POINTER_DEADZONE_RADIUS_PX = 48
 export const POINTER_FULL_SPEED_RADIUS_PX = 130
+export const POINTER_CAPTURE_RADIUS_PX = 160
+export const POINTER_AUTO_STOP_SEC = 4
+const EASY_MODE_SHOOT_RANGE_PX = 360
+
+export function clampPointerToCircle(
+  offsetX: number,
+  offsetY: number,
+  maxRadius = POINTER_CAPTURE_RADIUS_PX
+): { x: number; y: number } {
+  const dist = Math.hypot(offsetX, offsetY)
+  if (dist <= maxRadius || dist === 0) {
+    return { x: offsetX, y: offsetY }
+  }
+  const ratio = maxRadius / dist
+  return { x: offsetX * ratio, y: offsetY * ratio }
+}
 const SWING_DURATION_SEC = 0.24
 const SWING_COOLDOWN_SEC = 0.28
 const FOOD_EFFECT_DURATION_SEC = 12
@@ -420,6 +449,8 @@ export function createInputState(): InputState {
     heldCodes: new Set(),
     honkQueued: false,
     pointerActive: false,
+    pointerIdleSec: 0,
+    pointerLocked: false,
     pointerOffsetX: 0,
     pointerOffsetY: 0,
     swapQueued: false,
@@ -440,6 +471,7 @@ export function createGameSimulation(options: {
   assets: readonly Asset[]
   heroAssetId: string | null
   heroFallbackKey: BuiltinHeroKey
+  easyMode?: boolean
 }): GameSimulation {
   const startX = CHUNK_SIZE_PX / 2
   const startY = CHUNK_SIZE_PX / 2
@@ -463,6 +495,7 @@ export function createGameSimulation(options: {
     critters: [],
     decors: [],
     dropCounter: 0,
+    easyMode: options.easyMode ?? false,
     elapsedSec: 0,
     enemies: [],
     eventCountdownSec: FIRST_EVENT_DELAY_SEC,
@@ -510,6 +543,14 @@ export function createGameSimulation(options: {
       y: startY
     },
     projectiles: [],
+    pointerCursor: {
+      active: false,
+      cursorX: startX,
+      cursorY: startY - 28,
+      heroCenterX: startX,
+      heroCenterY: startY - 28,
+      locked: false
+    },
     shakeIntensity: 0,
     stats: {
       boonsCollected: 0,
@@ -721,6 +762,8 @@ function updatePlayer(sim: GameSimulation, input: InputState, dt: number): void 
     if (input.heldCodes.has('ArrowDown') || input.heldCodes.has('KeyS')) moveY += 1
 
     const playerScale = getPlayerScale(p, sim.story.location === 'cave')
+    const heroCenterX = p.x
+    const heroCenterY = p.y - 28 * playerScale
     let moveLen = Math.hypot(moveX, moveY)
     if (moveLen > 0) {
       moveX /= moveLen
@@ -730,23 +773,44 @@ function updatePlayer(sim: GameSimulation, input: InputState, dt: number): void 
       else if (moveX > 0.1) p.facingX = 1
     } else if (input.pointerActive) {
       // Steer toward the cursor once it leaves the cozy deadzone around the hero.
-      const cursorWorldX = sim.cameraX + input.pointerOffsetX
-      const cursorWorldY = sim.cameraY + input.pointerOffsetY
-      const dx = cursorWorldX - p.x
-      const dy = cursorWorldY - (p.y - 28 * playerScale)
+      let dx: number
+      let dy: number
+      if (input.pointerLocked) {
+        const clamped = clampPointerToCircle(input.pointerOffsetX, input.pointerOffsetY)
+        input.pointerOffsetX = clamped.x
+        input.pointerOffsetY = clamped.y
+        dx = clamped.x
+        dy = clamped.y
+      } else {
+        dx = sim.cameraX + input.pointerOffsetX - heroCenterX
+        dy = sim.cameraY + input.pointerOffsetY - heroCenterY
+      }
       const dist = Math.hypot(dx, dy)
       if (dist > POINTER_DEADZONE_RADIUS_PX) {
-        const throttle = Math.min(
-          1,
-          (dist - POINTER_DEADZONE_RADIUS_PX) /
-            (POINTER_FULL_SPEED_RADIUS_PX - POINTER_DEADZONE_RADIUS_PX)
-        )
-        moveX = (dx / dist) * throttle
-        moveY = (dy / dist) * throttle
-        moveLen = throttle
-        p.facingAngle = Math.atan2(dy, dx)
-        if (dx < -4) p.facingX = -1
-        else if (dx > 4) p.facingX = 1
+        input.pointerIdleSec += dt
+        if (input.pointerIdleSec >= POINTER_AUTO_STOP_SEC) {
+          // Auto-stop and recenter cursor after drifting unattended in the same direction.
+          input.pointerIdleSec = 0
+          input.pointerOffsetX = 0
+          input.pointerOffsetY = 0
+          if (!input.pointerLocked) {
+            input.pointerActive = false
+          }
+        } else {
+          const throttle = Math.min(
+            1,
+            (dist - POINTER_DEADZONE_RADIUS_PX) /
+              (POINTER_FULL_SPEED_RADIUS_PX - POINTER_DEADZONE_RADIUS_PX)
+          )
+          moveX = (dx / dist) * throttle
+          moveY = (dy / dist) * throttle
+          moveLen = throttle
+          p.facingAngle = Math.atan2(dy, dx)
+          if (dx < -4) p.facingX = -1
+          else if (dx > 4) p.facingX = 1
+        }
+      } else {
+        input.pointerIdleSec = 0
       }
     }
 
@@ -879,19 +943,41 @@ function updatePlayer(sim: GameSimulation, input: InputState, dt: number): void 
       }
     }
 
+    // Keep the virtual cursor display anchored to the updated hero position.
+    const postCenterX = p.x
+    const postCenterY = p.y - 28 * playerScale
+    sim.pointerCursor.active = input.pointerActive
+    sim.pointerCursor.locked = input.pointerLocked
+    sim.pointerCursor.heroCenterX = postCenterX
+    sim.pointerCursor.heroCenterY = postCenterY
+    if (input.pointerLocked) {
+      sim.pointerCursor.cursorX = postCenterX + input.pointerOffsetX
+      sim.pointerCursor.cursorY = postCenterY + input.pointerOffsetY
+    } else {
+      sim.pointerCursor.cursorX = sim.cameraX + input.pointerOffsetX
+      sim.pointerCursor.cursorY = sim.cameraY + input.pointerOffsetY
+    }
+
+    // Easy mode: auto-swing or auto-shoot whenever an enemy enters weapon range!
+    if (sim.easyMode && sim.story.location === 'world' && p.weapon && p.swingCooldownSec <= 0) {
+      const target = findEasyModeTarget(sim, p, p.weapon, playerScale)
+      if (target) {
+        const aimAngle = Math.atan2(
+          target.y - 24 * target.scale - postCenterY,
+          target.x - postCenterX
+        )
+        p.facingAngle = aimAngle
+        if (target.x < p.x - 4) p.facingX = -1
+        else if (target.x > p.x + 4) p.facingX = 1
+        triggerWeaponAttack(sim, p, p.weapon)
+      }
+    }
+
     // Weapon action: blunt melee swing OR janky shooting weapon with unlimited ammo!
     if (input.swingQueued) {
       input.swingQueued = false
       if (p.weapon && p.swingCooldownSec <= 0) {
-        if (p.weapon.kind === 'shooting') {
-          fireShootingWeapon(sim, p.weapon)
-        } else {
-          p.swingTimerSec = SWING_DURATION_SEC
-          p.swingCooldownSec = SWING_COOLDOWN_SEC
-          p.swingAngle = p.facingAngle
-          p.swingHitIds.clear()
-          playSound('weaponSwing')
-        }
+        triggerWeaponAttack(sim, p, p.weapon)
       } else if (!p.weapon) {
         // Playful hop if pressing Space with empty hands!
         p.hopHeight = Math.max(p.hopHeight, 18)
@@ -913,6 +999,44 @@ export function getPlayerScale(p: PlayerEntity, inCave = false): number {
   if (p.foodEffect === 'giant') return 1.58
   if (p.foodEffect === 'tiny') return 0.62
   return 1
+}
+
+function triggerWeaponAttack(sim: GameSimulation, p: PlayerEntity, weapon: EquippedWeapon): void {
+  if (weapon.kind === 'shooting') {
+    fireShootingWeapon(sim, weapon)
+  } else {
+    p.swingTimerSec = SWING_DURATION_SEC
+    p.swingCooldownSec = SWING_COOLDOWN_SEC
+    p.swingAngle = p.facingAngle
+    p.swingHitIds.clear()
+    playSound('weaponSwing')
+  }
+}
+
+function findEasyModeTarget(
+  sim: GameSimulation,
+  p: PlayerEntity,
+  weapon: EquippedWeapon,
+  playerScale: number
+): EnemyEntity | null {
+  const heroCenterY = p.y - 28 * playerScale
+  const magicianBonus = p.hasMagicianBoon ? 1.3 : 1
+  const meleeReach = weapon.reachPx * (p.foodEffect === 'giant' ? 1.45 : 1) * magicianBonus
+
+  let best: EnemyEntity | null = null
+  let bestDist = Number.POSITIVE_INFINITY
+  for (const enemy of sim.enemies) {
+    const dist = Math.hypot(enemy.x - p.x, enemy.y - 24 * enemy.scale - heroCenterY)
+    const maxRange =
+      weapon.kind === 'shooting'
+        ? EASY_MODE_SHOOT_RANGE_PX + 24 * enemy.scale
+        : meleeReach * 1.15 + 30 * enemy.scale
+    if (dist <= maxRange && dist < bestDist) {
+      bestDist = dist
+      best = enemy
+    }
+  }
+  return best
 }
 
 function checkWeaponSwingHits(sim: GameSimulation): void {

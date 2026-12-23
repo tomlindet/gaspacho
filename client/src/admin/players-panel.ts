@@ -160,6 +160,9 @@ export function renderPlayersPanel(
       el('span', 'admin-badge', FR.admin.playerSlotBadge(slotIndex + 1)),
       el('span', 'admin-badge', FR.admin.sessionMinutesBadge(player.sessionMinutes))
     )
+    if (player.easyMode) {
+      badges.append(el('span', 'admin-badge', FR.admin.easyModeBadge))
+    }
     meta.append(badges)
     top.append(meta)
     card.append(top)
@@ -232,6 +235,12 @@ export function renderPlayersPanel(
       editDurationInput.value = String(player.sessionMinutes)
       editDurationField.append(editDurationInput)
 
+      const editEasyLabel = el('label', 'admin-checkbox-label')
+      const editEasyInput = el('input')
+      editEasyInput.type = 'checkbox'
+      editEasyInput.checked = player.easyMode
+      editEasyLabel.append(editEasyInput, el('span', undefined, FR.admin.easyModeLabel))
+
       const editActions = el('div', 'admin-card-actions')
       const cancelBtn = el('button', 'admin-btn admin-btn-ghost admin-btn-sm', FR.common.cancel)
       cancelBtn.type = 'button'
@@ -244,7 +253,13 @@ export function renderPlayersPanel(
       saveBtn.disabled = isBusy
       editActions.append(cancelBtn, saveBtn)
 
-      editForm.append(editNameField, editDurationField, editActions)
+      editForm.append(
+        editNameField,
+        editDurationField,
+        editEasyLabel,
+        el('p', 'admin-safety-note', FR.admin.easyModeHint),
+        editActions
+      )
       editForm.addEventListener('submit', (event) => {
         event.preventDefault()
         const updatedName = editNameInput.value.trim()
@@ -256,6 +271,7 @@ export function renderPlayersPanel(
         rerender()
         void (async () => {
           const result = await updatePlayer(player.id, {
+            easyMode: editEasyInput.checked,
             name: updatedName,
             sessionMinutes: clampInt(
               editDurationInput.value,

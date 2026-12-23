@@ -22,6 +22,7 @@ export const players = sqliteTable('players', {
   avatarR2Key: text('avatar_r2_key'),
   coins: integer('coins').notNull().default(0),
   sessionMinutes: integer('session_minutes').notNull().default(SESSION_MINUTES_DEFAULT),
+  easyMode: integer('easy_mode').notNull().default(0),
   createdAt: integer('created_at').notNull(),
   archivedAt: integer('archived_at')
 })

@@ -26,6 +26,7 @@ type PlayerRowRaw = {
   avatar_r2_key: string | null
   coins: number
   session_minutes: number
+  easy_mode: number
   created_at: number
   archived_at: number | null
 }
@@ -68,6 +69,7 @@ adminPlayerRoutes.post('/', async (c) => {
     avatarAssetId,
     coins: parsed.data.coins,
     sessionMinutes: parsed.data.sessionMinutes,
+    easyMode: parsed.data.easyMode ? 1 : 0,
     createdAt: nowMs,
     archivedAt: null
   })
@@ -92,6 +94,7 @@ adminPlayerRoutes.post('/', async (c) => {
     avatarUrl: null,
     coins: parsed.data.coins,
     sessionMinutes: parsed.data.sessionMinutes,
+    easyMode: parsed.data.easyMode,
     createdAt: nowMs,
     archivedAt: null
   }
@@ -122,6 +125,9 @@ adminPlayerRoutes.patch('/:id', async (c) => {
   }
   if (parsed.data.sessionMinutes !== undefined) {
     updates.sessionMinutes = parsed.data.sessionMinutes
+  }
+  if (parsed.data.easyMode !== undefined) {
+    updates.easyMode = parsed.data.easyMode ? 1 : 0
   }
   if (parsed.data.archived !== undefined) {
     updates.archivedAt = parsed.data.archived ? Date.now() : null
@@ -171,7 +177,7 @@ adminPlayerRoutes.post('/:id/coins', async (c) => {
     `UPDATE players
      SET coins = MAX(0, coins + ?)
      WHERE id = ?
-     RETURNING id, name, avatar_asset_id, avatar_r2_key, coins, session_minutes, created_at, archived_at`
+     RETURNING id, name, avatar_asset_id, avatar_r2_key, coins, session_minutes, easy_mode, created_at, archived_at`
   ).bind(delta, playerId)
 
   const [, updateResult] = await c.env.DB.batch([insertEventStatement, updatePlayerStatement])
@@ -350,6 +356,7 @@ function toPlayer(row: typeof players.$inferSelect): Player {
     avatarUrl: row.avatarR2Key ? `${MEDIA_PREFIX}${row.avatarR2Key}` : null,
     coins: row.coins,
     sessionMinutes: row.sessionMinutes,
+    easyMode: row.easyMode === 1,
     createdAt: row.createdAt,
     archivedAt: row.archivedAt
   }
@@ -363,6 +370,7 @@ function rawRowToPlayer(row: PlayerRowRaw): Player {
     avatarUrl: row.avatar_r2_key ? `${MEDIA_PREFIX}${row.avatar_r2_key}` : null,
     coins: row.coins,
     sessionMinutes: row.session_minutes,
+    easyMode: row.easy_mode === 1,
     createdAt: row.created_at,
     archivedAt: row.archived_at
   }

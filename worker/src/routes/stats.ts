@@ -306,6 +306,7 @@ function toPlayer(row: typeof players.$inferSelect): Player {
     avatarUrl: row.avatarR2Key ? `${MEDIA_PREFIX}${row.avatarR2Key}` : null,
     coins: row.coins,
     createdAt: row.createdAt,
+    easyMode: row.easyMode === 1,
     id: row.id,
     name: row.name,
     sessionMinutes: row.sessionMinutes

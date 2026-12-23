@@ -3,17 +3,21 @@ import { partitionAssetCatalog } from '@gaspacho/shared'
 import { describe, expect, it } from 'vitest'
 
 import {
+  clampPointerToCircle,
   createGameSimulation,
   createInputState,
+  POINTER_AUTO_STOP_SEC,
+  POINTER_CAPTURE_RADIUS_PX,
   POINTER_DEADZONE_RADIUS_PX,
   POINTER_FULL_SPEED_RADIUS_PX,
   stepSimulation
 } from '../src/game/simulation.ts'
 
-function createSim() {
+function createSim(easyMode = false) {
   const sim = createGameSimulation({
     assets: [],
     catalog: partitionAssetCatalog([]),
+    easyMode,
     heroAssetId: null,
     heroFallbackKey: 'patate',
     worldSeed: 123
@@ -80,5 +84,94 @@ describe('mouse & trackpad deadzone movement', () => {
 
     expect(sim.player.vx).toBeLessThan(-50)
     expect(sim.player.facingX).toBe(-1)
+  })
+
+  it('clamps captured cursor offsets inside the circular zone around the hero', () => {
+    const inside = clampPointerToCircle(40, 30)
+    expect(inside).toEqual({ x: 40, y: 30 })
+
+    const outside = clampPointerToCircle(400, 300)
+    expect(Math.hypot(outside.x, outside.y)).toBeCloseTo(POINTER_CAPTURE_RADIUS_PX, 4)
+    expect(outside.x / outside.y).toBeCloseTo(400 / 300, 4)
+  })
+
+  it('stops movement and recenters the cursor after drifting too long without pointer movement', () => {
+    const sim = createSim()
+    const input = createInputState()
+    input.pointerActive = true
+    input.pointerLocked = true
+    input.pointerOffsetX = 120
+    input.pointerOffsetY = 0
+
+    // Simulate slightly past POINTER_AUTO_STOP_SEC without any new pointer movement.
+    const steps = Math.ceil((POINTER_AUTO_STOP_SEC + 0.2) / 0.05)
+    for (let i = 0; i < steps; i++) {
+      stepSimulation(sim, input, 0.05)
+    }
+
+    expect(input.pointerOffsetX).toBe(0)
+    expect(input.pointerOffsetY).toBe(0)
+  })
+
+  it('auto-swings melee and auto-shoots ranged weapons on enemy proximity in easy mode only', () => {
+    const easyMeleeSim = createSim(true)
+    easyMeleeSim.player.weapon = {
+      ammoAssetId: null,
+      assetId: null,
+      kind: 'blunt',
+      reachPx: 80,
+      variantIndex: 0
+    }
+    const baseEnemy = {
+      assetId: null,
+      facingX: -1 as const,
+      hitFlashSec: 0,
+      hp: 2,
+      isBlob: false,
+      isExplosive: false,
+      isGigaBoss: false,
+      isMega: false,
+      isMiniBlob: false,
+      maxHp: 2,
+      scale: 1,
+      spawnId: 'easy:melee-target',
+      stompCooldownSec: 0,
+      variantIndex: 0,
+      vx: 0,
+      vy: 0,
+      wanderAngle: 0,
+      wanderTimerSec: 2,
+      wobblePhase: 0,
+      x: easyMeleeSim.player.x + 65,
+      y: easyMeleeSim.player.y
+    }
+    easyMeleeSim.enemies = [{ ...baseEnemy }]
+    stepSimulation(easyMeleeSim, createInputState(), 0.016)
+    expect(easyMeleeSim.player.swingTimerSec).toBeGreaterThan(0)
+
+    const normalSim = createSim(false)
+    normalSim.player.weapon = { ...easyMeleeSim.player.weapon }
+    normalSim.enemies = [{ ...baseEnemy }]
+    stepSimulation(normalSim, createInputState(), 0.016)
+    expect(normalSim.player.swingTimerSec).toBe(0)
+
+    const easyShootSim = createSim(true)
+    easyShootSim.player.weapon = {
+      ammoAssetId: null,
+      assetId: null,
+      kind: 'shooting',
+      reachPx: 80,
+      variantIndex: 0
+    }
+    easyShootSim.enemies = [
+      {
+        ...baseEnemy,
+        spawnId: 'easy:shoot-target',
+        x: easyShootSim.player.x + 220,
+        y: easyShootSim.player.y
+      }
+    ]
+    stepSimulation(easyShootSim, createInputState(), 0.016)
+    expect(easyShootSim.projectiles.length).toBeGreaterThan(0)
   })
 })

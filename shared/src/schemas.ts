@@ -74,6 +74,7 @@ export const playerSchema = z.object({
   avatarUrl: z.string().min(1).nullable().default(null),
   coins: z.number().int().min(0),
   sessionMinutes: z.number().int().min(SESSION_MINUTES_MIN).max(SESSION_MINUTES_MAX),
+  easyMode: z.boolean().default(false),
   createdAt: z.number().int(),
   archivedAt: z.number().int().nullable()
 })
@@ -89,7 +90,8 @@ export const createPlayerInputSchema = z.object({
     .int()
     .min(SESSION_MINUTES_MIN)
     .max(SESSION_MINUTES_MAX)
-    .default(SESSION_MINUTES_DEFAULT)
+    .default(SESSION_MINUTES_DEFAULT),
+  easyMode: z.boolean().default(false)
 })
 
 export type CreatePlayerInput = z.infer<typeof createPlayerInputSchema>
@@ -98,6 +100,7 @@ export const updatePlayerInputSchema = z.object({
   name: z.string().trim().min(1).max(40).optional(),
   avatarAssetId: z.string().min(1).nullable().optional(),
   sessionMinutes: z.number().int().min(SESSION_MINUTES_MIN).max(SESSION_MINUTES_MAX).optional(),
+  easyMode: z.boolean().optional(),
   archived: z.boolean().optional()
 })
 

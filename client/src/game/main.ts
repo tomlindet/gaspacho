@@ -16,6 +16,7 @@ import { triggerChaos } from './chaos.ts'
 import { createMusicController } from './music.ts'
 import { createGameRenderer } from './renderer.ts'
 import {
+  clampPointerToCircle,
   createGameSimulation,
   createInputState,
   type GameSimulation,
@@ -302,6 +303,28 @@ function bootArcade(
     }
   }
 
+  function requestCursorCapture(): void {
+    if (document.pointerLockElement === canvas) return
+    try {
+      const maybePromise: unknown = canvas.requestPointerLock()
+      if (maybePromise instanceof Promise) {
+        void maybePromise.catch(() => undefined)
+      }
+    } catch {
+      // Browsers without Pointer Lock or non-gesture calls fall back cleanly to normal pointer steering.
+    }
+  }
+
+  function releaseCursorCapture(): void {
+    if (document.pointerLockElement === canvas) {
+      try {
+        document.exitPointerLock()
+      } catch {
+        // Ignore browser exit errors.
+      }
+    }
+  }
+
   function beginActivePlay(payload: ArcadeLaunchPayload): void {
     isPlaying = true
     finaleTriggered = false
@@ -309,6 +332,9 @@ function bootArcade(
     activeHero = payload.hero
     input.heldCodes.clear()
     input.pointerActive = false
+    input.pointerIdleSec = 0
+    input.pointerOffsetX = 0
+    input.pointerOffsetY = 0
     input.swingQueued = false
     input.swapQueued = false
     input.honkQueued = false
@@ -318,6 +344,7 @@ function bootArcade(
     activeSim = createGameSimulation({
       assets: loadedAssets,
       catalog: partitionAssetCatalog(loadedAssets),
+      easyMode: payload.player?.easyMode ?? false,
       heroAssetId: payload.hero.assetId,
       heroFallbackKey: payload.hero.fallbackKey,
       worldSeed
@@ -346,6 +373,7 @@ function bootArcade(
 
   function returnToArcade(): void {
     flushSessionStats({ keepalive: true })
+    releaseCursorCapture()
     isPlaying = false
     activeSim = null
     activeTimer = null
@@ -357,6 +385,7 @@ function bootArcade(
     farewellShown = false
     input.heldCodes.clear()
     input.pointerActive = false
+    input.pointerLocked = false
     timerHud.hide()
     music.setMode('silent')
     void arcadeUi.openHome()
@@ -395,8 +424,23 @@ function bootArcade(
     const rect = canvas.getBoundingClientRect()
     input.pointerOffsetX = event.clientX - rect.left - rect.width / 2
     input.pointerOffsetY = event.clientY - rect.top - rect.height / 2
+    input.pointerIdleSec = 0
     input.pointerActive = true
   }
+
+  document.addEventListener('pointerlockchange', () => {
+    const locked = document.pointerLockElement === canvas
+    input.pointerLocked = locked
+    input.pointerIdleSec = 0
+    if (locked) {
+      // Center virtual cursor inside the hero deadzone when entering capture so there is no sudden lunge.
+      input.pointerOffsetX = 0
+      input.pointerOffsetY = 0
+      input.pointerActive = true
+    } else {
+      input.pointerActive = false
+    }
+  })
 
   // Unlock Web Audio cleanly on any first user gesture, handle splash taps, and click-to-swing.
   window.addEventListener(
@@ -415,10 +459,17 @@ function bootArcade(
         }
         return
       }
-      if (!isPlaying || event.target !== canvas) return
-      updatePointerFromEvent(event)
-      if (event.button === 0 && event.pointerType !== 'touch') {
-        input.swingQueued = true
+      if (!isPlaying || finaleTriggered || event.target !== canvas) return
+      if (event.pointerType !== 'touch') {
+        if (!input.pointerLocked) {
+          updatePointerFromEvent(event)
+          requestCursorCapture()
+        }
+        if (event.button === 0) {
+          input.swingQueued = true
+        }
+      } else {
+        updatePointerFromEvent(event)
       }
     },
     { passive: true }
@@ -427,7 +478,20 @@ function bootArcade(
   window.addEventListener(
     'pointermove',
     (event) => {
-      if (!isPlaying || activeSplash) return
+      if (!isPlaying || activeSplash || finaleTriggered) return
+      if (input.pointerLocked) {
+        const clamped = clampPointerToCircle(
+          input.pointerOffsetX + event.movementX,
+          input.pointerOffsetY + event.movementY
+        )
+        input.pointerOffsetX = clamped.x
+        input.pointerOffsetY = clamped.y
+        if (Math.abs(event.movementX) > 0.5 || Math.abs(event.movementY) > 0.5) {
+          input.pointerIdleSec = 0
+        }
+        input.pointerActive = true
+        return
+      }
       // On touchscreens, only steer while a finger is actively pressed.
       if (event.pointerType === 'touch' && event.buttons === 0) return
       updatePointerFromEvent(event)
@@ -533,6 +597,7 @@ function bootArcade(
 
       if (snapshot.phase === 'ended' && !finaleTriggered) {
         finaleTriggered = true
+        releaseCursorCapture()
         music.setMode('silent')
         triggerFinale(activeSim)
         flushSessionStats({ ended: true, keepalive: true })

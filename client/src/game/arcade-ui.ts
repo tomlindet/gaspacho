@@ -49,6 +49,8 @@ type ScreenState =
       player: Player | null
       session: ActiveSession | null
       isFreePlay: boolean
+      busy: boolean
+      errorText: string | null
     }
   | { phase: 'farewell'; hero: HeroOption }
 
@@ -142,7 +144,7 @@ export function createArcadeUi(options: {
     })
   }
 
-  async function handleStartOrResume(): Promise<void> {
+  function handleStartOrResume(): void {
     if (screen.phase !== 'coin-gate' || screen.busy) return
     unlockAudio()
     const currentPlayer = screen.player
@@ -151,6 +153,8 @@ export function createArcadeUi(options: {
     if (existing) {
       playSound('powerUp')
       setScreen({
+        busy: false,
+        errorText: null,
         isFreePlay: false,
         phase: 'hero-pick',
         player: currentPlayer,
@@ -160,35 +164,17 @@ export function createArcadeUi(options: {
       return
     }
 
-    const currentCoinGate = screen
-    const seq = setScreen({ ...currentCoinGate, busy: true, errorText: null })
-    render()
+    if (currentPlayer.coins <= 0) return
 
-    const res = await startArcadeSession(currentPlayer.id)
-    if (seq !== screenSeq) return
-
-    if (!res.ok) {
-      playSound('chaosBurst')
-      screen = {
-        ...currentCoinGate,
-        busy: false,
-        errorText: FR.arcade.sessionError
-      }
-      render()
-      return
-    }
-
+    // Do not start the server session timer yet: wait until the child actually picks a hero!
     playSound('coinClink')
-    const updatedPlayer: Player = {
-      ...currentPlayer,
-      coins: res.value.coinsRemaining
-    }
-    players = players.map((p) => (p.id === updatedPlayer.id ? updatedPlayer : p))
     setScreen({
+      busy: false,
+      errorText: null,
       isFreePlay: false,
       phase: 'hero-pick',
-      player: updatedPlayer,
-      session: res.value
+      player: currentPlayer,
+      session: null
     })
     render()
   }
@@ -197,6 +183,8 @@ export function createArcadeUi(options: {
     unlockAudio()
     playSound('coinClink')
     setScreen({
+      busy: false,
+      errorText: null,
       isFreePlay: true,
       phase: 'hero-pick',
       player: null,
@@ -205,15 +193,47 @@ export function createArcadeUi(options: {
     render()
   }
 
-  function pickHero(hero: HeroOption): void {
-    if (screen.phase !== 'hero-pick') return
+  async function pickHero(hero: HeroOption): Promise<void> {
+    if (screen.phase !== 'hero-pick' || screen.busy) return
     unlockAudio()
+
+    let session = screen.session
+    let player = screen.player
+    const isFreePlay = screen.isFreePlay
+
+    if (!isFreePlay && !session && player) {
+      const currentHeroPick = screen
+      const seq = setScreen({ ...currentHeroPick, busy: true, errorText: null })
+      render()
+
+      const res = await startArcadeSession(player.id)
+      if (seq !== screenSeq) return
+
+      if (!res.ok) {
+        playSound('chaosBurst')
+        screen = {
+          ...currentHeroPick,
+          busy: false,
+          errorText: FR.arcade.sessionError
+        }
+        render()
+        return
+      }
+
+      session = res.value
+      player = {
+        ...player,
+        coins: res.value.coinsRemaining
+      }
+      players = players.map((p) => (p.id === player?.id ? player : p))
+    }
+
     playSound('powerUp')
     const payload: ArcadeLaunchPayload = {
       hero,
-      isFreePlay: screen.isFreePlay,
-      player: screen.player,
-      session: screen.session
+      isFreePlay,
+      player,
+      session
     }
     container.hidden = true
     options.onLaunchGame(payload)
@@ -478,7 +498,7 @@ export function createArcadeUi(options: {
         resumeBtn.className = 'big-arcade-btn is-green'
         setIconLabel(resumeBtn, 'play', FR.arcade.resumeSession)
         resumeBtn.addEventListener('click', () => {
-          void handleStartOrResume()
+          handleStartOrResume()
         })
         card.append(badge, resumeBtn)
       } else if (player.coins > 0) {
@@ -503,7 +523,7 @@ export function createArcadeUi(options: {
           coinBtn.append(coin, text)
         }
         coinBtn.addEventListener('click', () => {
-          void handleStartOrResume()
+          handleStartOrResume()
         })
         card.append(coinBtn)
       } else {
@@ -529,10 +549,30 @@ export function createArcadeUi(options: {
     }
 
     if (screen.phase === 'hero-pick') {
+      if (!screen.session) {
+        const backBtn = document.createElement('button')
+        backBtn.type = 'button'
+        backBtn.className = 'arcade-back-btn'
+        backBtn.disabled = screen.busy
+        setIconLabel(backBtn, 'back', FR.arcade.backToArcade)
+        backBtn.addEventListener('click', () => {
+          setScreen({ errorText: null, phase: 'players' })
+          render()
+        })
+        card.append(backBtn)
+      }
+
       const title = document.createElement('h2')
       title.className = 'arcade-title is-medium'
       title.textContent = FR.arcade.pickHero
       card.append(title)
+
+      if (screen.errorText) {
+        const errP = document.createElement('p')
+        errP.className = 'arcade-notice'
+        errP.textContent = screen.errorText
+        card.append(errP)
+      }
 
       const heroes = options.getHeroOptions()
       if (heroes.length === 0) {
@@ -553,6 +593,7 @@ export function createArcadeUi(options: {
           const tile = document.createElement('button')
           tile.type = 'button'
           tile.className = 'hero-tile'
+          tile.disabled = screen.busy
 
           const img = document.createElement('img')
           img.className = 'hero-portrait'
@@ -565,7 +606,7 @@ export function createArcadeUi(options: {
 
           tile.append(img, label)
           tile.addEventListener('click', () => {
-            pickHero(hero)
+            void pickHero(hero)
           })
           grid.append(tile)
         }
