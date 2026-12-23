@@ -106,24 +106,6 @@ body.page-tool {
   padding: 24px;
 }
 
-.arcade-overlaybutton,
-input,
-select,
-textarea {
-  font: inherit;
-}
-
-.hand-icon {
-  width: 1.25em;
-  height: 1.25em;
-  flex-shrink: 0;
-  vertical-align: -0.25em;
-}
-
-[hidden] {
-  display: none;
-}
-
 .tool-shell {
   max-width: 960px;
   margin: 0 auto;

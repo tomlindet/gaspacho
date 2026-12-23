@@ -668,6 +668,7 @@ body.page-tool {
   gap: 6px;
 }
 
+.scan-field[hidden],
 .scan-brush-options[hidden],
 .scan-color-options[hidden] {
   display: none;
