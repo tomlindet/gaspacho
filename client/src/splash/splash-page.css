@@ -25,13 +25,12 @@
 .splash-teaser-hint {
   margin: 0;
   padding: 6px 16px;
-  border-radius: 999px;
+  border-radius: var(--radius-hand);
   background: rgba(255, 253, 247, 0.92);
   border: 2.5px solid var(--ink);
-  font-size: 0.95rem;
-  font-weight: 800;
+  font-size: 1.15rem;
+  font-weight: 400;
   color: var(--ink);
-  box-shadow: 0 3px 0 var(--ink);
 }
 
 .splash-bar {
@@ -50,13 +49,12 @@
   min-height: 48px;
   padding: 10px 20px;
   border: 3px solid var(--ink);
-  border-radius: 999px;
+  border-radius: var(--radius-hand);
   background: var(--paper-card);
   color: var(--ink);
-  font-size: 1rem;
-  font-weight: 900;
+  font-size: 1.25rem;
+  font-weight: 400;
   cursor: pointer;
-  box-shadow: 0 4px 0 var(--ink);
   transition:
     transform 80ms ease,
     box-shadow 80ms ease;
@@ -64,7 +62,6 @@
 
 .splash-btn:active {
   transform: translateY(2px);
-  box-shadow: 0 2px 0 var(--ink);
 }
 
 .splash-btn-gold {

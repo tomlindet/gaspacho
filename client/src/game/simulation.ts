@@ -17,6 +17,8 @@ import {
   type WorldSpawn
 } from '@gaspacho/shared'
 
+import type { IconName } from '../hand-drawn.ts'
+
 import { playSound } from './audio.ts'
 import {
   type ChaosState,
@@ -321,7 +323,7 @@ export type FxParticle = {
 
 export type ActiveEventBanner = {
   kind: SandboxEventKind | 'story'
-  icon: string
+  icon: IconName
   label: string
   remainingSec: number
   totalSec: number
@@ -1134,7 +1136,7 @@ function updateStoryElements(sim: GameSimulation, dt: number): void {
       spawnConfettiBurst(sim, CAVE_CRYSTAL_X, CAVE_CRYSTAL_Y - 24, 48)
       spawnFxRing(sim, CAVE_CRYSTAL_X, CAVE_CRYSTAL_Y - 12, '#3bc9db', 96)
       sim.activeEvent = {
-        icon: '💎',
+        icon: 'crystal',
         kind: 'story',
         label: FR.arcade.story.crystalCollected,
         remainingSec: 5.5,
@@ -1200,7 +1202,7 @@ function updateStoryElements(sim: GameSimulation, dt: number): void {
     })
 
     sim.activeEvent = {
-      icon: '⚡',
+      icon: 'bolt',
       kind: 'story',
       label: FR.arcade.story.bossSummoned,
       remainingSec: 5.5,
@@ -1221,7 +1223,7 @@ function updateStoryElements(sim: GameSimulation, dt: number): void {
     spawnConfettiBurst(sim, story.fairy.x, story.fairy.y - 36, 30)
     spawnFxRing(sim, story.fairy.x, story.fairy.y - 24, '#ff85b3', 72)
     sim.activeEvent = {
-      icon: '🧚',
+      icon: 'fairy',
       kind: 'story',
       label: FR.arcade.story.boonFairy,
       remainingSec: 5,
@@ -1242,7 +1244,7 @@ function updateStoryElements(sim: GameSimulation, dt: number): void {
     spawnConfettiBurst(sim, story.magician.x, story.magician.y - 36, 30)
     spawnFxRing(sim, story.magician.x, story.magician.y - 24, '#9775fa', 72)
     sim.activeEvent = {
-      icon: '🪄',
+      icon: 'wand',
       kind: 'story',
       label: FR.arcade.story.boonMagician,
       remainingSec: 5,
@@ -1273,7 +1275,7 @@ function updateStoryElements(sim: GameSimulation, dt: number): void {
     playSound('magicChime')
     spawnStars(sim, p.x, p.y - 20, 8)
     sim.activeEvent = {
-      icon: '💎',
+      icon: 'crystal',
       kind: 'story',
       label: FR.arcade.story.caveEntered,
       remainingSec: 3.5,
@@ -1372,7 +1374,7 @@ function defeatEnemy(sim: GameSimulation, index: number): void {
     dropRandomWeapon(sim, enemy.x - 28, enemy.y + 34)
     dropRandomWeapon(sim, enemy.x + 28, enemy.y + 34)
     sim.activeEvent = {
-      icon: '👑',
+      icon: 'crown',
       kind: 'story',
       label: FR.arcade.story.bossDefeated,
       remainingSec: 6.5,
@@ -1811,8 +1813,14 @@ function updateEvents(sim: GameSimulation, dt: number): void {
 
 function triggerSandboxEvent(sim: GameSimulation, kind: SandboxEventKind, rng: () => number): void {
   playSound('eventFanfare')
-  const icon =
-    kind === 'foodRain' ? '🍩' : kind === 'megaMonster' ? '👾' : kind === 'weaponPile' ? '🎁' : '🐾'
+  const icon: IconName =
+    kind === 'foodRain'
+      ? 'apple'
+      : kind === 'megaMonster'
+        ? 'monster'
+        : kind === 'weaponPile'
+          ? 'gift'
+          : 'paw'
   sim.activeEvent = {
     icon,
     kind,
@@ -1983,8 +1991,8 @@ function updateWeather(sim: GameSimulation, dt: number): void {
   weather.usedKinds.push(chosen)
   weather.particles = createWeatherParticles(chosen, sim.cameraX, sim.cameraY, rng)
 
-  const icon =
-    chosen === 'rain' ? '🌧️' : chosen === 'leaves' ? '🍂' : chosen === 'snow' ? '❄️' : '🔦'
+  const icon: IconName =
+    chosen === 'rain' ? 'rain' : chosen === 'leaves' ? 'leaf' : chosen === 'snow' ? 'snow' : 'torch'
   playSound('magicChime')
   sim.activeEvent = {
     icon,

@@ -1,15 +1,16 @@
 // Dedicated Story ("Histoire") section in /admin for special unique world sprites.
 import { type Asset, FR, STORY_ROLES, type StoryRole } from '@gaspacho/shared'
 
+import { createIcon, type IconName } from '../hand-drawn.ts'
 import { clearAndAppend, el } from './dom.ts'
 
-const STORY_ROLE_EMOJI: Record<StoryRole, string> = {
-  arcade_coin: '🪙',
-  crystal: '💎',
-  crystal_cave: '🏔️',
-  fairy: '🧚',
-  magician: '🧙',
-  splash_tomato: '🍅'
+const STORY_ROLE_ICON: Record<StoryRole, IconName> = {
+  arcade_coin: 'star',
+  crystal: 'crystal',
+  crystal_cave: 'torch',
+  fairy: 'fairy',
+  magician: 'wand',
+  splash_tomato: 'tomato'
 }
 
 function findLatestStoryAsset(assets: readonly Asset[], role: StoryRole): Asset | null {
@@ -45,20 +46,17 @@ export function renderStoryPanel(container: HTMLElement, assets: readonly Asset[
       img.loading = 'lazy'
       thumbWrap.append(img)
     } else {
-      const placeholder = el(
-        'div',
-        'admin-empty',
-        `${STORY_ROLE_EMOJI[role]} ${FR.admin.storyEmptySlot}`
-      )
+      const placeholder = el('div', 'admin-empty')
+      placeholder.append(createIcon(STORY_ROLE_ICON[role]), ` ${FR.admin.storyEmptySlot}`)
       thumbWrap.append(placeholder)
     }
     card.append(thumbWrap)
 
     const body = el('div', 'admin-asset-body')
     const head = el('div', 'admin-asset-head')
-    head.append(
-      el('div', 'admin-asset-name', `${STORY_ROLE_EMOJI[role]} ${FR.labels.storyRole[role]}`)
-    )
+    const name = el('div', 'admin-asset-name')
+    name.append(createIcon(STORY_ROLE_ICON[role]), ` ${FR.labels.storyRole[role]}`)
+    head.append(name)
     if (activeAsset) {
       head.append(el('span', 'admin-badge', activeAsset.name))
     }

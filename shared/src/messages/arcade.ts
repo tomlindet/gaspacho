@@ -39,28 +39,29 @@ export const ARCADE_MESSAGES = {
   splashSkipHint: 'Appuie sur Espace ou clique pour passer',
   startPlay: 'Jouer !',
   story: {
-    boonFairy: '✨ Bénédiction de la Fée !',
-    boonMagician: '🪄 Pouvoir du Magicien !',
-    bossDefeated: '👑 Giga-Boss vaincu ! Bravo !',
-    bossSummoned: '⚡ Le Giga-Boss arrive !',
-    caveEntered: '💎 Géode de cristal !',
-    crystalCollected: '💎 Cristal trouvé ! Direction le socle !',
+    boonFairy: 'Bénédiction de la Fée !',
+    boonMagician: 'Pouvoir du Magicien !',
+    bossDefeated: 'Giga-Boss vaincu ! Bravo !',
+    bossSummoned: 'Le Giga-Boss arrive !',
+    caveEntered: 'Géode de cristal !',
+    crystalCollected: 'Cristal trouvé ! Direction le socle !',
     exitCave: 'Sortie',
     gooBounce: 'Plouf dans la gelée !'
   },
   swapKeyHint: 'Monture',
   swingKeyHint: 'Taper',
-  teaserClosingMode: 'Soirée 🌙',
-  teaserOpeningMode: 'Début ☀️',
+  teaserClosingMode: 'Soirée',
+  teaserOpeningMode: 'Début',
   teaserReplay: 'Rejouer !',
   teaserSubtitle: 'Touche les lettres !',
   teaserTitle: 'Le monde de Gaspacho — Bientôt !',
   timerLabel: 'Temps restant de la partie',
   title: 'Le monde de Gaspacho',
+  titlePrefix: 'Le monde de',
   weather: {
-    flashlight: '🔦 Nuit à la lampe torche !',
-    leaves: '🍂 Tourbillon de feuilles !',
-    rain: '🌧️ Pluie de crayons !',
-    snow: '❄️ Neige qui rebondit !'
+    flashlight: 'Nuit à la lampe torche !',
+    leaves: 'Tourbillon de feuilles !',
+    rain: 'Pluie de crayons !',
+    snow: 'Neige qui rebondit !'
   }
 } as const
