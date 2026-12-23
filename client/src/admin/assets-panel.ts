@@ -75,6 +75,7 @@ function buildMetaSummaryBadge(asset: Asset): string | null {
       const parts: string[] = []
       if (asset.meta.solid) parts.push(FR.admin.solidLabel)
       if (asset.meta.wide) parts.push(FR.admin.decorWideLabel)
+      if (asset.meta.decorCluster) parts.push(FR.admin.decorClusterBadge)
       if (asset.meta.decorScale) parts.push(FR.labels.decorScale[asset.meta.decorScale])
       if (asset.meta.decorAmount) parts.push(FR.labels.decorAmount[asset.meta.decorAmount])
       return parts.length > 0 ? parts.join(' · ') : null
@@ -338,6 +339,12 @@ export function renderAssetsPanel(
             wideCheckbox.checked = asset.meta.wide ?? false
             wideLabel.append(wideCheckbox, el('span', undefined, FR.admin.decorWideLabel))
 
+            const clusterLabel = el('label', 'admin-checkbox-label')
+            const clusterCheckbox = el('input')
+            clusterCheckbox.type = 'checkbox'
+            clusterCheckbox.checked = asset.meta.decorCluster ?? false
+            clusterLabel.append(clusterCheckbox, el('span', undefined, FR.admin.decorClusterLabel))
+
             const scaleField = el('label', 'admin-field', FR.admin.decorScaleLabel)
             const scaleSelect = el('select', 'admin-select')
             const scaleNone = el('option', undefined, FR.admin.decorHintNone)
@@ -373,6 +380,8 @@ export function renderAssetsPanel(
               el('p', 'admin-safety-note', FR.admin.solidHint),
               wideLabel,
               el('p', 'admin-safety-note', FR.admin.decorWideHint),
+              clusterLabel,
+              el('p', 'admin-safety-note', FR.admin.decorClusterHint),
               scaleField,
               amountField
             )
@@ -380,6 +389,9 @@ export function renderAssetsPanel(
               const meta: AssetMeta = { solid: solidCheckbox.checked }
               if (wideCheckbox.checked) {
                 meta.wide = true
+              }
+              if (clusterCheckbox.checked) {
+                meta.decorCluster = true
               }
               if (isDecorScaleHint(scaleSelect.value)) {
                 meta.decorScale = scaleSelect.value

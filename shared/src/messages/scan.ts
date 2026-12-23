@@ -36,6 +36,7 @@ export const SCAN_MESSAGES = {
   cutFromSheet: 'Découper',
   cutoutTitle: '2. Nettoyer et retoucher',
   decorAmountLabel: 'Quantité sur la carte (facultatif)',
+  decorClusterLabel: 'En groupe (bosquets de 3 à 10, ex. arbres, champignons)',
   decorHintAuto: 'Par défaut',
   decorScaleLabel: 'Taille du décor (facultatif)',
   decorSolidLabel: 'Obstacle solide (bloque le passage)',

@@ -108,6 +108,7 @@ type ScanState = {
   lockedStoryRole: StoryRole | null
   decorSolid: boolean
   decorWide: boolean
+  decorCluster: boolean
   decorScale: DecorScaleHint | null
   decorAmount: DecorAmountHint | null
   enemyHp: number
@@ -243,6 +244,7 @@ const state: ScanState = {
   cropped: null,
   cutoutRotationQuarterTurns: 0,
   decorAmount: null,
+  decorCluster: false,
   decorScale: null,
   decorSolid: true,
   decorWide: false,
@@ -352,6 +354,7 @@ async function openInitialAuthenticatedStep(root: HTMLElement): Promise<void> {
     state.lockedStoryRole = asset.category === 'story' ? (asset.meta.storyRole ?? 'fairy') : null
     state.decorSolid = asset.meta.solid ?? true
     state.decorWide = asset.meta.wide ?? false
+    state.decorCluster = asset.meta.decorCluster ?? false
     state.decorScale = asset.meta.decorScale ?? null
     state.decorAmount = asset.meta.decorAmount ?? null
     state.enemyHp = asset.meta.enemyHp ?? 2
@@ -1936,6 +1939,18 @@ function buildCutoutCard(root: HTMLElement): HTMLElement {
   decorWideText.textContent = FR.scan.decorWideLabel
   decorWideRow.append(decorWideInput, decorWideText)
 
+  const decorClusterRow = document.createElement('label')
+  decorClusterRow.className = 'scan-checkbox-row'
+  const decorClusterInput = document.createElement('input')
+  decorClusterInput.type = 'checkbox'
+  decorClusterInput.checked = state.decorCluster
+  decorClusterInput.addEventListener('change', () => {
+    state.decorCluster = decorClusterInput.checked
+  })
+  const decorClusterText = document.createElement('span')
+  decorClusterText.textContent = FR.scan.decorClusterLabel
+  decorClusterRow.append(decorClusterInput, decorClusterText)
+
   const decorScaleLabel = document.createElement('span')
   decorScaleLabel.className = 'scan-sub-label'
   decorScaleLabel.textContent = FR.scan.decorScaleLabel
@@ -1991,6 +2006,7 @@ function buildCutoutCard(root: HTMLElement): HTMLElement {
   decorOptionsWrap.append(
     decorSolidRow,
     decorWideRow,
+    decorClusterRow,
     decorScaleLabel,
     decorScaleRow,
     decorAmountLabel,
@@ -2516,6 +2532,7 @@ function resetScannerState(): void {
   state.activeTool = 'paint-in'
   state.brushSize = 'medium'
   state.decorWide = false
+  state.decorCluster = false
   state.enemyBlob = false
   state.enemyExplodes = false
   state.tolerance = TOLERANCE_DEFAULT
@@ -2547,6 +2564,9 @@ function buildUploadMeta(): AssetMeta {
     const meta: AssetMeta = { solid: state.decorSolid }
     if (state.decorWide) {
       meta.wide = true
+    }
+    if (state.decorCluster) {
+      meta.decorCluster = true
     }
     if (state.decorScale) {
       meta.decorScale = state.decorScale

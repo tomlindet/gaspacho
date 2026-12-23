@@ -367,6 +367,11 @@ export function getUniqueDecorHomeChunk(
   }
 }
 
+const DECOR_CLUSTER_CHANCE = 0.55
+const DECOR_CLUSTER_SIZE_MIN = 3
+const DECOR_CLUSTER_SIZE_MAX = 10
+const DECOR_CLUSTER_ATTEMPTS_PER_MEMBER = 20
+
 function addDecorSpawns(
   worldSeed: number,
   chunkX: number,
@@ -449,6 +454,85 @@ function addDecorSpawns(
       y: position.y
     })
     placed.push({ radiusPx, x: position.x, y: position.y })
+
+    if (asset?.meta.decorCluster && rng() < DECOR_CLUSTER_CHANCE) {
+      addDecorClusterMembers(
+        chunkX,
+        chunkY,
+        i,
+        originX,
+        originY,
+        isOriginChunk,
+        centerX,
+        centerY,
+        asset,
+        position,
+        radiusPx,
+        spawns,
+        placed,
+        rng
+      )
+    }
+  }
+}
+
+function addDecorClusterMembers(
+  chunkX: number,
+  chunkY: number,
+  anchorIndex: number,
+  originX: number,
+  originY: number,
+  isOriginChunk: boolean,
+  centerX: number,
+  centerY: number,
+  asset: Asset,
+  anchor: { x: number; y: number },
+  anchorRadiusPx: number,
+  spawns: WorldSpawn[],
+  placed: PlacedSpawn[],
+  rng: () => number
+): void {
+  const clusterSize =
+    DECOR_CLUSTER_SIZE_MIN +
+    Math.floor(rng() * (DECOR_CLUSTER_SIZE_MAX - DECOR_CLUSTER_SIZE_MIN + 1))
+  const extraCount = clusterSize - 1
+  const scaleFactor = asset.meta.decorScale === 'small' ? 0.52 : 0.65
+  const memberRadiusPx = Math.max(26, Math.round(anchorRadiusPx * scaleFactor))
+  const margin = Math.max(TILE_SIZE_PX * 0.75, memberRadiusPx)
+  const minDist = memberRadiusPx * 1.9
+  const maxDist = memberRadiusPx * (2.6 + Math.sqrt(clusterSize) * 1.15)
+
+  for (let c = 0; c < extraCount; c++) {
+    for (let attempt = 0; attempt < DECOR_CLUSTER_ATTEMPTS_PER_MEMBER; attempt++) {
+      const angle = rng() * Math.PI * 2
+      const dist = minDist + rng() * (maxDist - minDist)
+      const x = Math.round(anchor.x + Math.cos(angle) * dist)
+      const y = Math.round(anchor.y + Math.sin(angle) * dist)
+      if (
+        x < originX + margin ||
+        x > originX + CHUNK_SIZE_PX - margin ||
+        y < originY + margin ||
+        y > originY + CHUNK_SIZE_PX - margin
+      ) {
+        continue
+      }
+      if (isOriginChunk && Math.hypot(x - centerX, y - centerY) < ORIGIN_CLEAR_RADIUS_PX) {
+        continue
+      }
+      if (!isFarEnoughFromSpawns(x, y, placed, memberRadiusPx)) {
+        continue
+      }
+      spawns.push({
+        assetId: asset.id,
+        kind: 'decor',
+        scale: computeDecorScale(asset, rng),
+        spawnId: `${String(chunkX)}:${String(chunkY)}:decor:${String(anchorIndex)}:c${String(c)}`,
+        x,
+        y
+      })
+      placed.push({ radiusPx: memberRadiusPx, x, y })
+      break
+    }
   }
 }
 

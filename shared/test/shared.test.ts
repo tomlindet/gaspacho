@@ -247,6 +247,7 @@ describe('zod boundary schemas', () => {
     expect(
       assetMetaSchema.safeParse({
         decorAmount: 'unique',
+        decorCluster: true,
         decorScale: 'large',
         solid: true,
         wide: true
@@ -336,6 +337,44 @@ describe('decor scale & amount generator hints', () => {
         expect(Math.hypot(a.x - b.x, a.y - b.y)).toBeGreaterThanOrEqual(249)
       }
     }
+  })
+
+  it('spawns decorCluster elements in deterministic clusters of 3 to 10 when enabled', () => {
+    const clusterCatalog = partitionAssetCatalog([
+      makeDecor('mushroom', { decorCluster: true, decorScale: 'small', solid: false })
+    ])
+    const plainCatalog = partitionAssetCatalog([
+      makeDecor('mushroom', { decorCluster: false, decorScale: 'small', solid: false })
+    ])
+
+    let clusterFound = false
+    for (let cx = 1; cx <= 3; cx++) {
+      const chunkA = generateChunk(777, cx, 1, clusterCatalog)
+      const chunkB = generateChunk(777, cx, 1, clusterCatalog)
+      expect(chunkA).toEqual(chunkB)
+
+      const plainChunk = generateChunk(777, cx, 1, plainCatalog)
+      const plainClusterSpawns = plainChunk.spawns.filter((s) => s.spawnId.includes(':c'))
+      expect(plainClusterSpawns).toHaveLength(0)
+
+      // Group clustered spawns by their anchor prefix (`cx:cy:decor:i`).
+      const groupSizes = new Map<string, number>()
+      for (const spawn of chunkA.spawns) {
+        if (spawn.kind !== 'decor') continue
+        const match = /^([^:]+:[^:]+:decor:\d+)(?::c\d+)?$/.exec(spawn.spawnId)
+        const groupKey = match?.[1]
+        if (!groupKey) continue
+        groupSizes.set(groupKey, (groupSizes.get(groupKey) ?? 0) + 1)
+      }
+      for (const size of groupSizes.values()) {
+        expect(size).toBeLessThanOrEqual(10)
+        if (size >= 3) {
+          clusterFound = true
+        }
+      }
+    }
+
+    expect(clusterFound).toBe(true)
   })
 })
 
