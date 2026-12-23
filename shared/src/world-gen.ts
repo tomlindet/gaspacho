@@ -367,7 +367,7 @@ export function getUniqueDecorHomeChunk(
   }
 }
 
-const DECOR_CLUSTER_CHANCE = 0.44
+const DECOR_CLUSTER_CHANCE = 0.35
 const DECOR_CLUSTER_SIZE_MIN = 3
 const DECOR_CLUSTER_SIZE_MAX = 10
 const DECOR_CLUSTER_ATTEMPTS_PER_MEMBER = 20
