@@ -111,6 +111,8 @@ type ScanState = {
   decorScale: DecorScaleHint | null
   decorAmount: DecorAmountHint | null
   enemyHp: number
+  enemyBlob: boolean
+  enemyExplodes: boolean
   foodEffect: FoodEffect
   weaponKind: WeaponKind
   ammoAssetId: string | null
@@ -247,6 +249,8 @@ const state: ScanState = {
   editHistory: [],
   editingAssetId: initialUrlQuery.assetId,
   editingRawModified: false,
+  enemyBlob: false,
+  enemyExplodes: false,
   enemyHp: 2,
   errorMessage: null,
   foodEffect: pickRandomFoodEffect(),
@@ -351,6 +355,8 @@ async function openInitialAuthenticatedStep(root: HTMLElement): Promise<void> {
     state.decorScale = asset.meta.decorScale ?? null
     state.decorAmount = asset.meta.decorAmount ?? null
     state.enemyHp = asset.meta.enemyHp ?? 2
+    state.enemyBlob = asset.meta.enemyBlob ?? false
+    state.enemyExplodes = asset.meta.enemyExplodes ?? false
     state.foodEffect = asset.meta.foodEffect ?? pickRandomFoodEffect()
     state.weaponKind = asset.meta.weaponKind ?? 'blunt'
     state.ammoAssetId = asset.meta.ammoAssetId ?? null
@@ -1774,7 +1780,7 @@ function buildCutoutCard(root: HTMLElement): HTMLElement {
     categoryField.append(categoryLabel, categoryGrid)
   }
 
-  // Enemy HP selector (only shown for enemy).
+  // Enemy HP selector + mechanic toggles (only shown for enemy).
   const enemyHpLabel = document.createElement('span')
   enemyHpLabel.className = 'scan-label'
   enemyHpLabel.textContent = FR.scan.enemyHpLabel
@@ -1796,7 +1802,32 @@ function buildCutoutCard(root: HTMLElement): HTMLElement {
     enemyHpButtons.set(hp, btn)
     enemyHpRow.append(btn)
   }
-  enemyOptionsWrap.append(enemyHpLabel, enemyHpRow)
+
+  const enemyBlobRow = document.createElement('label')
+  enemyBlobRow.className = 'scan-checkbox-row'
+  const enemyBlobInput = document.createElement('input')
+  enemyBlobInput.type = 'checkbox'
+  enemyBlobInput.checked = state.enemyBlob
+  enemyBlobInput.addEventListener('change', () => {
+    state.enemyBlob = enemyBlobInput.checked
+  })
+  const enemyBlobText = document.createElement('span')
+  enemyBlobText.textContent = FR.scan.enemyBlobLabel
+  enemyBlobRow.append(enemyBlobInput, enemyBlobText)
+
+  const enemyExplodesRow = document.createElement('label')
+  enemyExplodesRow.className = 'scan-checkbox-row'
+  const enemyExplodesInput = document.createElement('input')
+  enemyExplodesInput.type = 'checkbox'
+  enemyExplodesInput.checked = state.enemyExplodes
+  enemyExplodesInput.addEventListener('change', () => {
+    state.enemyExplodes = enemyExplodesInput.checked
+  })
+  const enemyExplodesText = document.createElement('span')
+  enemyExplodesText.textContent = FR.scan.enemyExplodesLabel
+  enemyExplodesRow.append(enemyExplodesInput, enemyExplodesText)
+
+  enemyOptionsWrap.append(enemyHpLabel, enemyHpRow, enemyBlobRow, enemyExplodesRow)
 
   // Food effect selector (pre-picked at random on each new addition, still selectable).
   const foodEffectLabel = document.createElement('span')
@@ -2485,6 +2516,8 @@ function resetScannerState(): void {
   state.activeTool = 'paint-in'
   state.brushSize = 'medium'
   state.decorWide = false
+  state.enemyBlob = false
+  state.enemyExplodes = false
   state.tolerance = TOLERANCE_DEFAULT
   state.uploading = false
   state.step = 'pick'
@@ -2524,7 +2557,14 @@ function buildUploadMeta(): AssetMeta {
     return meta
   }
   if (state.category === 'enemy') {
-    return { enemyHp: state.enemyHp }
+    const meta: AssetMeta = { enemyHp: state.enemyHp }
+    if (state.enemyBlob) {
+      meta.enemyBlob = true
+    }
+    if (state.enemyExplodes) {
+      meta.enemyExplodes = true
+    }
+    return meta
   }
   if (state.category === 'food') {
     return { foodEffect: state.foodEffect }

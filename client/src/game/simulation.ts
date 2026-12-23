@@ -203,6 +203,9 @@ export type EnemyEntity = {
   maxHp: number
   isMega: boolean
   isGigaBoss: boolean
+  isBlob: boolean
+  isMiniBlob: boolean
+  isExplosive: boolean
   stompCooldownSec: number
   scale: number
   wobblePhase: number
@@ -1218,8 +1221,11 @@ function updateStoryElements(sim: GameSimulation, dt: number): void {
       facingX: 1,
       hitFlashSec: 0,
       hp: 10,
+      isBlob: false,
+      isExplosive: false,
       isGigaBoss: true,
       isMega: true,
+      isMiniBlob: false,
       maxHp: 10,
       scale: 2.8,
       spawnId: 'story:giga-boss',
@@ -1420,6 +1426,10 @@ function defeatEnemy(sim: GameSimulation, index: number): void {
     return
   }
 
+  if (enemy.isBlob && !enemy.isMiniBlob) {
+    spawnBlobSplitChildren(sim, enemy)
+  }
+
   if (enemy.isMega) {
     // Huge rainbow celebration!
     triggerChaos(sim.chaos, enemy.x, enemy.y - 40, 'mega-monster-victory')
@@ -1442,6 +1452,89 @@ function defeatEnemy(sim: GameSimulation, index: number): void {
     dropRandomFood(sim, enemy.x, enemy.y)
   } else if (dropRoll < 0.48) {
     dropRandomWeapon(sim, enemy.x, enemy.y)
+  }
+}
+
+function spawnBlobSplitChildren(sim: GameSimulation, parent: EnemyEntity): void {
+  const splitCount = Math.random() < 0.5 ? 2 : 3
+  const baseAngle = Math.random() * Math.PI * 2
+  const miniScale = Math.max(0.48, parent.scale * 0.56)
+  spawnFxRing(sim, parent.x, parent.y - 16, '#4fa444', 74)
+  spawnConfettiBurst(sim, parent.x, parent.y - 20, 14)
+
+  for (let i = 0; i < splitCount; i++) {
+    const angle = baseAngle + (Math.PI * 2 * i) / splitCount + (Math.random() - 0.5) * 0.35
+    const offsetDist = 20 * parent.scale
+    const burstSpeed = 175 + Math.random() * 45
+    const childSpawnId = `blob-split:${String(sim.dropCounter++)}`
+    // Protect freshly split mini blobs from being clipped by the same active swing frames.
+    sim.player.swingHitIds.add(childSpawnId)
+    sim.enemies.push({
+      assetId: parent.assetId,
+      facingX: Math.cos(angle) < 0 ? -1 : 1,
+      hitFlashSec: 0.14,
+      hp: 1,
+      isBlob: false,
+      isExplosive: parent.isExplosive,
+      isGigaBoss: false,
+      isMega: false,
+      isMiniBlob: true,
+      maxHp: 1,
+      scale: miniScale,
+      spawnId: childSpawnId,
+      stompCooldownSec: 0,
+      variantIndex: parent.variantIndex,
+      vx: Math.cos(angle) * burstSpeed,
+      vy: Math.sin(angle) * burstSpeed,
+      wanderAngle: angle,
+      wanderTimerSec: 1.2 + Math.random(),
+      wobblePhase: Math.random() * Math.PI * 2,
+      x: parent.x + Math.cos(angle) * offsetDist,
+      y: parent.y + Math.sin(angle) * offsetDist
+    })
+  }
+}
+
+function explodeEnemyOnContact(
+  sim: GameSimulation,
+  index: number,
+  bounceAngle: number,
+  playerScale: number
+): void {
+  const enemy = sim.enemies[index]
+  if (!enemy) return
+  const p = sim.player
+
+  sim.enemies.splice(index, 1)
+  sim.clearedSpawnIds.add(enemy.spawnId)
+
+  p.vx = Math.cos(bounceAngle) * 560
+  p.vy = Math.sin(bounceAngle) * 560
+  p.hopHeight = 42
+  p.invulnSec = 1.35
+  p.starBounceSec = 1.0
+  p.hitFlashSec = 0.25
+  sim.shakeIntensity = Math.max(sim.shakeIntensity, 13)
+
+  playSound('chaosBurst')
+  playSound('enemyHit')
+  spawnFxRing(sim, enemy.x, enemy.y - 18, '#df3b2c', 124)
+  spawnFxRing(sim, enemy.x, enemy.y - 18, '#f5c423', 84)
+  spawnConfettiBurst(sim, enemy.x, enemy.y - 20, 32)
+  spawnStars(sim, p.x, p.y - 42 * playerScale, 10)
+
+  // Blast wave playfully knocks back nearby enemies too!
+  const blastRadius = 150
+  for (const other of sim.enemies) {
+    const dx = other.x - enemy.x
+    const dy = other.y - enemy.y
+    const dist = Math.hypot(dx, dy)
+    if (dist > 0 && dist < blastRadius) {
+      const push = ((blastRadius - dist) / blastRadius) * 420
+      other.vx += (dx / dist) * push
+      other.vy += (dy / dist) * push
+      other.hitFlashSec = Math.max(other.hitFlashSec, 0.14)
+    }
   }
 }
 
@@ -1501,11 +1594,15 @@ function updateEnemies(sim: GameSimulation, dt: number): void {
       enemy.x += enemy.vx * dt
       enemy.y += enemy.vy * dt
 
-      // Contact with player causes a harmless goofy bounce with cartoon stars!
+      // Contact with player: explosive enemies detonate on contact; others bounce comically!
       const playerScale = getPlayerScale(p)
       const contactDist = 30 * enemy.scale + 24 * playerScale
       if (distToPlayer < contactDist && p.invulnSec <= 0) {
         const bounceAngle = Math.atan2(p.y - enemy.y, p.x - enemy.x)
+        if (enemy.isExplosive && !enemy.isGigaBoss) {
+          explodeEnemyOnContact(sim, i, bounceAngle, playerScale)
+          return
+        }
         p.vx = Math.cos(bounceAngle) * 340
         p.vy = Math.sin(bounceAngle) * 340
         p.hopHeight = 28
@@ -1907,8 +2004,11 @@ function triggerSandboxEvent(sim: GameSimulation, kind: SandboxEventKind, rng: (
       facingX: 1,
       hitFlashSec: 0,
       hp: 5,
+      isBlob: enemyAsset?.meta.enemyBlob ?? false,
+      isExplosive: enemyAsset?.meta.enemyExplodes ?? false,
       isGigaBoss: false,
       isMega: true,
+      isMiniBlob: false,
       maxHp: 5,
       scale: 2.15,
       spawnId: `mega:${String(sim.eventIndex)}`,
@@ -2178,8 +2278,11 @@ function hydrateSingleSpawn(
         facingX: 1,
         hitFlashSec: 0,
         hp: maxHp,
+        isBlob: asset?.meta.enemyBlob ?? false,
+        isExplosive: asset?.meta.enemyExplodes ?? false,
         isGigaBoss: false,
         isMega: false,
+        isMiniBlob: false,
         maxHp,
         scale: spawn.scale,
         spawnId: spawn.spawnId,

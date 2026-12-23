@@ -79,8 +79,12 @@ function buildMetaSummaryBadge(asset: Asset): string | null {
       if (asset.meta.decorAmount) parts.push(FR.labels.decorAmount[asset.meta.decorAmount])
       return parts.length > 0 ? parts.join(' · ') : null
     }
-    case 'enemy':
-      return `${FR.admin.enemyHpLabel}: ${String(asset.meta.enemyHp ?? ENEMY_HP_DEFAULT)}`
+    case 'enemy': {
+      const parts = [`${FR.admin.enemyHpLabel}: ${String(asset.meta.enemyHp ?? ENEMY_HP_DEFAULT)}`]
+      if (asset.meta.enemyBlob) parts.push(FR.admin.enemyBlobBadge)
+      if (asset.meta.enemyExplodes) parts.push(FR.admin.enemyExplodesBadge)
+      return parts.join(' · ')
+    }
     case 'weapon': {
       const kind = asset.meta.weaponKind ?? 'blunt'
       const kindLabel = FR.labels.weaponKind[kind]
@@ -396,10 +400,41 @@ export function renderAssetsPanel(
             hpInput.step = '1'
             hpInput.value = String(asset.meta.enemyHp ?? ENEMY_HP_DEFAULT)
             hpField.append(hpInput)
-            metaContainer.append(hpField)
-            readMeta = () => ({
-              enemyHp: clampInt(hpInput.value, 1, 10, ENEMY_HP_DEFAULT)
-            })
+
+            const blobLabel = el('label', 'admin-checkbox-label')
+            const blobCheckbox = el('input')
+            blobCheckbox.type = 'checkbox'
+            blobCheckbox.checked = asset.meta.enemyBlob ?? false
+            blobLabel.append(blobCheckbox, el('span', undefined, FR.admin.enemyBlobLabel))
+
+            const explodesLabel = el('label', 'admin-checkbox-label')
+            const explodesCheckbox = el('input')
+            explodesCheckbox.type = 'checkbox'
+            explodesCheckbox.checked = asset.meta.enemyExplodes ?? false
+            explodesLabel.append(
+              explodesCheckbox,
+              el('span', undefined, FR.admin.enemyExplodesLabel)
+            )
+
+            metaContainer.append(
+              hpField,
+              blobLabel,
+              el('p', 'admin-safety-note', FR.admin.enemyBlobHint),
+              explodesLabel,
+              el('p', 'admin-safety-note', FR.admin.enemyExplodesHint)
+            )
+            readMeta = () => {
+              const meta: AssetMeta = {
+                enemyHp: clampInt(hpInput.value, 1, 10, ENEMY_HP_DEFAULT)
+              }
+              if (blobCheckbox.checked) {
+                meta.enemyBlob = true
+              }
+              if (explodesCheckbox.checked) {
+                meta.enemyExplodes = true
+              }
+              return meta
+            }
             break
           }
           case 'weapon': {

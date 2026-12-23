@@ -42,6 +42,8 @@ export const SCAN_MESSAGES = {
   decorWideLabel: 'Format large (horizontal)',
   editCrop: 'Modifier le recadrage',
   editingExistingTitle: 'Retoucher le détourage',
+  enemyBlobLabel: 'Blob (se divise en 2–3 mini monstres en mourant)',
+  enemyExplodesLabel: 'Explosif (explose au contact du joueur)',
   enemyHpLabel: 'Coups pour vaincre',
   fileTooLarge: 'Cette photo est trop lourde (10 Mo max).',
   foodEffectLabel: 'Effet rigolo (tiré au sort)',
