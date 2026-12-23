@@ -4,6 +4,7 @@ export type WorkerBindings = {
   DB: D1Database
   MEDIA: R2Bucket
   ADMIN_PASSCODE?: string
+  LOGIN_RATE_LIMITER?: RateLimit
 }
 
 export type AppEnv = {

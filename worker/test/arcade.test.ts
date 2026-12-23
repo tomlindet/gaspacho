@@ -235,6 +235,46 @@ describe('Track B: admin auth, players, coins, and arcade sessions', () => {
       }
     })
 
+    it('rejects login attempts with 429 when LOGIN_RATE_LIMITER denies the request', async () => {
+      let remaining = 1
+      const limitedEnv: WorkerBindings = {
+        ...env,
+        LOGIN_RATE_LIMITER: {
+          limit: () => {
+            if (remaining > 0) {
+              remaining -= 1
+              return Promise.resolve({ success: true })
+            }
+            return Promise.resolve({ success: false })
+          }
+        }
+      }
+
+      const first = await app.request(
+        '/api/admin/login',
+        {
+          method: 'POST',
+          headers: { 'content-type': 'application/json' },
+          body: JSON.stringify({ passcode: 'wrong' })
+        },
+        limitedEnv
+      )
+      expect(first.status).toBe(401)
+
+      const blocked = await app.request(
+        '/api/admin/login',
+        {
+          method: 'POST',
+          headers: { 'content-type': 'application/json' },
+          body: JSON.stringify({ passcode: TEST_PASSCODE })
+        },
+        limitedEnv
+      )
+      expect(blocked.status).toBe(429)
+      expect(blocked.headers.get('retry-after')).toBe('60')
+      await expect(blocked.json()).resolves.toMatchObject({ code: 'RATE_LIMITED' })
+    })
+
     it('rejects wrong passcodes and unauthenticated admin calls', async () => {
       const badLogin = await app.request(
         '/api/admin/login',

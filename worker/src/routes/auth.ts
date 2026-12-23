@@ -8,6 +8,8 @@ import type { AppEnv } from '../env.ts'
 const ADMIN_COOKIE_NAME = 'gaspacho_admin'
 const ADMIN_SESSION_TTL_SECONDS = 60 * 60 * 24 * 7
 const ADMIN_SESSION_TTL_MS = ADMIN_SESSION_TTL_SECONDS * 1000
+const LOGIN_RATE_LIMIT_KEY = 'admin-login:global'
+const LOGIN_RATE_LIMIT_RETRY_AFTER_SECONDS = '60'
 const NONCE_BYTES = 16
 const TEXT_ENCODER = new TextEncoder()
 
@@ -31,6 +33,15 @@ authRoutes.post('/login', async (c) => {
   const configuredPasscode = c.env.ADMIN_PASSCODE
   if (!configuredPasscode) {
     return c.json({ error: 'Admin passcode is not configured', code: 'ADMIN_NOT_CONFIGURED' }, 503)
+  }
+
+  if (c.env.LOGIN_RATE_LIMITER) {
+    // Global key per colo stops distributed brute-forcing of a short family PIN.
+    const { success } = await c.env.LOGIN_RATE_LIMITER.limit({ key: LOGIN_RATE_LIMIT_KEY })
+    if (!success) {
+      c.header('Retry-After', LOGIN_RATE_LIMIT_RETRY_AFTER_SECONDS)
+      return c.json({ error: 'Too many login attempts', code: 'RATE_LIMITED' }, 429)
+    }
   }
 
   const body: unknown = await c.req.json().catch(() => null)
