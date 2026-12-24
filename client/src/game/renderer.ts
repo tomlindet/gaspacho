@@ -8,6 +8,7 @@ import {
   runChaosGuarded,
   triggerChaos
 } from './chaos.ts'
+import { drawRoughCached, roughOpts } from './rough-style.ts'
 import {
   type AnimalEntity,
   BOSS_ARENA_PAD_BOTTOM,
@@ -730,15 +731,23 @@ function drawEnemy(
     const pipSpacing = enemy.isMega ? 14 : 11
     const startX = enemy.x - ((enemy.maxHp - 1) * pipSpacing) / 2
     const pipY = enemy.y - h - hop - 10
+    const pipD = enemy.isMega ? 11 : 8
     for (let i = 0; i < enemy.maxHp; i++) {
+      const filled = i < enemy.hp
       ctx.save()
-      ctx.fillStyle = i < enemy.hp ? '#ff6b6b' : 'rgba(255,255,255,0.6)'
-      ctx.strokeStyle = '#221f1a'
-      ctx.lineWidth = 2
-      ctx.beginPath()
-      ctx.arc(startX + i * pipSpacing, pipY, enemy.isMega ? 5.5 : 4, 0, Math.PI * 2)
-      ctx.fill()
-      ctx.stroke()
+      ctx.translate(startX + i * pipSpacing, pipY)
+      drawRoughCached(ctx, `enemy-pip:${String(pipD)}:${filled ? '1' : '0'}`, (gen) =>
+        gen.circle(
+          0,
+          0,
+          pipD,
+          roughOpts(filled ? '#ff6b6b' : '#ffffff', {
+            hachureGap: 2.5,
+            roughness: 0.9,
+            strokeWidth: 1.8
+          })
+        )
+      )
       ctx.restore()
     }
   }
@@ -1205,23 +1214,19 @@ function drawStarShape(
   size: number,
   color: string
 ): void {
+  const scale = size / 24
   ctx.save()
   ctx.translate(x, y)
-  ctx.beginPath()
-  for (let i = 0; i < 10; i++) {
-    const r = i % 2 === 0 ? size : size * 0.45
-    const angle = (i * Math.PI) / 5 - Math.PI / 2
-    const px = Math.cos(angle) * r
-    const py = Math.sin(angle) * r
-    if (i === 0) ctx.moveTo(px, py)
-    else ctx.lineTo(px, py)
-  }
-  ctx.closePath()
-  ctx.fillStyle = color
-  ctx.strokeStyle = '#221f1a'
-  ctx.lineWidth = 2
-  ctx.fill()
-  ctx.stroke()
+  ctx.scale(scale, scale)
+  drawRoughCached(ctx, `star:${color}`, (gen) => {
+    const pts: [number, number][] = []
+    for (let i = 0; i < 10; i++) {
+      const r = i % 2 === 0 ? 24 : 10.8
+      const angle = (i * Math.PI) / 5 - Math.PI / 2
+      pts.push([Math.cos(angle) * r, Math.sin(angle) * r])
+    }
+    return gen.polygon(pts, roughOpts(color, { strokeWidth: 2.2 }))
+  })
   ctx.restore()
 }
 
@@ -1397,31 +1402,29 @@ function drawStoryWayfinders(
       ctx.globalAlpha = 1
 
       // Chunky downward pointer arrow
-      ctx.fillStyle = target.color
-      ctx.strokeStyle = INK_HEX
-      ctx.lineWidth = 3
-      ctx.beginPath()
-      ctx.moveTo(0, r + 20)
-      ctx.lineTo(-14, r - 1)
-      ctx.lineTo(14, r - 1)
-      ctx.closePath()
-      ctx.fill()
-      ctx.stroke()
+      drawRoughCached(ctx, `wf-down:${String(r)}:${target.color}`, (gen) =>
+        gen.polygon(
+          [
+            [0, r + 20],
+            [-14, r - 1],
+            [14, r - 1]
+          ],
+          roughOpts(target.color)
+        )
+      )
 
       // Circular sticker badge
-      ctx.fillStyle = '#fffdf7'
-      ctx.strokeStyle = INK_HEX
-      ctx.lineWidth = 3.5
-      ctx.beginPath()
-      ctx.arc(0, 0, r, 0, Math.PI * 2)
-      ctx.fill()
-      ctx.stroke()
-
-      ctx.strokeStyle = target.color
-      ctx.lineWidth = 4.5
-      ctx.beginPath()
-      ctx.arc(0, 0, r - 5, 0, Math.PI * 2)
-      ctx.stroke()
+      drawRoughCached(ctx, `wf-circle:${String(r)}`, (gen) =>
+        gen.circle(0, 0, r * 2, roughOpts('#fffdf7', { fillStyle: 'solid', strokeWidth: 3 }))
+      )
+      drawRoughCached(ctx, `wf-ring:${String(r)}:${target.color}`, (gen) =>
+        gen.circle(
+          0,
+          0,
+          (r - 5) * 2,
+          roughOpts(undefined, { stroke: target.color, strokeWidth: 3.5 })
+        )
+      )
 
       drawIcon(ctx, target.icon, 0, 0, target.prominent ? 28 : 24, INK_HEX)
       ctx.restore()
@@ -1459,48 +1462,52 @@ function drawStoryWayfinders(
     // Chunky pointer triangle towards the off-screen landmark
     ctx.save()
     ctx.rotate(angle)
-    ctx.fillStyle = target.color
-    ctx.strokeStyle = INK_HEX
-    ctx.lineWidth = 3.2
-    ctx.beginPath()
-    ctx.moveTo(radius + 20, 0)
-    ctx.lineTo(radius - 6, -15)
-    ctx.lineTo(radius - 6, 15)
-    ctx.closePath()
-    ctx.fill()
-    ctx.stroke()
+    drawRoughCached(ctx, `wf-ptr:${String(radius)}:${target.color}`, (gen) =>
+      gen.polygon(
+        [
+          [radius + 20, 0],
+          [radius - 6, -15],
+          [radius - 6, 15]
+        ],
+        roughOpts(target.color)
+      )
+    )
     ctx.restore()
 
     // Large crisp circular sticker badge
-    ctx.fillStyle = '#fffdf7'
-    ctx.strokeStyle = INK_HEX
-    ctx.lineWidth = 4
-    ctx.beginPath()
-    ctx.arc(0, 0, radius, 0, Math.PI * 2)
-    ctx.fill()
-    ctx.stroke()
-
-    ctx.strokeStyle = target.color
-    ctx.lineWidth = 5
-    ctx.beginPath()
-    ctx.arc(0, 0, radius - 6, 0, Math.PI * 2)
-    ctx.stroke()
+    drawRoughCached(ctx, `wf-circle:${String(radius)}`, (gen) =>
+      gen.circle(0, 0, radius * 2, roughOpts('#fffdf7', { fillStyle: 'solid', strokeWidth: 3.2 }))
+    )
+    drawRoughCached(ctx, `wf-ring:${String(radius)}:${target.color}`, (gen) =>
+      gen.circle(
+        0,
+        0,
+        (radius - 6) * 2,
+        roughOpts(undefined, { stroke: target.color, strokeWidth: 4 })
+      )
+    )
 
     drawIcon(ctx, target.icon, 0, 0, target.prominent ? 34 : 30, INK_HEX)
 
     // Short French pill label underneath the badge
     ctx.font = `17px ${HAND_FONT}`
     const textW = ctx.measureText(target.label).width
-    const pillW = textW + 18
+    const pillW = Math.round(textW + 18)
     const pillH = 24
     const pillY = radius + 6
-    ctx.fillStyle = target.prominent ? '#fff4cc' : '#fffdf7'
-    ctx.strokeStyle = INK_HEX
-    ctx.lineWidth = 2.6
-    ctx.beginPath()
-    ctx.roundRect(-pillW / 2, pillY, pillW, pillH, 12)
-    ctx.fill()
-    ctx.stroke()
+    const pillFill = target.prominent ? '#fff4cc' : '#fffdf7'
+    ctx.save()
+    ctx.translate(-pillW / 2, pillY)
+    drawRoughCached(ctx, `wf-pill:${String(pillW)}:${pillFill}`, (gen) =>
+      gen.rectangle(
+        0,
+        0,
+        pillW,
+        pillH,
+        roughOpts(pillFill, { fillStyle: 'solid', strokeWidth: 2.4 })
+      )
+    )
+    ctx.restore()
 
     ctx.fillStyle = INK_HEX
     ctx.textAlign = 'center'
@@ -1519,21 +1526,14 @@ function drawPermanentBoonBadge(
   ringColor: string
 ): void {
   ctx.save()
-  ctx.fillStyle = '#fffdf7'
-  ctx.strokeStyle = '#221f1a'
-  ctx.lineWidth = 3
-  ctx.beginPath()
-  ctx.arc(cx, cy, 24, 0, Math.PI * 2)
-  ctx.fill()
-  ctx.stroke()
-
-  ctx.strokeStyle = ringColor
-  ctx.lineWidth = 4
-  ctx.beginPath()
-  ctx.arc(cx, cy, 19, 0, Math.PI * 2)
-  ctx.stroke()
-
-  drawIcon(ctx, icon, cx, cy, 24, '#2b292d')
+  ctx.translate(cx, cy)
+  drawRoughCached(ctx, 'hud:boon-bg', (gen) =>
+    gen.circle(0, 0, 48, roughOpts('#fffdf7', { fillStyle: 'solid', strokeWidth: 2.6 }))
+  )
+  drawRoughCached(ctx, `hud:boon-ring:${ringColor}`, (gen) =>
+    gen.circle(0, 0, 38, roughOpts(undefined, { stroke: ringColor, strokeWidth: 3.4 }))
+  )
+  drawIcon(ctx, icon, 0, 0, 24, '#2b292d')
   ctx.restore()
 }
 
@@ -1726,11 +1726,20 @@ function drawCaveEntryArrow(
   ctx.closePath()
   ctx.stroke()
 
-  ctx.fillStyle = '#f5c423'
-  ctx.strokeStyle = INK_HEX
-  ctx.lineWidth = 3
-  ctx.fill()
-  ctx.stroke()
+  drawRoughCached(ctx, 'world:cave-arrow', (gen) =>
+    gen.polygon(
+      [
+        [18, 0],
+        [0, -13],
+        [0, -6],
+        [-16, -6],
+        [-16, 6],
+        [0, 6],
+        [0, 13]
+      ],
+      roughOpts('#f5c423')
+    )
+  )
   ctx.restore()
 }
 
@@ -2032,25 +2041,15 @@ function drawCrystalPedestal(
   // Carved stone & gold pedestal pillar
   ctx.save()
   ctx.translate(pedestal.x, pedestal.y)
-  ctx.fillStyle = '#e8dec6'
-  ctx.strokeStyle = INK_HEX
-  ctx.lineWidth = 4
-  ctx.beginPath()
-  ctx.roundRect(-42, -20, 84, 24, 8)
-  ctx.fill()
-  ctx.stroke()
-
-  ctx.fillStyle = '#fffdf7'
-  ctx.beginPath()
-  ctx.roundRect(-28, -56, 56, 38, 6)
-  ctx.fill()
-  ctx.stroke()
-
-  ctx.fillStyle = '#f5c423'
-  ctx.beginPath()
-  ctx.roundRect(-36, -68, 72, 16, 6)
-  ctx.fill()
-  ctx.stroke()
+  drawRoughCached(ctx, 'world:pedestal-base', (gen) =>
+    gen.rectangle(-42, -20, 84, 24, roughOpts('#e8dec6'))
+  )
+  drawRoughCached(ctx, 'world:pedestal-col', (gen) =>
+    gen.rectangle(-28, -56, 56, 38, roughOpts('#fffdf7'))
+  )
+  drawRoughCached(ctx, 'world:pedestal-cap', (gen) =>
+    gen.rectangle(-36, -68, 72, 16, roughOpts('#f5c423'))
+  )
   ctx.restore()
 
   if (pedestal.activated) {
@@ -2082,30 +2081,27 @@ function drawCrystalPedestal(
 }
 
 function drawGoldenCrown(ctx: CanvasRenderingContext2D, x: number, y: number, halfW: number): void {
-  const h = halfW * 0.78
+  const scale = halfW / 32
   ctx.save()
   ctx.translate(x, y)
-  ctx.fillStyle = '#f5c423'
-  ctx.strokeStyle = INK_HEX
-  ctx.lineWidth = Math.max(2.5, halfW * 0.14)
-  ctx.lineJoin = 'round'
-  ctx.beginPath()
-  ctx.moveTo(-halfW, 0)
-  ctx.lineTo(-halfW * 0.85, -h)
-  ctx.lineTo(-halfW * 0.32, -h * 0.42)
-  ctx.lineTo(0, -h * 1.15)
-  ctx.lineTo(halfW * 0.32, -h * 0.42)
-  ctx.lineTo(halfW * 0.85, -h)
-  ctx.lineTo(halfW, 0)
-  ctx.closePath()
-  ctx.fill()
-  ctx.stroke()
-
-  // Tiny ruby gem in center
-  ctx.fillStyle = '#df3b2c'
-  ctx.beginPath()
-  ctx.arc(0, -h * 0.3, Math.max(2.5, halfW * 0.14), 0, Math.PI * 2)
-  ctx.fill()
+  ctx.scale(scale, scale)
+  drawRoughCached(ctx, 'world:crown-body', (gen) =>
+    gen.polygon(
+      [
+        [-32, 0],
+        [-27.2, -25],
+        [-10.2, -10.5],
+        [0, -28.8],
+        [10.2, -10.5],
+        [27.2, -25],
+        [32, 0]
+      ],
+      roughOpts('#f5c423')
+    )
+  )
+  drawRoughCached(ctx, 'world:crown-ruby', (gen) =>
+    gen.circle(0, -7.5, 9, roughOpts('#df3b2c', { strokeWidth: 2 }))
+  )
   ctx.restore()
 }
 
@@ -2251,32 +2247,32 @@ function drawBossHealthBar(
 ): void {
   const hearts = Math.max(1, maxHp)
   const spacing = 24
-  const pillW = Math.min(viewW - 32, hearts * spacing + 56)
-  const x = (viewW - pillW) / 2
+  const pillW = Math.round(Math.min(viewW - 32, hearts * spacing + 56))
+  const x = Math.round((viewW - pillW) / 2)
   const y = 70
 
   ctx.save()
-  ctx.fillStyle = 'rgba(255, 253, 247, 0.94)'
-  ctx.strokeStyle = INK_HEX
-  ctx.lineWidth = 3.5
-  ctx.beginPath()
-  ctx.roundRect(x, y, pillW, 42, 21)
-  ctx.fill()
-  ctx.stroke()
+  ctx.translate(x, y)
+  drawRoughCached(ctx, `hud:boss-bar:${String(pillW)}`, (gen) =>
+    gen.rectangle(0, 0, pillW, 42, roughOpts('#fffdf7', { fillStyle: 'solid', strokeWidth: 2.8 }))
+  )
 
-  drawIcon(ctx, 'crown', x + 24, y + 21, 24, INK_HEX)
+  drawIcon(ctx, 'crown', 24, 21, 24, INK_HEX)
 
-  const startX = x + 50
   for (let i = 0; i < hearts; i++) {
-    const cx = startX + i * spacing
+    const cx = 50 + i * spacing
     const filled = i < hp
-    ctx.fillStyle = filled ? '#df3b2c' : 'rgba(43, 41, 45, 0.16)'
-    ctx.strokeStyle = INK_HEX
-    ctx.lineWidth = 2
-    ctx.beginPath()
-    ctx.arc(cx, y + 21, 7.5, 0, Math.PI * 2)
-    ctx.fill()
-    ctx.stroke()
+    ctx.save()
+    ctx.translate(cx, 21)
+    drawRoughCached(ctx, `hud:boss-pip:${filled ? '1' : '0'}`, (gen) =>
+      gen.circle(
+        0,
+        0,
+        15,
+        roughOpts(filled ? '#df3b2c' : '#e6dfd0', { hachureGap: 2.6, strokeWidth: 2 })
+      )
+    )
+    ctx.restore()
   }
   ctx.restore()
 }
@@ -2362,25 +2358,28 @@ function drawCaveArrowKeysHint(
     }
 
     // Keycap surface (sunny gold when pressed or gently pulsing while idle).
-    ctx.fillStyle = key.active ? '#f5c423' : key.pulse ? '#ffe680' : '#fffdf7'
-    ctx.strokeStyle = INK_HEX
-    ctx.lineWidth = 2.8
-    ctx.beginPath()
-    ctx.roundRect(x, y, keySize, keySize, 10)
-    ctx.fill()
-    ctx.stroke()
+    const keyFill = key.active ? '#f5c423' : key.pulse ? '#ffe680' : '#fffdf7'
+    ctx.save()
+    ctx.translate(x, y)
+    drawRoughCached(ctx, `hud:cave-key:${keyFill}`, (gen) =>
+      gen.rectangle(0, 0, keySize, keySize, roughOpts(keyFill))
+    )
+    ctx.restore()
 
     // Bold hand-drawn directional triangle arrow.
     ctx.save()
     ctx.translate(key.cx, key.cy + pressOffset)
     ctx.rotate(key.angle)
-    ctx.beginPath()
-    ctx.moveTo(10, 0)
-    ctx.lineTo(-7, -9)
-    ctx.lineTo(-7, 9)
-    ctx.closePath()
-    ctx.fillStyle = INK_HEX
-    ctx.fill()
+    drawRoughCached(ctx, 'hud:cave-key-tri', (gen) =>
+      gen.polygon(
+        [
+          [10, 0],
+          [-7, -9],
+          [-7, 9]
+        ],
+        roughOpts(INK_HEX, { fillStyle: 'solid', strokeWidth: 1.8 })
+      )
+    )
     ctx.restore()
   }
 
@@ -2413,29 +2412,27 @@ function drawCapturedPointer(ctx: CanvasRenderingContext2D, sim: GameSimulation)
 
   // Hand-drawn cartoon cursor: soft cream dot inside the stop zone, chunky directional arrowhead outside.
   if (inDeadzone) {
-    ctx.beginPath()
-    ctx.arc(cursorX, cursorY, 7, 0, Math.PI * 2)
-    ctx.fillStyle = '#fffdf7'
-    ctx.fill()
-    ctx.strokeStyle = INK_HEX
-    ctx.lineWidth = 2.5
-    ctx.stroke()
+    ctx.save()
+    ctx.translate(cursorX, cursorY)
+    drawRoughCached(ctx, 'hud:ptr-dot', (gen) =>
+      gen.circle(0, 0, 14, roughOpts('#fffdf7', { fillStyle: 'solid', strokeWidth: 2.2 }))
+    )
+    ctx.restore()
   } else {
     const angle = Math.atan2(cursorY - heroCenterY, cursorX - heroCenterX)
     ctx.translate(cursorX, cursorY)
     ctx.rotate(angle)
-    ctx.beginPath()
-    ctx.moveTo(13, 0)
-    ctx.lineTo(-8, -10)
-    ctx.quadraticCurveTo(-3.5, 0, -8, 10)
-    ctx.closePath()
-    ctx.fillStyle = '#f5c423'
-    ctx.fill()
-    ctx.strokeStyle = INK_HEX
-    ctx.lineWidth = 2.8
-    ctx.lineJoin = 'round'
-    ctx.lineCap = 'round'
-    ctx.stroke()
+    drawRoughCached(ctx, 'hud:ptr-arrow', (gen) =>
+      gen.polygon(
+        [
+          [15, 0],
+          [-9, -11],
+          [-3.5, 0],
+          [-9, 11]
+        ],
+        roughOpts('#f5c423')
+      )
+    )
   }
 
   ctx.restore()
@@ -2587,13 +2584,9 @@ function drawPowerBadge(
   ctx.save()
   ctx.translate(cx, cy)
   ctx.scale(pulseScale, pulseScale)
-  ctx.fillStyle = '#fffdf7'
-  ctx.strokeStyle = INK_HEX
-  ctx.lineWidth = 3
-  ctx.beginPath()
-  ctx.arc(0, 0, 28, 0, Math.PI * 2)
-  ctx.fill()
-  ctx.stroke()
+  drawRoughCached(ctx, 'hud:power-bg', (gen) =>
+    gen.circle(0, 0, 56, roughOpts('#fffdf7', { fillStyle: 'solid', strokeWidth: 2.8 }))
+  )
 
   ctx.strokeStyle = FOOD_EFFECT_COLORS[effect]
   ctx.lineWidth = 6
@@ -2790,17 +2783,16 @@ function drawEventBanner(
   ctx.globalAlpha = fade
   ctx.font = `20px ${HAND_FONT}`
   const textW = ctx.measureText(label).width
-  const pillW = textW + 72
-  const x = (viewW - pillW) / 2
+  const pillW = Math.round(textW + 72)
+  const x = Math.round((viewW - pillW) / 2)
   const y = topY
 
-  ctx.fillStyle = '#fffdf7'
-  ctx.strokeStyle = '#221f1a'
-  ctx.lineWidth = 4
-  ctx.beginPath()
-  ctx.roundRect(x, y, pillW, 46, 23)
-  ctx.fill()
-  ctx.stroke()
+  ctx.save()
+  ctx.translate(x, y)
+  drawRoughCached(ctx, `hud:event-banner:${String(pillW)}`, (gen) =>
+    gen.rectangle(0, 0, pillW, 46, roughOpts('#fffdf7', { fillStyle: 'solid', strokeWidth: 3 }))
+  )
+  ctx.restore()
 
   ctx.textAlign = 'left'
   ctx.textBaseline = 'middle'

@@ -1,6 +1,7 @@
 // Central Chaos Handler (Track F): catches runtime simulation glitches and turns them into
 // poop / rainbow / explosion particle bursts + goofy sounds without crashing the 60fps loop.
 import { playSound } from './audio.ts'
+import { drawRoughCached, roughOpts } from './rough-style.ts'
 
 export type ChaosKind = 'explosion' | 'poop' | 'rainbow'
 
@@ -160,102 +161,88 @@ export function drawFallbackChaosSticker(
 ): void {
   ctx.save()
   ctx.translate(x, y)
-  const r = size * 0.48
-
-  ctx.beginPath()
-  ctx.arc(0, 0, r * 1.12, 0, Math.PI * 2)
-  ctx.fillStyle = '#fffdf7'
-  ctx.fill()
-  ctx.lineWidth = 3
-  ctx.strokeStyle = '#221f1a'
-  ctx.stroke()
+  const scale = size / 64
+  ctx.save()
+  ctx.scale(scale, scale)
+  drawRoughCached(ctx, 'chaos:sticker-bg', (gen) =>
+    gen.circle(0, 0, 68, roughOpts('#fffdf7', { strokeWidth: 3 }))
+  )
 
   RAINBOW_COLORS.forEach((color, idx) => {
     ctx.beginPath()
-    ctx.arc(0, r * 0.15, r * (0.9 - idx * 0.13), Math.PI, 0)
+    ctx.arc(0, 4.5, 28 - idx * 4, Math.PI, 0)
     ctx.strokeStyle = color
     ctx.lineWidth = 5
     ctx.stroke()
   })
+  ctx.restore()
 
   drawCutePoop(ctx, size * 0.65)
   ctx.restore()
 }
 
 function drawCutePoop(ctx: CanvasRenderingContext2D, size: number): void {
-  const s = size * 0.5
-  ctx.fillStyle = '#7c4a26'
-  ctx.strokeStyle = '#2b1b12'
-  ctx.lineWidth = 2
-
-  ctx.beginPath()
-  ctx.ellipse(0, s * 0.45, s * 0.85, s * 0.42, 0, 0, Math.PI * 2)
-  ctx.fill()
-  ctx.stroke()
-
-  ctx.beginPath()
-  ctx.ellipse(0, 0, s * 0.65, s * 0.36, 0, 0, Math.PI * 2)
-  ctx.fill()
-  ctx.stroke()
-
-  ctx.beginPath()
-  ctx.moveTo(-s * 0.38, -s * 0.25)
-  ctx.quadraticCurveTo(0, -s * 1.05, s * 0.38, -s * 0.25)
-  ctx.closePath()
-  ctx.fill()
-  ctx.stroke()
+  const scale = size / 64
+  ctx.save()
+  ctx.scale(scale, scale)
+  const poopOpts = roughOpts('#7c4a26', { stroke: '#2b1b12', strokeWidth: 2.2 })
+  drawRoughCached(ctx, 'chaos:poop-base', (gen) => gen.ellipse(0, 14, 54, 26, poopOpts))
+  drawRoughCached(ctx, 'chaos:poop-mid', (gen) => gen.ellipse(0, 0, 42, 22, poopOpts))
+  drawRoughCached(ctx, 'chaos:poop-top', (gen) =>
+    gen.polygon(
+      [
+        [-12, -8],
+        [0, -32],
+        [12, -8]
+      ],
+      poopOpts
+    )
+  )
 
   // Tiny goofy eyes.
   ctx.fillStyle = '#fffdf7'
   ctx.beginPath()
-  ctx.arc(-s * 0.22, -s * 0.02, s * 0.16, 0, Math.PI * 2)
-  ctx.arc(s * 0.22, -s * 0.02, s * 0.16, 0, Math.PI * 2)
+  ctx.arc(-7, -1, 5, 0, Math.PI * 2)
+  ctx.arc(7, -1, 5, 0, Math.PI * 2)
   ctx.fill()
   ctx.fillStyle = '#221f1a'
   ctx.beginPath()
-  ctx.arc(-s * 0.2, -s * 0.02, s * 0.07, 0, Math.PI * 2)
-  ctx.arc(s * 0.24, -s * 0.02, s * 0.07, 0, Math.PI * 2)
+  ctx.arc(-6.5, -1, 2.3, 0, Math.PI * 2)
+  ctx.arc(7.5, -1, 2.3, 0, Math.PI * 2)
   ctx.fill()
+  ctx.restore()
 }
 
 function drawRainbowStar(ctx: CanvasRenderingContext2D, size: number, color: string): void {
-  const spikes = 5
-  const outer = size * 0.58
-  const inner = size * 0.26
-  ctx.beginPath()
-  for (let i = 0; i < spikes * 2; i++) {
-    const r = i % 2 === 0 ? outer : inner
-    const angle = (i * Math.PI) / spikes - Math.PI / 2
-    const px = Math.cos(angle) * r
-    const py = Math.sin(angle) * r
-    if (i === 0) ctx.moveTo(px, py)
-    else ctx.lineTo(px, py)
-  }
-  ctx.closePath()
-  ctx.fillStyle = color
-  ctx.strokeStyle = '#221f1a'
-  ctx.lineWidth = 2
-  ctx.fill()
-  ctx.stroke()
+  const scale = size / 64
+  ctx.save()
+  ctx.scale(scale, scale)
+  drawRoughCached(ctx, `chaos:star:${color}`, (gen) => {
+    const spikes = 5
+    const pts: [number, number][] = []
+    for (let i = 0; i < spikes * 2; i++) {
+      const r = i % 2 === 0 ? 37 : 16.5
+      const angle = (i * Math.PI) / spikes - Math.PI / 2
+      pts.push([Math.cos(angle) * r, Math.sin(angle) * r])
+    }
+    return gen.polygon(pts, roughOpts(color, { strokeWidth: 2.2 }))
+  })
+  ctx.restore()
 }
 
 function drawComicBurst(ctx: CanvasRenderingContext2D, size: number, color: string): void {
-  const spikes = 7
-  const outer = size * 0.65
-  const inner = size * 0.34
-  ctx.beginPath()
-  for (let i = 0; i < spikes * 2; i++) {
-    const r = i % 2 === 0 ? outer : inner
-    const angle = (i * Math.PI) / spikes
-    const px = Math.cos(angle) * r
-    const py = Math.sin(angle) * r
-    if (i === 0) ctx.moveTo(px, py)
-    else ctx.lineTo(px, py)
-  }
-  ctx.closePath()
-  ctx.fillStyle = color
-  ctx.strokeStyle = '#221f1a'
-  ctx.lineWidth = 2
-  ctx.fill()
-  ctx.stroke()
+  const scale = size / 64
+  ctx.save()
+  ctx.scale(scale, scale)
+  drawRoughCached(ctx, `chaos:burst:${color}`, (gen) => {
+    const spikes = 7
+    const pts: [number, number][] = []
+    for (let i = 0; i < spikes * 2; i++) {
+      const r = i % 2 === 0 ? 41 : 21.5
+      const angle = (i * Math.PI) / spikes
+      pts.push([Math.cos(angle) * r, Math.sin(angle) * r])
+    }
+    return gen.polygon(pts, roughOpts(color, { strokeWidth: 2.2 }))
+  })
+  ctx.restore()
 }

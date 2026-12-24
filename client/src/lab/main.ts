@@ -40,13 +40,13 @@ type LabParams = {
 const DEFAULT_PARAMS: LabParams = {
   boilAnimate: false,
   bowing: 1.4,
-  curveStepCount: 9,
+  curveStepCount: 10,
   disableMultiStroke: false,
   disableMultiStrokeFill: false,
   fillStyle: 'hachure',
   fillWeight: 1.8,
   hachureAngle: -41,
-  hachureGap: 6,
+  hachureGap: 3.5,
   roughness: 1.3,
   seed: 7,
   strokeWidth: 2.6

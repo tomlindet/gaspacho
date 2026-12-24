@@ -1,7 +1,9 @@
 // Server-driven visual arcade timer anchored to performance.now() so local clock edits cannot cheat.
 import { FR } from '@gaspacho/shared'
+import rough from 'roughjs'
 
 import { playSound } from './audio.ts'
+import { GASPACHO_ROUGH_OPTIONS, roughOpts } from './rough-style.ts'
 
 export type TimerPhase = 'calm' | 'ended' | 'urgent' | 'warm'
 
@@ -141,7 +143,7 @@ export function createTimerHud(container: HTMLElement): TimerHud {
   const sun = document.createElement('div')
   sun.className = 'timer-sun'
   sun.setAttribute('aria-hidden', 'true')
-  sun.innerHTML = createSunSvg()
+  sun.append(createRoughSunSvg())
 
   track.append(fill)
   container.append(track, sun)
@@ -180,15 +182,52 @@ export function createTimerHud(container: HTMLElement): TimerHud {
   }
 }
 
-function createSunSvg(): string {
-  return [
-    '<svg viewBox="0 0 48 48" width="38" height="38" aria-hidden="true">',
-    '<g stroke="#221f1a" stroke-width="3" stroke-linecap="round" stroke-linejoin="round">',
-    '<circle cx="24" cy="24" r="12" fill="#ffd43b" />',
-    '<path d="M24 4v5M24 39v5M4 24h5M39 24h5M10 10l3.5 3.5M34.5 34.5L38 38M38 10l-3.5 3.5M13.5 34.5L10 38" />',
-    '<circle cx="20" cy="22" r="1.8" fill="#221f1a" stroke="none" />',
-    '<circle cx="28" cy="22" r="1.8" fill="#221f1a" stroke="none" />',
-    '<path d="M19 27q5 4 10 0" fill="none" stroke-width="2.4" />',
-    '</g></svg>'
-  ].join('')
+function createRoughSunSvg(): SVGSVGElement {
+  const ns = 'http://www.w3.org/2000/svg'
+  const svg = document.createElementNS(ns, 'svg')
+  svg.setAttribute('viewBox', '0 0 48 48')
+  svg.setAttribute('width', '42')
+  svg.setAttribute('height', '42')
+  svg.setAttribute('aria-hidden', 'true')
+
+  const rs = rough.svg(svg)
+  const opts = roughOpts('#ffd43b', {
+    hachureGap: 2.8,
+    roughness: Math.min(1.1, GASPACHO_ROUGH_OPTIONS.roughness ?? 1.3),
+    strokeWidth: 2.2
+  })
+  svg.append(rs.circle(24, 24, 24, opts))
+
+  const rayOpts = roughOpts(undefined, { roughness: 1, strokeWidth: 2.2 })
+  for (let i = 0; i < 8; i++) {
+    const a = (i * Math.PI * 2) / 8
+    svg.append(
+      rs.line(
+        24 + Math.cos(a) * 15,
+        24 + Math.sin(a) * 15,
+        24 + Math.cos(a) * 20,
+        24 + Math.sin(a) * 20,
+        rayOpts
+      )
+    )
+  }
+
+  for (const cx of [20, 28]) {
+    const eye = document.createElementNS(ns, 'circle')
+    eye.setAttribute('cx', String(cx))
+    eye.setAttribute('cy', '22')
+    eye.setAttribute('r', '2')
+    eye.setAttribute('fill', '#2b292d')
+    svg.append(eye)
+  }
+
+  const smile = document.createElementNS(ns, 'path')
+  smile.setAttribute('d', 'M19 27q5 4 10 0')
+  smile.setAttribute('fill', 'none')
+  smile.setAttribute('stroke', '#2b292d')
+  smile.setAttribute('stroke-width', '2.3')
+  smile.setAttribute('stroke-linecap', 'round')
+  svg.append(smile)
+
+  return svg
 }
