@@ -46,7 +46,7 @@
 
 .arcade-card {
   position: relative;
-  width: min(760px, 100%);
+  width: min(860px, 100%);
   max-height: calc(100vh - 76px);
   overflow-y: auto;
   display: flex;
@@ -139,7 +139,7 @@
 .hero-grid {
   width: 100%;
   display: grid;
-  grid-template-columns: repeat(auto-fit, minmax(150px, 1fr));
+  grid-template-columns: repeat(auto-fit, minmax(170px, 1fr));
   gap: 16px;
 }
 
@@ -149,7 +149,7 @@
   flex-direction: column;
   align-items: center;
   gap: 10px;
-  padding: 18px 12px;
+  padding: 16px 10px;
   border: var(--line);
   border-radius: var(--radius-hand-alt);
   background: transparent;
@@ -176,21 +176,30 @@
   object-fit: contain;
 }
 
-.player-avatar.is-large {
-  width: 132px;
-  height: 132px;
-}
-
 .player-avatar.is-slot-avatar {
+  width: clamp(118px, 14vw, 144px);
+  height: clamp(118px, 14vw, 144px);
+  max-width: 100%;
+  aspect-ratio: 1;
   border-radius: 50%;
   border: var(--line);
   background: var(--paper-card);
   object-fit: cover;
 }
 
+.player-avatar.is-large,
+.player-avatar.is-slot-avatar.is-large {
+  width: clamp(164px, 24vw, 212px);
+  height: clamp(164px, 24vw, 212px);
+  max-width: 100%;
+  aspect-ratio: 1;
+}
+
 .player-avatar-initial {
-  width: 96px;
-  height: 96px;
+  width: clamp(118px, 14vw, 144px);
+  height: clamp(118px, 14vw, 144px);
+  max-width: 100%;
+  aspect-ratio: 1;
   border-radius: 48% 52% 50% 50% / 52% 48% 52% 48%;
   border: var(--line);
   background: var(--accent-gold);
@@ -198,13 +207,13 @@
   display: flex;
   align-items: center;
   justify-content: center;
-  font-size: 3.2rem;
+  font-size: 4rem;
 }
 
 .player-avatar-initial.is-large {
-  width: 132px;
-  height: 132px;
-  font-size: 3.5rem;
+  width: clamp(164px, 24vw, 212px);
+  height: clamp(164px, 24vw, 212px);
+  font-size: 5.2rem;
 }
 
 .player-avatar.is-waving {
@@ -222,16 +231,16 @@
   align-items: center;
   justify-content: center;
   flex-wrap: wrap;
-  gap: 3px;
-  min-height: 30px;
+  gap: 5px;
+  min-height: 46px;
 }
 
 .gold-coin {
   display: inline-block;
   flex-shrink: 0;
-  width: 24px;
-  height: 24px;
-  border: 2px solid var(--ink);
+  width: 34px;
+  height: 34px;
+  border: 2.5px solid var(--ink);
   border-radius: 48% 52% 50% 50% / 52% 48% 52% 48%;
   background: var(--accent-gold);
   animation: coinShimmer 2.6s ease-in-out infinite;
@@ -239,7 +248,7 @@
 
 .coin-more {
   margin-left: 4px;
-  font-size: 1.2rem;
+  font-size: 1.45rem;
   color: var(--ink);
 }
 
@@ -262,18 +271,28 @@
 }
 
 .gold-coin-sprite {
-  width: 30px;
-  height: 30px;
+  width: 42px;
+  height: 42px;
   object-fit: contain;
   animation: coinShimmer 2.6s ease-in-out infinite;
+}
+
+.arcade-card > .coin-stack .gold-coin {
+  width: 42px;
+  height: 42px;
+}
+
+.arcade-card > .coin-stack .gold-coin-sprite {
+  width: 50px;
+  height: 50px;
 }
 
 .big-arcade-btn {
   display: inline-flex;
   align-items: center;
   justify-content: center;
-  gap: 12px;
-  padding: 14px 34px;
+  gap: 14px;
+  padding: 14px 36px;
   border: 3px solid var(--ink);
   border-radius: var(--radius-hand);
   background: var(--paper-card);
@@ -285,14 +304,14 @@
 }
 
 .big-arcade-btn .gold-coin {
-  width: 30px;
-  height: 30px;
+  width: 44px;
+  height: 44px;
   background: var(--paper-card);
 }
 
 .big-arcade-btn-icon {
-  width: 34px;
-  height: 34px;
+  width: 48px;
+  height: 48px;
   object-fit: contain;
 }
 
@@ -334,8 +353,8 @@
 }
 
 .empty-jar-banner .gold-coin {
-  width: 40px;
-  height: 40px;
+  width: 56px;
+  height: 56px;
 }
 
 .arcade-controls-hint {

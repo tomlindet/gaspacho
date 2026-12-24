@@ -35,6 +35,7 @@ export default defineConfig({
           input: {
             admin: resolve(import.meta.dirname, 'admin/index.html'),
             adminStats: resolve(import.meta.dirname, 'admin/stats/index.html'),
+            lab: resolve(import.meta.dirname, 'lab/index.html'),
             main: resolve(import.meta.dirname, 'index.html'),
             scan: resolve(import.meta.dirname, 'scan/index.html'),
             splash: resolve(import.meta.dirname, 'splash/index.html')

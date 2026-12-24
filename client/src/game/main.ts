@@ -46,6 +46,8 @@ import {
   type VisualTimerState
 } from './timer.ts'
 
+const POINTER_LOCK_SENSITIVITY = 0.55
+
 const MOVEMENT_CODES = new Set([
   'ArrowUp',
   'ArrowDown',
@@ -332,6 +334,7 @@ function bootArcade(
     activeHero = payload.hero
     input.heldCodes.clear()
     input.pointerActive = false
+    input.pointerAnchorAngle = null
     input.pointerIdleSec = 0
     input.pointerOffsetX = 0
     input.pointerOffsetY = 0
@@ -340,6 +343,7 @@ function bootArcade(
     input.honkQueued = false
     input.chaosQueued = false
 
+    const { viewH, viewW } = getViewportSize()
     const worldSeed = payload.session?.worldSeed ?? Math.floor(Math.random() * 1_000_000)
     activeSim = createGameSimulation({
       assets: loadedAssets,
@@ -347,6 +351,8 @@ function bootArcade(
       easyMode: payload.player?.easyMode ?? false,
       heroAssetId: payload.hero.assetId,
       heroFallbackKey: payload.hero.fallbackKey,
+      viewH,
+      viewW,
       worldSeed
     })
 
@@ -424,7 +430,6 @@ function bootArcade(
     const rect = canvas.getBoundingClientRect()
     input.pointerOffsetX = event.clientX - rect.left - rect.width / 2
     input.pointerOffsetY = event.clientY - rect.top - rect.height / 2
-    input.pointerIdleSec = 0
     input.pointerActive = true
   }
 
@@ -432,6 +437,7 @@ function bootArcade(
     const locked = document.pointerLockElement === canvas
     input.pointerLocked = locked
     input.pointerIdleSec = 0
+    input.pointerAnchorAngle = null
     if (locked) {
       // Center virtual cursor inside the hero deadzone when entering capture so there is no sudden lunge.
       input.pointerOffsetX = 0
@@ -460,15 +466,16 @@ function bootArcade(
         return
       }
       if (!isPlaying || finaleTriggered || event.target !== canvas) return
+      const inCave = activeSim?.story.location === 'cave'
       if (event.pointerType !== 'touch') {
-        if (!input.pointerLocked) {
+        if (!inCave && !input.pointerLocked) {
           updatePointerFromEvent(event)
           requestCursorCapture()
         }
         if (event.button === 0) {
           input.swingQueued = true
         }
-      } else {
+      } else if (!inCave) {
         updatePointerFromEvent(event)
       }
     },
@@ -481,14 +488,11 @@ function bootArcade(
       if (!isPlaying || activeSplash || finaleTriggered) return
       if (input.pointerLocked) {
         const clamped = clampPointerToCircle(
-          input.pointerOffsetX + event.movementX,
-          input.pointerOffsetY + event.movementY
+          input.pointerOffsetX + event.movementX * POINTER_LOCK_SENSITIVITY,
+          input.pointerOffsetY + event.movementY * POINTER_LOCK_SENSITIVITY
         )
         input.pointerOffsetX = clamped.x
         input.pointerOffsetY = clamped.y
-        if (Math.abs(event.movementX) > 0.5 || Math.abs(event.movementY) > 0.5) {
-          input.pointerIdleSec = 0
-        }
         input.pointerActive = true
         return
       }
@@ -520,8 +524,12 @@ function bootArcade(
 
   window.addEventListener('resize', () => {
     renderer.resize()
+    const { viewH, viewW } = getViewportSize()
+    if (activeSim) {
+      activeSim.viewW = viewW
+      activeSim.viewH = viewH
+    }
     if (activeSplash) {
-      const { viewH, viewW } = getViewportSize()
       resizeSplashScene(activeSplash, viewW, viewH)
     }
   })
@@ -604,6 +612,9 @@ function bootArcade(
       }
 
       stepSimulation(activeSim, input, rawDtSec)
+      if (activeSim.story.location === 'cave' && input.pointerLocked) {
+        releaseCursorCapture()
+      }
       if (!finaleTriggered && nowMs - lastStatsFlushMs >= SESSION_STATS_FLUSH_INTERVAL_MS) {
         flushSessionStats()
       }

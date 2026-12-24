@@ -7,7 +7,7 @@ import { createPrng, hashCoords } from './prng.ts'
 
 export type ChunkBiome = 'meadow' | 'sandy' | 'berry' | 'mint'
 
-export type SpawnKind = 'animal' | 'decor' | 'enemy' | 'food' | 'mount' | 'weapon'
+export type SpawnKind = 'animal' | 'chest' | 'decor' | 'enemy' | 'food' | 'mount' | 'weapon'
 
 export type WorldSpawn = {
   spawnId: string
@@ -16,6 +16,7 @@ export type WorldSpawn = {
   x: number
   y: number
   scale: number
+  parentSpawnId?: string
 }
 
 export type GroundPatch = {
@@ -77,6 +78,9 @@ const STARTER_WEAPON_DISTANCE_PX = 96
 const SPAWN_MIN_SPACING_PX = 96
 const BASE_SPAWN_RADIUS_PX = SPAWN_MIN_SPACING_PX / 2
 const SPAWN_ATTEMPTS_PER_ITEM_MAX = 18
+export const ANIMAL_CLUSTER_CHANCE = 0.15
+export const ANIMAL_PARADE_CHANCE = 0.1
+export const ANIMAL_PARADE_MINI_COUNT = 12
 
 type PlacedSpawn = {
   x: number
@@ -278,24 +282,25 @@ export function generateChunk(
   const isOriginChunk = chunkX === 0 && chunkY === 0
   const centerX = CHUNK_SIZE_PX / 2
   const centerY = CHUNK_SIZE_PX / 2
+  const chestAssets = catalog.stories.filter(
+    (asset) => asset.deletedAt === null && asset.meta.storyRole === 'chest'
+  )
 
-  // Guarantee one reachable starter weapon near the player spawn when weapons exist.
+  // Guarantee one reachable starter chest near the player spawn when weapons exist.
   if (isOriginChunk && catalog.weapons.length > 0) {
     const angle = rng() * Math.PI * 2
-    const starterWeapon = pickRandom(catalog.weapons, rng)
-    if (starterWeapon) {
-      const sx = centerX + Math.cos(angle) * STARTER_WEAPON_DISTANCE_PX
-      const sy = centerY + Math.sin(angle) * STARTER_WEAPON_DISTANCE_PX
-      spawns.push({
-        assetId: starterWeapon.id,
-        kind: 'weapon',
-        scale: 1,
-        spawnId: '0:0:weapon:starter',
-        x: sx,
-        y: sy
-      })
-      placed.push({ radiusPx: BASE_SPAWN_RADIUS_PX, x: sx, y: sy })
-    }
+    const starterChest = pickRandom(chestAssets, rng)
+    const sx = centerX + Math.cos(angle) * STARTER_WEAPON_DISTANCE_PX
+    const sy = centerY + Math.sin(angle) * STARTER_WEAPON_DISTANCE_PX
+    spawns.push({
+      assetId: starterChest?.id ?? null,
+      kind: 'chest',
+      scale: 1,
+      spawnId: '0:0:chest:starter',
+      x: sx,
+      y: sy
+    })
+    placed.push({ radiusPx: BASE_SPAWN_RADIUS_PX, x: sx, y: sy })
   }
 
   const addSpawns = (kind: SpawnKind, pool: readonly Asset[], count: number) => {
@@ -314,16 +319,47 @@ export function generateChunk(
       if (!position) continue
       const asset = pickRandom(pool, rng)
       if (!asset) continue
+      const spawnId = `${String(chunkX)}:${String(chunkY)}:${kind}:${String(i)}`
+      const scale = 0.85 + rng() * 0.3
       spawns.push({
         assetId: asset.id,
         kind,
-        scale: 0.85 + rng() * 0.3,
-        spawnId: `${String(chunkX)}:${String(chunkY)}:${kind}:${String(i)}`,
+        scale,
+        spawnId,
         x: position.x,
         y: position.y
       })
       placed.push({ radiusPx: BASE_SPAWN_RADIUS_PX, x: position.x, y: position.y })
+
+      if (kind === 'animal' && asset.meta.animalCluster && rng() < ANIMAL_CLUSTER_CHANCE) {
+        addAnimalFamilyMinis(originX, originY, spawnId, asset.id, position, scale, spawns, rng)
+      }
     }
+  }
+
+  const addChestSpawn = (index: number) => {
+    if (catalog.weapons.length === 0) return
+    const position = findSpawnPosition(
+      originX,
+      originY,
+      isOriginChunk,
+      centerX,
+      centerY,
+      placed,
+      BASE_SPAWN_RADIUS_PX,
+      rng
+    )
+    if (!position) return
+    const chestAsset = pickRandom(chestAssets, rng)
+    spawns.push({
+      assetId: chestAsset?.id ?? null,
+      kind: 'chest',
+      scale: 0.92 + rng() * 0.16,
+      spawnId: `${String(chunkX)}:${String(chunkY)}:chest:${String(index)}`,
+      x: position.x,
+      y: position.y
+    })
+    placed.push({ radiusPx: BASE_SPAWN_RADIUS_PX, x: position.x, y: position.y })
   }
 
   addDecorSpawns(
@@ -341,12 +377,52 @@ export function generateChunk(
     rng
   )
   addSpawns('food', catalog.foods, 2)
-  addSpawns('weapon', catalog.weapons, 1)
+  addChestSpawn(0)
   addSpawns('enemy', catalog.enemies, isOriginChunk ? 2 : 3)
   addSpawns('animal', catalog.animals, isOriginChunk || rng() < 0.7 ? 1 : 0)
   addSpawns('mount', catalog.mounts, isOriginChunk || rng() < 0.3 ? 1 : 0)
 
   return { chunkX, chunkY, biome, groundPatches, spawns }
+}
+
+function addAnimalFamilyMinis(
+  originX: number,
+  originY: number,
+  parentSpawnId: string,
+  assetId: string,
+  parentPos: { x: number; y: number },
+  parentScale: number,
+  spawns: WorldSpawn[],
+  rng: () => number
+): void {
+  const isParade = rng() < ANIMAL_PARADE_CHANCE
+  const miniCount = isParade ? ANIMAL_PARADE_MINI_COUNT : rng() < 0.5 ? 1 : 2
+  const baseAngle = rng() * Math.PI * 2
+  const margin = TILE_SIZE_PX * 0.5
+
+  for (let i = 0; i < miniCount; i++) {
+    const angle = isParade
+      ? baseAngle + (i - (miniCount - 1) / 2) * 0.42 + (rng() - 0.5) * 0.15
+      : baseAngle + (Math.PI * 2 * i) / miniCount + (rng() - 0.5) * 0.5
+    const dist = isParade ? 54 + Math.floor(i / 2) * 28 + rng() * 14 : 52 + rng() * 24
+    const x = Math.max(
+      originX + margin,
+      Math.min(originX + CHUNK_SIZE_PX - margin, Math.round(parentPos.x + Math.cos(angle) * dist))
+    )
+    const y = Math.max(
+      originY + margin,
+      Math.min(originY + CHUNK_SIZE_PX - margin, Math.round(parentPos.y + Math.sin(angle) * dist))
+    )
+    spawns.push({
+      assetId,
+      kind: 'animal',
+      parentSpawnId,
+      scale: parentScale * (0.52 + rng() * 0.1),
+      spawnId: `${parentSpawnId}:b${String(i)}`,
+      x,
+      y
+    })
+  }
 }
 
 /**

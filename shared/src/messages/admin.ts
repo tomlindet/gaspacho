@@ -3,6 +3,9 @@
 export const ADMIN_MESSAGES = {
   addPlayer: 'Ajouter un joueur',
   addPlayerSubmit: 'Créer le joueur',
+  animalClusterBadge: 'En famille',
+  animalClusterHint: '15 % de chance d’apparaître en famille (1–2 bébés, ou parfois 12 !)',
+  animalClusterLabel: 'Apparition en famille',
   archive: 'Archiver',
   archivedBadge: 'Archivé',
   assetsCount: (count: number) =>
@@ -37,7 +40,6 @@ export const ADMIN_MESSAGES = {
   easyModeLabel: 'Mode facile (attaque automatique)',
   editAsset: 'Modifier',
   editCutout: 'Détourage',
-  editPlayer: 'Renommer',
   emptyFilteredAssets: 'Aucun dessin dans cette catégorie.',
   enemyBlobBadge: 'Blob',
   enemyBlobHint: 'Se divise en 2 ou 3 mini monstres (1 coup chacun) quand il est vaincu',
@@ -46,6 +48,9 @@ export const ADMIN_MESSAGES = {
   enemyExplodesHint: 'Explose en touchant le joueur avec une grosse secousse',
   enemyExplodesLabel: 'Monstre explosif',
   enemyHpLabel: 'Coups pour vaincre',
+  enemyTallBadge: 'Grand',
+  enemyTallHint: 'Affiche le monstre plus grand/haut avec une hitbox adaptée',
+  enemyTallLabel: 'Monstre grand / haut',
   foodEffectLabel: 'Effet rigolo',
   foodEffectNone: 'Par défaut',
   grantCoins: (delta: number) => (delta > 0 ? `+${String(delta)}` : String(delta)),
@@ -142,7 +147,7 @@ export const ADMIN_MESSAGES = {
   storyRoleLabel: 'Élément d’histoire',
   storyRoleNone: 'Aucun rôle',
   storySectionHint:
-    'Sprites spéciaux du jeu : Fée, Magicien, Grotte de cristal, Cristal, Tomate du générique et Pièce de jeu.',
+    'Sprites spéciaux du jeu : Fée, Magicien, Grotte de cristal, Cristal, Coffre, Tomate du générique et Pièce de jeu.',
   storySectionTitle: 'Histoire & éléments spéciaux',
   subtitle: 'Joueurs, pièces et dessins scannés',
   title: 'Le monde de Gaspacho — Admin',

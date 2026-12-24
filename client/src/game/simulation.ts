@@ -19,7 +19,7 @@ import {
 
 import type { IconName } from '../hand-drawn.ts'
 
-import { playSound } from './audio.ts'
+import { playSound, type SoundName } from './audio.ts'
 import {
   type ChaosState,
   createChaosState,
@@ -46,6 +46,7 @@ export type EquippedMount = {
 }
 
 export type ProjectileEntity = {
+  kind: 'fireball' | 'standard'
   x: number
   y: number
   vx: number
@@ -57,6 +58,15 @@ export type ProjectileEntity = {
   lifeSec: number
   isDud: boolean
   powerCharged: boolean
+}
+
+export type FoodEatPopup = {
+  effect: FoodEffect
+  label: string
+  x: number
+  y: number
+  remainingSec: number
+  totalSec: number
 }
 
 export type StoryNpcState = {
@@ -92,6 +102,8 @@ export type CrystalPedestalState = {
   activated: boolean
   bossActive: boolean
   bossDefeated: boolean
+  bossSplashTimerSec: number
+  bossSplashTotalSec: number
   pulsePhase: number
 }
 
@@ -179,6 +191,7 @@ export type PlayerEntity = {
   foodEffect: FoodEffect | null
   foodEffectTimerSec: number
   foodEffectDurationSec: number
+  fireCooldownSec: number
   hasFairyBoon: boolean
   hasMagicianBoon: boolean
   hasCrystal: boolean
@@ -206,7 +219,12 @@ export type EnemyEntity = {
   isBlob: boolean
   isMiniBlob: boolean
   isExplosive: boolean
+  isTall: boolean
+  spawnInvulnSec: number
   stompCooldownSec: number
+  frozenSec: number
+  chilledSec: number
+  confusedSec: number
   scale: number
   wobblePhase: number
   wanderAngle: number
@@ -216,6 +234,7 @@ export type EnemyEntity = {
 
 export type AnimalEntity = {
   spawnId: string
+  parentSpawnId: string | null
   assetId: string | null
   variantIndex: number
   x: number
@@ -228,6 +247,16 @@ export type AnimalEntity = {
   wanderAngle: number
   wanderTimerSec: number
   happyTimerSec: number
+}
+
+export type ChestEntity = {
+  spawnId: string
+  assetId: string | null
+  variantIndex: number
+  x: number
+  y: number
+  scale: number
+  bobPhase: number
 }
 
 export type MountEntity = {
@@ -339,6 +368,7 @@ export type InputState = {
   pointerOffsetX: number
   pointerOffsetY: number
   pointerIdleSec: number
+  pointerAnchorAngle: number | null
   swingQueued: boolean
   swapQueued: boolean
   honkQueued: boolean
@@ -377,6 +407,7 @@ export type GameSimulation = {
   player: PlayerEntity
   enemies: EnemyEntity[]
   animals: AnimalEntity[]
+  chests: ChestEntity[]
   mounts: MountEntity[]
   weapons: GroundWeapon[]
   projectiles: ProjectileEntity[]
@@ -391,6 +422,8 @@ export type GameSimulation = {
   stats: SimulationStats
   easyMode: boolean
   pointerCursor: PointerCursorState
+  viewW: number
+  viewH: number
   cameraX: number
   cameraY: number
   shakeIntensity: number
@@ -398,6 +431,7 @@ export type GameSimulation = {
   eventCountdownSec: number
   eventIndex: number
   activeEvent: ActiveEventBanner | null
+  eatPopup: FoodEatPopup | null
   finaleMode: boolean
   finaleElapsedSec: number
   dropCounter: number
@@ -407,9 +441,11 @@ const PLAYER_SPEED_BASE = 250
 const PLAYER_RADIUS_W = 46
 const PLAYER_RADIUS_H = 32
 export const POINTER_DEADZONE_RADIUS_PX = 48
-export const POINTER_FULL_SPEED_RADIUS_PX = 130
+export const POINTER_FULL_SPEED_RADIUS_PX = 155
 export const POINTER_CAPTURE_RADIUS_PX = 160
+export const POINTER_SPEED_SCALE_MAX = 0.78
 export const POINTER_AUTO_STOP_SEC = 4
+export const POINTER_AUTO_STOP_ARC_RAD = (5 * Math.PI) / 180
 const EASY_MODE_SHOOT_RANGE_PX = 360
 
 export function clampPointerToCircle(
@@ -427,6 +463,39 @@ export function clampPointerToCircle(
 const SWING_DURATION_SEC = 0.24
 const SWING_COOLDOWN_SEC = 0.28
 const FOOD_EFFECT_DURATION_SEC = 12
+export const FOOD_EFFECT_WARN_SEC = 2
+export const EAT_POPUP_DURATION_SEC = 1.3
+export const FIRE_SHOOT_INTERVAL_SEC = 0.75
+export const FREEZE_AURA_RADIUS_PX = 180
+export const FREEZE_DURATION_SEC = 3
+export const GHOST_CONFUSE_RADIUS_PX = 210
+export const BOUNCY_SHOCKWAVE_RADIUS_PX = 135
+export const TINY_SPEED_MULTIPLIER = 1.25
+export const RAINBOW_SPEED_MULTIPLIER = 1.2
+const FIREBALL_SPEED_PX = 430
+
+export const FOOD_EFFECT_COLORS: Record<FoodEffect, string> = {
+  bouncy: '#4fa444',
+  fire: '#f26419',
+  freeze: '#4ec5f1',
+  ghost: '#9d7fe8',
+  giant: '#df3b2c',
+  rainbow: '#b24bf3',
+  tiny: '#29a3d6',
+  turbo: '#f5c423'
+}
+
+const FOOD_EFFECT_SOUNDS: Record<FoodEffect, SoundName> = {
+  bouncy: 'foodBouncy',
+  fire: 'foodFire',
+  freeze: 'foodFreeze',
+  ghost: 'foodGhost',
+  giant: 'foodGiant',
+  rainbow: 'foodRainbow',
+  tiny: 'foodTiny',
+  turbo: 'foodTurbo'
+}
+
 const ENEMY_AGGRO_RANGE_PX = 310
 const ENEMY_DESPAWN_RANGE_PX = CHUNK_SIZE_PX * 2.2
 const FX_MAX = 220
@@ -449,6 +518,7 @@ export function createInputState(): InputState {
     heldCodes: new Set(),
     honkQueued: false,
     pointerActive: false,
+    pointerAnchorAngle: null,
     pointerIdleSec: 0,
     pointerLocked: false,
     pointerOffsetX: 0,
@@ -465,6 +535,39 @@ const PROJECTILE_SPEED_PX = 520
 const PROJECTILE_MAX = 48
 const STORY_CLEAR_RADIUS_PX = 165
 
+export const BOSS_SPLASH_DURATION_SEC = 2.2
+export const BOSS_SPAWN_INVULN_SEC = 2.8
+export const BOSS_CAMERA_OFFSET_Y = -40
+export const BOSS_ARENA_PAD_X = 56
+export const BOSS_ARENA_PAD_TOP = 135
+export const BOSS_ARENA_PAD_BOTTOM = 64
+export const ENEMY_TALL_SCALE = 1.45
+export const MOUNT_SIZE_MULTIPLIER = 1.2
+export const CHEST_OPEN_RADIUS_PX = 50
+export const ANIMAL_FOLLOW_RADIUS_PX = 72
+export const ANIMAL_FOLLOW_SPEED_PX = 108
+
+export type BossArenaBounds = {
+  minX: number
+  maxX: number
+  minY: number
+  maxY: number
+}
+
+export function getBossArenaBounds(sim: GameSimulation): BossArenaBounds {
+  const centerX = sim.story.pedestal.x
+  const centerY = sim.story.pedestal.y + BOSS_CAMERA_OFFSET_Y
+  const halfW = Math.max(140, sim.viewW / 2 - BOSS_ARENA_PAD_X)
+  const topOffset = Math.max(100, sim.viewH / 2 - BOSS_ARENA_PAD_TOP)
+  const bottomOffset = Math.max(90, sim.viewH / 2 - BOSS_ARENA_PAD_BOTTOM)
+  return {
+    maxX: centerX + halfW,
+    maxY: centerY + bottomOffset,
+    minX: centerX - halfW,
+    minY: centerY - topOffset
+  }
+}
+
 export function createGameSimulation(options: {
   worldSeed: number
   catalog: AssetCatalog
@@ -472,6 +575,8 @@ export function createGameSimulation(options: {
   heroAssetId: string | null
   heroFallbackKey: BuiltinHeroKey
   easyMode?: boolean
+  viewW?: number
+  viewH?: number
 }): GameSimulation {
   const startX = CHUNK_SIZE_PX / 2
   const startY = CHUNK_SIZE_PX / 2
@@ -491,11 +596,13 @@ export function createGameSimulation(options: {
     cameraY: startY,
     catalog: options.catalog,
     chaos: createChaosState(),
+    chests: [],
     clearedSpawnIds: new Set(),
     critters: [],
     decors: [],
     dropCounter: 0,
     easyMode: options.easyMode ?? false,
+    eatPopup: null,
     elapsedSec: 0,
     enemies: [],
     eventCountdownSec: FIRST_EVENT_DELAY_SEC,
@@ -511,6 +618,7 @@ export function createGameSimulation(options: {
       facingAngle: 0,
       facingX: 1,
       finaleWavePhase: 0,
+      fireCooldownSec: 0,
       foodEffect: null,
       foodEffectDurationSec: FOOD_EFFECT_DURATION_SEC,
       foodEffectTimerSec: 0,
@@ -600,6 +708,8 @@ export function createGameSimulation(options: {
         activated: false,
         bossActive: false,
         bossDefeated: false,
+        bossSplashTimerSec: 0,
+        bossSplashTotalSec: BOSS_SPLASH_DURATION_SEC,
         pulsePhase: 0,
         x: storyPlan.pedestal.x,
         y: storyPlan.pedestal.y
@@ -607,6 +717,8 @@ export function createGameSimulation(options: {
       surfaceReturnX: startX,
       surfaceReturnY: startY
     },
+    viewH: options.viewH ?? 768,
+    viewW: options.viewW ?? 1024,
     weapons: [],
     weather: {
       activeKind: null,
@@ -681,13 +793,43 @@ export function stepSimulation(sim: GameSimulation, input: InputState, rawDtSec:
     }
   }
 
+  // Freeze gameplay and damage during the dramatic Giga-Boss splash screen!
+  if (sim.story.pedestal.bossActive && sim.story.pedestal.bossSplashTimerSec > 0) {
+    sim.story.pedestal.bossSplashTimerSec = Math.max(0, sim.story.pedestal.bossSplashTimerSec - dt)
+    sim.story.pedestal.pulsePhase += dt * 3.4
+    sim.player.vx = 0
+    sim.player.vy = 0
+    if (sim.activeEvent) {
+      sim.activeEvent.remainingSec = Math.max(0, sim.activeEvent.remainingSec - dt)
+      if (sim.activeEvent.remainingSec <= 0) sim.activeEvent = null
+    }
+    const targetCamX = sim.story.pedestal.x
+    const targetCamY = sim.story.pedestal.y + BOSS_CAMERA_OFFSET_Y
+    const snap = Math.min(1, dt * 8)
+    sim.cameraX += (targetCamX - sim.cameraX) * snap
+    sim.cameraY += (targetCamY - sim.cameraY) * snap
+    updateFx(sim, dt)
+    updateChaos(sim.chaos, dt)
+    return
+  }
+
   updatePlayer(sim, input, dt)
   updateProjectiles(sim, dt)
   updateStoryElements(sim, dt)
 
+  // If the crystal just triggered the Giga-Boss splash this frame, freeze immediately!
+  if (sim.story.pedestal.bossActive && sim.story.pedestal.bossSplashTimerSec > 0) {
+    sim.player.vx = 0
+    sim.player.vy = 0
+    updateFx(sim, dt)
+    updateChaos(sim.chaos, dt)
+    return
+  }
+
   if (sim.story.location === 'world') {
     streamChunksAroundPlayer(sim)
     updateDecors(sim, dt)
+    updateChests(sim, dt)
     updateWeapons(sim, dt)
     updateMounts(sim, input, dt)
     updateFoods(sim, dt)
@@ -714,11 +856,15 @@ export function stepSimulation(sim: GameSimulation, input: InputState, rawDtSec:
 
   updateFx(sim, dt)
   updateChaos(sim.chaos, dt)
+  updateEatPopup(sim, dt)
 
-  // Smooth camera follow (centered inside the cozy Crystal Cave, smooth look-ahead outside).
+  // Smooth camera follow (centered in cave, locked on pedestal during boss fight, look-ahead outside).
   if (sim.story.location === 'cave') {
     sim.cameraX += (p.x * 0.25 - sim.cameraX) * Math.min(1, dt * 8)
     sim.cameraY += (p.y * 0.25 - sim.cameraY) * Math.min(1, dt * 8)
+  } else if (sim.story.pedestal.bossActive) {
+    sim.cameraX = sim.story.pedestal.x
+    sim.cameraY = sim.story.pedestal.y + BOSS_CAMERA_OFFSET_Y
   } else {
     const targetCamX = p.x + p.vx * 0.14
     const targetCamY = p.y + p.vy * 0.14
@@ -751,6 +897,7 @@ function updatePlayer(sim: GameSimulation, input: InputState, dt: number): void 
       if (p.foodEffectTimerSec <= 0) {
         p.foodEffect = null
         p.foodEffectTimerSec = 0
+        p.fireCooldownSec = 0
       }
     }
 
@@ -771,7 +918,7 @@ function updatePlayer(sim: GameSimulation, input: InputState, dt: number): void 
       p.facingAngle = Math.atan2(moveY, moveX)
       if (moveX < -0.1) p.facingX = -1
       else if (moveX > 0.1) p.facingX = 1
-    } else if (input.pointerActive) {
+    } else if (input.pointerActive && sim.story.location !== 'cave') {
       // Steer toward the cursor once it leaves the cozy deadzone around the hero.
       let dx: number
       let dy: number
@@ -787,36 +934,67 @@ function updatePlayer(sim: GameSimulation, input: InputState, dt: number): void 
       }
       const dist = Math.hypot(dx, dy)
       if (dist > POINTER_DEADZONE_RADIUS_PX) {
-        input.pointerIdleSec += dt
+        const angle = Math.atan2(dy, dx)
+        if (input.pointerAnchorAngle === null) {
+          input.pointerAnchorAngle = angle
+          input.pointerIdleSec = dt
+        } else {
+          const angleDiff = Math.abs(
+            Math.atan2(
+              Math.sin(angle - input.pointerAnchorAngle),
+              Math.cos(angle - input.pointerAnchorAngle)
+            )
+          )
+          if (angleDiff <= POINTER_AUTO_STOP_ARC_RAD) {
+            input.pointerIdleSec += dt
+          } else {
+            input.pointerAnchorAngle = angle
+            input.pointerIdleSec = 0
+          }
+        }
+
         if (input.pointerIdleSec >= POINTER_AUTO_STOP_SEC) {
-          // Auto-stop and recenter cursor after drifting unattended in the same direction.
+          // Auto-stop and recenter cursor after drifting in the same ~5° arc too long.
           input.pointerIdleSec = 0
+          input.pointerAnchorAngle = null
           input.pointerOffsetX = 0
           input.pointerOffsetY = 0
           if (!input.pointerLocked) {
             input.pointerActive = false
           }
         } else {
-          const throttle = Math.min(
+          const rawThrottle = Math.min(
             1,
             (dist - POINTER_DEADZONE_RADIUS_PX) /
               (POINTER_FULL_SPEED_RADIUS_PX - POINTER_DEADZONE_RADIUS_PX)
           )
+          // Gently eased & dampened curve so hitting the outer ring never feels runaway.
+          const throttle = Math.pow(rawThrottle, 1.35) * POINTER_SPEED_SCALE_MAX
           moveX = (dx / dist) * throttle
           moveY = (dy / dist) * throttle
           moveLen = throttle
-          p.facingAngle = Math.atan2(dy, dx)
+          p.facingAngle = angle
           if (dx < -4) p.facingX = -1
           else if (dx > 4) p.facingX = 1
         }
       } else {
         input.pointerIdleSec = 0
+        input.pointerAnchorAngle = null
       }
     }
 
     const fairyBoost = p.hasFairyBoon ? 1.24 : 1
     const mountBoost = p.mount ? 1.55 : 1
-    const speedBoost = p.foodEffect === 'turbo' ? 1.72 : p.foodEffect === 'giant' ? 0.9 : 1
+    const speedBoost =
+      p.foodEffect === 'turbo'
+        ? 1.72
+        : p.foodEffect === 'tiny'
+          ? TINY_SPEED_MULTIPLIER
+          : p.foodEffect === 'rainbow'
+            ? RAINBOW_SPEED_MULTIPLIER
+            : p.foodEffect === 'giant'
+              ? 0.9
+              : 1
     const rawMaxSpeed = PLAYER_SPEED_BASE * speedBoost * fairyBoost * mountBoost
     // Inside the geode platforming room, keep pace crisp and non-slippery.
     const maxSpeed = sim.story.location === 'cave' ? Math.min(rawMaxSpeed, 235) : rawMaxSpeed
@@ -856,22 +1034,38 @@ function updatePlayer(sim: GameSimulation, input: InputState, dt: number): void 
         p.y = CAVE_EXIT_Y + 12
       }
     } else {
-      for (const decor of sim.decors) {
-        if (!decor.solid) continue
-        const moverRect = { h: boxH, w: boxW, x: p.x - boxW / 2, y: p.y - boxH }
-        const obsW = 52 * decor.scale * (decor.wide ? 1.85 : 1)
-        const obsH = 34 * decor.scale * (decor.wide ? 0.85 : 1)
-        const obstacleRect = {
-          h: obsH,
-          w: obsW,
-          x: decor.x - obsW / 2,
-          y: decor.y - obsH
+      if (p.foodEffect !== 'ghost') {
+        for (const decor of sim.decors) {
+          if (!decor.solid) continue
+          const moverRect = { h: boxH, w: boxW, x: p.x - boxW / 2, y: p.y - boxH }
+          const obsW = 52 * decor.scale * (decor.wide ? 1.85 : 1)
+          const obsH = 34 * decor.scale * (decor.wide ? 0.85 : 1)
+          const obstacleRect = {
+            h: obsH,
+            w: obsW,
+            x: decor.x - obsW / 2,
+            y: decor.y - obsH
+          }
+          const push = resolveAabbOverlap(moverRect, obstacleRect)
+          if (push) {
+            p.x += push.x
+            p.y += push.y
+            collidedSolid = true
+          }
         }
-        const push = resolveAabbOverlap(moverRect, obstacleRect)
-        if (push) {
-          p.x += push.x
-          p.y += push.y
-          collidedSolid = true
+      }
+
+      if (sim.story.pedestal.bossActive) {
+        const bounds = getBossArenaBounds(sim)
+        const clampedX = Math.max(bounds.minX, Math.min(bounds.maxX, p.x))
+        const clampedY = Math.max(bounds.minY, Math.min(bounds.maxY, p.y))
+        if (clampedX !== p.x) {
+          p.x = clampedX
+          p.vx = 0
+        }
+        if (clampedY !== p.y) {
+          p.y = clampedY
+          p.vy = 0
         }
       }
     }
@@ -894,19 +1088,27 @@ function updatePlayer(sim: GameSimulation, input: InputState, dt: number): void 
       }
     }
 
-    // Paper Mario walking hop wobble (faster gallop when mounted!).
+    // Paper Mario walking hop wobble (faster gallop when mounted, springy shockwaves when bouncy!).
     const currentSpeed = Math.hypot(p.vx, p.vy)
     if (currentSpeed > 25) {
-      const hopRate = p.foodEffect === 'turbo' ? 17 : p.mount ? 15 : 12
+      const hopRate =
+        p.foodEffect === 'turbo' ? 17 : p.mount ? 15 : p.foodEffect === 'bouncy' ? 13.5 : 12
       const prevSin = Math.sin(p.walkPhase)
       p.walkPhase += dt * hopRate
       const nextSin = Math.sin(p.walkPhase)
-      const hopPeak = p.foodEffect === 'bouncy' ? 30 : p.mount ? 18 : p.hasFairyBoon ? 18 : 12
+      const hopPeak = p.foodEffect === 'bouncy' ? 34 : p.mount ? 18 : p.hasFairyBoon ? 18 : 12
       p.hopHeight = Math.abs(nextSin) * hopPeak
 
       if (prevSin < 0 && nextSin >= 0) {
-        playSound('stepHop')
-        if (p.foodEffect === 'turbo' || p.hasFairyBoon || p.mount) {
+        if (p.foodEffect === 'bouncy') {
+          triggerBouncyShockwave(sim)
+        } else {
+          playSound('stepHop')
+        }
+        if (p.foodEffect === 'giant') {
+          sim.shakeIntensity = Math.max(sim.shakeIntensity, 2.2)
+          spawnDust(sim, p.x, p.y)
+        } else if (p.foodEffect === 'turbo' || p.hasFairyBoon || p.mount) {
           spawnDust(sim, p.x, p.y)
         }
       }
@@ -914,40 +1116,65 @@ function updatePlayer(sim: GameSimulation, input: InputState, dt: number): void 
       p.hopHeight = Math.max(0, p.hopHeight - dt * 95)
     }
 
-    // Rainbow or Fairy sparkle trail!
-    if (p.foodEffect === 'rainbow' || (p.hasFairyBoon && currentSpeed > 45)) {
+    // Fire breath: automatically burp fireballs in the hero's facing direction!
+    if (p.foodEffect === 'fire' && sim.story.location === 'world') {
+      p.fireCooldownSec -= dt
+      if (p.fireCooldownSec <= 0) {
+        p.fireCooldownSec = FIRE_SHOOT_INTERVAL_SEC
+        fireBreathOrb(sim)
+      }
+    }
+
+    // Rainbow, turbo wind/gold sparkle, or Fairy sparkle trail!
+    if (
+      p.foodEffect === 'rainbow' ||
+      (p.foodEffect === 'turbo' && currentSpeed > 45) ||
+      (p.hasFairyBoon && currentSpeed > 45)
+    ) {
       p.rainbowTrailTimerSec -= dt
       if (p.rainbowTrailTimerSec <= 0) {
-        p.rainbowTrailTimerSec = p.foodEffect === 'rainbow' ? 0.055 : 0.14
+        p.rainbowTrailTimerSec =
+          p.foodEffect === 'rainbow' ? 0.055 : p.foodEffect === 'turbo' ? 0.065 : 0.14
         const color =
           p.foodEffect === 'rainbow'
             ? (RAINBOW_TRAIL_COLORS[
                 Math.floor(sim.elapsedSec * 12) % RAINBOW_TRAIL_COLORS.length
               ] ?? '#ffca3a')
-            : Math.random() < 0.5
-              ? '#ffc9f0'
-              : '#ffd43b'
+            : p.foodEffect === 'turbo'
+              ? Math.random() < 0.5
+                ? '#f5c423'
+                : '#fff9db'
+              : Math.random() < 0.5
+                ? '#ffc9f0'
+                : '#ffd43b'
         pushFx(sim, {
           color,
-          lifeSec: 0.65,
-          maxLifeSec: 0.65,
+          lifeSec: p.foodEffect === 'turbo' ? 0.42 : 0.65,
+          maxLifeSec: p.foodEffect === 'turbo' ? 0.42 : 0.65,
           rotation: Math.random() * Math.PI * 2,
           rotationSpeed: (Math.random() - 0.5) * 4,
-          shape: 'sparkle',
-          size: 10 + Math.random() * 8,
-          vx: (Math.random() - 0.5) * 35,
-          vy: -25 - Math.random() * 35,
+          shape: p.foodEffect === 'turbo' && Math.random() < 0.45 ? 'circle' : 'sparkle',
+          size: p.foodEffect === 'turbo' ? 7 + Math.random() * 6 : 10 + Math.random() * 8,
+          vx:
+            p.foodEffect === 'turbo'
+              ? -p.vx * 0.18 + (Math.random() - 0.5) * 35
+              : (Math.random() - 0.5) * 35,
+          vy:
+            p.foodEffect === 'turbo'
+              ? -p.vy * 0.18 + (Math.random() - 0.5) * 24
+              : -25 - Math.random() * 35,
           x: p.x + (Math.random() - 0.5) * 20,
           y: p.y - 10 - Math.random() * 20
         })
       }
     }
 
-    // Keep the virtual cursor display anchored to the updated hero position.
+    // Keep the virtual cursor display anchored to the updated hero position (hidden inside the cave).
     const postCenterX = p.x
     const postCenterY = p.y - 28 * playerScale
-    sim.pointerCursor.active = input.pointerActive
-    sim.pointerCursor.locked = input.pointerLocked
+    const inCave = sim.story.location === 'cave'
+    sim.pointerCursor.active = input.pointerActive && !inCave
+    sim.pointerCursor.locked = input.pointerLocked && !inCave
     sim.pointerCursor.heroCenterX = postCenterX
     sim.pointerCursor.heroCenterY = postCenterY
     if (input.pointerLocked) {
@@ -1039,6 +1266,51 @@ function findEasyModeTarget(
   return best
 }
 
+function getDistanceToEnemyHitbox(enemy: EnemyEntity, targetX: number, targetY: number): number {
+  const topY = enemy.isTall
+    ? enemy.y - 56 * enemy.scale * ENEMY_TALL_SCALE
+    : enemy.y - 24 * enemy.scale
+  const bottomY = enemy.y - 24 * enemy.scale
+  return distanceToSegment(targetX, targetY, enemy.x, bottomY, enemy.x, topY)
+}
+
+function hitEnemy(
+  sim: GameSimulation,
+  enemyIndex: number,
+  damage: number,
+  knockAngle: number,
+  knockForce: number,
+  hitX: number,
+  hitY: number,
+  shake: number
+): void {
+  const enemy = sim.enemies[enemyIndex]
+  if (!enemy) return
+  if (enemy.spawnInvulnSec > 0) {
+    playSound('shieldClink')
+    spawnFxRing(sim, enemy.x, enemy.y - 40 * enemy.scale, '#f5c423', 48)
+    spawnStars(sim, hitX, hitY, 3)
+    return
+  }
+  if (enemy.frozenSec > 0) {
+    enemy.frozenSec = 0
+    playSound('iceShatter')
+    spawnIceShatter(sim, enemy.x, enemy.y - 30 * enemy.scale)
+  }
+  enemy.hp -= damage
+  enemy.hitFlashSec = 0.16
+  enemy.vx = Math.cos(knockAngle) * knockForce
+  enemy.vy = Math.sin(knockAngle) * knockForce
+  sim.shakeIntensity = Math.max(sim.shakeIntensity, shake)
+
+  if (enemy.hp <= 0) {
+    defeatEnemy(sim, enemyIndex)
+  } else {
+    playSound('enemyHit')
+    spawnStars(sim, enemy.x, enemy.y - 34 * enemy.scale * (enemy.isTall ? ENEMY_TALL_SCALE : 1), 4)
+  }
+}
+
 function checkWeaponSwingHits(sim: GameSimulation): void {
   const p = sim.player
   if (!p.weapon) return
@@ -1053,25 +1325,34 @@ function checkWeaponSwingHits(sim: GameSimulation): void {
   for (let i = sim.enemies.length - 1; i >= 0; i--) {
     const enemy = sim.enemies[i]
     if (!enemy || p.swingHitIds.has(enemy.spawnId)) continue
-    const dist = Math.hypot(enemy.x - hitCenterX, enemy.y - 24 * enemy.scale - hitCenterY)
-    if (dist > hitRadius + 30 * enemy.scale) continue
+    const dist = getDistanceToEnemyHitbox(enemy, hitCenterX, hitCenterY)
+    const enemyRadius = 30 * enemy.scale * (enemy.isTall ? 1.2 : 1)
+    if (dist > hitRadius + enemyRadius) continue
 
     p.swingHitIds.add(enemy.spawnId)
     const dmg = (p.foodEffect === 'giant' ? 2 : 1) + (p.hasMagicianBoon ? 1 : 0)
-    enemy.hp -= dmg
-    enemy.hitFlashSec = 0.16
     const knockAngle = Math.atan2(enemy.y - p.y, enemy.x - p.x)
     const knockForce = (p.foodEffect === 'giant' ? 520 : 380) * (p.hasMagicianBoon ? 1.3 : 1)
-    enemy.vx = Math.cos(knockAngle) * knockForce
-    enemy.vy = Math.sin(knockAngle) * knockForce
-    sim.shakeIntensity = Math.max(sim.shakeIntensity, p.foodEffect === 'giant' ? 9 : 5)
+    hitEnemy(
+      sim,
+      i,
+      dmg,
+      knockAngle,
+      knockForce,
+      hitCenterX,
+      hitCenterY,
+      p.foodEffect === 'giant' ? 9 : 5
+    )
+  }
 
-    if (enemy.hp <= 0) {
-      defeatEnemy(sim, i)
-    } else {
-      playSound('enemyHit')
-      spawnStars(sim, enemy.x, enemy.y - 34 * enemy.scale, 4)
-    }
+  // Open chests on melee swing!
+  for (let ci = sim.chests.length - 1; ci >= 0; ci--) {
+    const chest = sim.chests[ci]
+    if (!chest || p.swingHitIds.has(chest.spawnId)) continue
+    const dist = Math.hypot(chest.x - hitCenterX, chest.y - 24 * chest.scale - hitCenterY)
+    if (dist > hitRadius + 30 * chest.scale) continue
+    p.swingHitIds.add(chest.spawnId)
+    openChest(sim, ci)
   }
 
   // Friendly animals cannot be killed — they just do a happy/startled hop!
@@ -1121,6 +1402,7 @@ function fireShootingWeapon(sim: GameSimulation, weapon: EquippedWeapon): void {
     pushProjectile(sim, {
       assetId: ammoAssetId,
       isDud: true,
+      kind: 'standard',
       lifeSec: 0.45,
       powerCharged: false,
       spinAngle: 0,
@@ -1144,6 +1426,7 @@ function fireShootingWeapon(sim: GameSimulation, weapon: EquippedWeapon): void {
     pushProjectile(sim, {
       assetId: ammoAssetId,
       isDud: false,
+      kind: 'standard',
       lifeSec: 1.5,
       powerCharged: p.hasMagicianBoon,
       spinAngle: Math.random() * Math.PI * 2,
@@ -1154,6 +1437,66 @@ function fireShootingWeapon(sim: GameSimulation, weapon: EquippedWeapon): void {
       x: barrelX,
       y: barrelY
     })
+  }
+}
+
+function fireBreathOrb(sim: GameSimulation): void {
+  const p = sim.player
+  const scale = getPlayerScale(p)
+  const angle = p.facingAngle
+  const spawnX = p.x + Math.cos(angle) * 28 * scale
+  const spawnY = p.y - 26 * scale - p.hopHeight + Math.sin(angle) * 18 * scale
+  playSound('fireBurp')
+  pushProjectile(sim, {
+    assetId: null,
+    isDud: false,
+    kind: 'fireball',
+    lifeSec: 1.35,
+    powerCharged: false,
+    spinAngle: angle,
+    spinSpeed: 0,
+    variantIndex: 0,
+    vx: Math.cos(angle) * FIREBALL_SPEED_PX,
+    vy: Math.sin(angle) * FIREBALL_SPEED_PX,
+    x: spawnX,
+    y: spawnY
+  })
+  for (let i = 0; i < 4; i++) {
+    const sparkAngle = angle + (Math.random() - 0.5) * 0.9
+    const sparkSpeed = 60 + Math.random() * 80
+    pushFx(sim, {
+      color: i % 2 === 0 ? '#ff922b' : '#ffd43b',
+      lifeSec: 0.26,
+      maxLifeSec: 0.26,
+      rotation: 0,
+      rotationSpeed: 0,
+      shape: 'circle',
+      size: 5 + Math.random() * 3,
+      vx: Math.cos(sparkAngle) * sparkSpeed,
+      vy: Math.sin(sparkAngle) * sparkSpeed,
+      x: spawnX,
+      y: spawnY
+    })
+  }
+}
+
+function triggerBouncyShockwave(sim: GameSimulation): void {
+  const p = sim.player
+  playSound('bouncyHop')
+  spawnFxRing(sim, p.x, p.y, '#7bd34e', BOUNCY_SHOCKWAVE_RADIUS_PX * 0.52)
+  spawnFxRing(sim, p.x, p.y, '#f5c423', BOUNCY_SHOCKWAVE_RADIUS_PX * 0.34)
+  if (sim.story.location !== 'world') return
+  for (const enemy of sim.enemies) {
+    if (enemy.isGigaBoss) continue
+    const dx = enemy.x - p.x
+    const dy = enemy.y - p.y
+    const dist = Math.hypot(dx, dy)
+    if (dist > BOUNCY_SHOCKWAVE_RADIUS_PX) continue
+    const angle = dist > 0.001 ? Math.atan2(dy, dx) : Math.random() * Math.PI * 2
+    enemy.vx = Math.cos(angle) * 380
+    enemy.vy = Math.sin(angle) * 380
+    enemy.hitFlashSec = Math.max(enemy.hitFlashSec, 0.14)
+    spawnStars(sim, enemy.x, enemy.y - 26 * enemy.scale, 3)
   }
 }
 
@@ -1179,6 +1522,22 @@ function updateProjectiles(sim: GameSimulation, dt: number): void {
       proj.vy *= Math.exp(-4.5 * dt)
     }
 
+    if (proj.kind === 'fireball' && Math.random() < dt * 32) {
+      pushFx(sim, {
+        color: Math.random() < 0.5 ? '#ff7b00' : '#ffe066',
+        lifeSec: 0.28,
+        maxLifeSec: 0.28,
+        rotation: 0,
+        rotationSpeed: 0,
+        shape: 'circle',
+        size: 5 + Math.random() * 4,
+        vx: (Math.random() - 0.5) * 40,
+        vy: -20 - Math.random() * 35,
+        x: proj.x + (Math.random() - 0.5) * 10,
+        y: proj.y + (Math.random() - 0.5) * 10
+      })
+    }
+
     if (proj.lifeSec <= 0) {
       spawnDust(sim, proj.x, proj.y)
       sim.projectiles.splice(i, 1)
@@ -1200,26 +1559,29 @@ function updateProjectiles(sim: GameSimulation, dt: number): void {
     for (let ei = sim.enemies.length - 1; ei >= 0; ei--) {
       const enemy = sim.enemies[ei]
       if (!enemy) continue
-      const dist = Math.hypot(enemy.x - proj.x, enemy.y - 26 * enemy.scale - proj.y)
-      if (dist > 34 * enemy.scale + 16) continue
+      const dist = getDistanceToEnemyHitbox(enemy, proj.x, proj.y)
+      const enemyRadius = 34 * enemy.scale * (enemy.isTall ? 1.2 : 1)
+      if (dist > enemyRadius + 16) continue
 
       hit = true
       const dmg = proj.isDud ? 1 : proj.powerCharged ? 2 : 1
-      enemy.hp -= dmg
-      enemy.hitFlashSec = 0.16
       const knockAngle = Math.atan2(proj.vy, proj.vx)
       const knockForce = proj.isDud ? 180 : proj.powerCharged ? 460 : 320
-      enemy.vx = Math.cos(knockAngle) * knockForce
-      enemy.vy = Math.sin(knockAngle) * knockForce
-      sim.shakeIntensity = Math.max(sim.shakeIntensity, proj.powerCharged ? 7 : 4)
-
-      if (enemy.hp <= 0) {
-        defeatEnemy(sim, ei)
-      } else {
-        playSound('enemyHit')
-        spawnStars(sim, proj.x, proj.y, 4)
-      }
+      hitEnemy(sim, ei, dmg, knockAngle, knockForce, proj.x, proj.y, proj.powerCharged ? 7 : 4)
       break
+    }
+
+    if (!hit) {
+      // Open chests on projectile hit!
+      for (let ci = sim.chests.length - 1; ci >= 0; ci--) {
+        const chest = sim.chests[ci]
+        if (!chest) continue
+        const dist = Math.hypot(chest.x - proj.x, chest.y - 24 * chest.scale - proj.y)
+        if (dist > 34 * chest.scale + 16) continue
+        hit = true
+        openChest(sim, ci)
+        break
+      }
     }
 
     if (!hit) {
@@ -1359,6 +1721,8 @@ function updateStoryElements(sim: GameSimulation, dt: number): void {
   if (p.hasCrystal && !pedestal.activated && Math.hypot(p.x - pedestal.x, p.y - pedestal.y) < 76) {
     pedestal.activated = true
     pedestal.bossActive = true
+    pedestal.bossSplashTimerSec = BOSS_SPLASH_DURATION_SEC
+    pedestal.bossSplashTotalSec = BOSS_SPLASH_DURATION_SEC
     p.hopHeight = 30
     sim.shakeIntensity = Math.max(sim.shakeIntensity, 12)
     playSound('magicChime')
@@ -1368,19 +1732,27 @@ function updateStoryElements(sim: GameSimulation, dt: number): void {
 
     const bossRng = createPrng(sim.worldSeed ^ 0x9b055)
     const bossAsset = pickAsset(sim.catalog.enemies, bossRng)
+    const bossMaxHp = p.hasMagicianBoon ? 20 : 10
+    const bounds = getBossArenaBounds(sim)
+    const spawnY = Math.max(bounds.minY + 90, pedestal.y - 130)
     sim.enemies.push({
       assetId: bossAsset?.id ?? null,
+      chilledSec: 0,
+      confusedSec: 0,
       facingX: 1,
+      frozenSec: 0,
       hitFlashSec: 0,
-      hp: 10,
+      hp: bossMaxHp,
       isBlob: false,
       isExplosive: false,
       isGigaBoss: true,
       isMega: true,
       isMiniBlob: false,
-      maxHp: 10,
+      isTall: false,
+      maxHp: bossMaxHp,
       scale: 2.8,
       spawnId: 'story:giga-boss',
+      spawnInvulnSec: BOSS_SPAWN_INVULN_SEC,
       stompCooldownSec: 3.5,
       variantIndex: Math.floor(bossRng() * 3),
       vx: 0,
@@ -1389,7 +1761,7 @@ function updateStoryElements(sim: GameSimulation, dt: number): void {
       wanderTimerSec: 2,
       wobblePhase: 0,
       x: pedestal.x,
-      y: pedestal.y - 130
+      y: spawnY
     })
 
     sim.activeEvent = {
@@ -1623,7 +1995,10 @@ function spawnBlobSplitChildren(sim: GameSimulation, parent: EnemyEntity): void 
     sim.player.swingHitIds.add(childSpawnId)
     sim.enemies.push({
       assetId: parent.assetId,
+      chilledSec: 0,
+      confusedSec: 0,
       facingX: Math.cos(angle) < 0 ? -1 : 1,
+      frozenSec: 0,
       hitFlashSec: 0.14,
       hp: 1,
       isBlob: false,
@@ -1631,9 +2006,11 @@ function spawnBlobSplitChildren(sim: GameSimulation, parent: EnemyEntity): void 
       isGigaBoss: false,
       isMega: false,
       isMiniBlob: true,
+      isTall: parent.isTall,
       maxHp: 1,
       scale: miniScale,
       spawnId: childSpawnId,
+      spawnInvulnSec: 0,
       stompCooldownSec: 0,
       variantIndex: parent.variantIndex,
       vx: Math.cos(angle) * burstSpeed,
@@ -1710,7 +2087,40 @@ function updateEnemies(sim: GameSimulation, dt: number): void {
       }
 
       enemy.hitFlashSec = Math.max(0, enemy.hitFlashSec - dt)
-      enemy.wobblePhase += dt * (enemy.isGigaBoss ? 5.2 : enemy.isMega ? 4.5 : 7.2)
+      enemy.spawnInvulnSec = Math.max(0, enemy.spawnInvulnSec - dt)
+      enemy.frozenSec = Math.max(0, enemy.frozenSec - dt)
+      enemy.chilledSec = Math.max(0, enemy.chilledSec - dt)
+      enemy.confusedSec = Math.max(0, enemy.confusedSec - dt)
+
+      // Freeze aura: regular & mega enemies freeze solid; Giga-Boss gets a 50% chill.
+      if (p.foodEffect === 'freeze' && distToPlayer <= FREEZE_AURA_RADIUS_PX) {
+        if (enemy.isGigaBoss) {
+          enemy.chilledSec = Math.max(enemy.chilledSec, 0.5)
+        } else {
+          enemy.frozenSec = FREEZE_DURATION_SEC
+        }
+      }
+
+      // Ghost effect: regular & mega enemies near the ghostly hero get confused and flee.
+      if (
+        p.foodEffect === 'ghost' &&
+        !enemy.isGigaBoss &&
+        distToPlayer <= GHOST_CONFUSE_RADIUS_PX
+      ) {
+        enemy.confusedSec = 0.65
+      }
+
+      enemy.wobblePhase +=
+        dt *
+        (enemy.frozenSec > 0
+          ? 2.2
+          : enemy.chilledSec > 0
+            ? 2.8
+            : enemy.isGigaBoss
+              ? 5.2
+              : enemy.isMega
+                ? 4.5
+                : 7.2)
 
       if (enemy.isGigaBoss) {
         enemy.stompCooldownSec -= dt
@@ -1723,9 +2133,19 @@ function updateEnemies(sim: GameSimulation, dt: number): void {
         }
       }
 
+      const chillMultiplier = enemy.chilledSec > 0 ? 0.5 : 1
       const aggroRange = enemy.isGigaBoss ? 900 : ENEMY_AGGRO_RANGE_PX
-      const targetSpeed = enemy.isGigaBoss ? 68 : enemy.isMega ? 54 : 78
-      if (distToPlayer < aggroRange) {
+      const targetSpeed = (enemy.isGigaBoss ? 68 : enemy.isMega ? 54 : 78) * chillMultiplier
+      if (enemy.frozenSec > 0) {
+        const drag = Math.exp(-10 * dt)
+        enemy.vx *= drag
+        enemy.vy *= drag
+      } else if (enemy.confusedSec > 0) {
+        const awayAngle = Math.atan2(enemy.y - p.y, enemy.x - p.x)
+        const fleeSpeed = 48
+        enemy.vx += (Math.cos(awayAngle) * fleeSpeed - enemy.vx) * Math.min(1, 3 * dt)
+        enemy.vy += (Math.sin(awayAngle) * fleeSpeed - enemy.vy) * Math.min(1, 3 * dt)
+      } else if (distToPlayer < aggroRange) {
         const dirAngle = Math.atan2(p.y - enemy.y, p.x - enemy.x)
         enemy.vx += (Math.cos(dirAngle) * targetSpeed - enemy.vx) * Math.min(1, 3.2 * dt)
         enemy.vy += (Math.sin(dirAngle) * targetSpeed - enemy.vy) * Math.min(1, 3.2 * dt)
@@ -1735,35 +2155,80 @@ function updateEnemies(sim: GameSimulation, dt: number): void {
           enemy.wanderTimerSec = 1.6 + Math.random() * 2.2
           enemy.wanderAngle = Math.random() * Math.PI * 2
         }
-        const wanderSpeed = enemy.isMega ? 28 : 42
+        const wanderSpeed = (enemy.isMega ? 28 : 42) * chillMultiplier
         enemy.vx += (Math.cos(enemy.wanderAngle) * wanderSpeed - enemy.vx) * Math.min(1, 2.5 * dt)
         enemy.vy += (Math.sin(enemy.wanderAngle) * wanderSpeed - enemy.vy) * Math.min(1, 2.5 * dt)
       }
 
-      if (enemy.vx < -5) enemy.facingX = -1
-      else if (enemy.vx > 5) enemy.facingX = 1
+      if (enemy.frozenSec <= 0) {
+        if (enemy.vx < -5) enemy.facingX = -1
+        else if (enemy.vx > 5) enemy.facingX = 1
+      }
 
       enemy.x += enemy.vx * dt
       enemy.y += enemy.vy * dt
 
-      // Contact with player: explosive enemies detonate on contact; others bounce comically!
+      // Keep the Giga-Boss inside the locked arena and bounce it cleanly off edges on knockback.
+      if (enemy.isGigaBoss && sim.story.pedestal.bossActive) {
+        const bounds = getBossArenaBounds(sim)
+        const minX = bounds.minX + 36
+        const maxX = bounds.maxX - 36
+        const minY = bounds.minY + 90
+        const maxY = bounds.maxY - 6
+        if (enemy.x < minX) {
+          enemy.x = minX
+          enemy.vx = Math.abs(enemy.vx) * 0.72
+          spawnDust(sim, enemy.x, enemy.y)
+        } else if (enemy.x > maxX) {
+          enemy.x = maxX
+          enemy.vx = -Math.abs(enemy.vx) * 0.72
+          spawnDust(sim, enemy.x, enemy.y)
+        }
+        if (enemy.y < minY) {
+          enemy.y = minY
+          enemy.vy = Math.abs(enemy.vy) * 0.72
+          spawnDust(sim, enemy.x, enemy.y)
+        } else if (enemy.y > maxY) {
+          enemy.y = maxY
+          enemy.vy = -Math.abs(enemy.vy) * 0.72
+          spawnDust(sim, enemy.x, enemy.y)
+        }
+      }
+
+      // Contact with player: frozen & confused enemies are harmless; rainbow launches regular enemies away!
       const playerScale = getPlayerScale(p)
       const contactDist = 30 * enemy.scale + 24 * playerScale
-      if (distToPlayer < contactDist && p.invulnSec <= 0) {
-        const bounceAngle = Math.atan2(p.y - enemy.y, p.x - enemy.x)
-        if (enemy.isExplosive && !enemy.isGigaBoss) {
-          explodeEnemyOnContact(sim, i, bounceAngle, playerScale)
+      if (distToPlayer < contactDist && enemy.frozenSec <= 0 && enemy.confusedSec <= 0) {
+        if (p.foodEffect === 'rainbow' && !enemy.isGigaBoss) {
+          if (enemy.hitFlashSec <= 0) {
+            const awayAngle = Math.atan2(enemy.y - p.y, enemy.x - p.x)
+            enemy.vx = Math.cos(awayAngle) * 520
+            enemy.vy = Math.sin(awayAngle) * 520
+            enemy.x += Math.cos(awayAngle) * 14
+            enemy.y += Math.sin(awayAngle) * 14
+            enemy.hitFlashSec = 0.22
+            playSound('enemyPop')
+            spawnConfettiBurst(sim, enemy.x, enemy.y - 24 * enemy.scale, 18)
+            spawnFxRing(sim, enemy.x, enemy.y - 20 * enemy.scale, '#b24bf3', 46)
+          }
           return
         }
-        p.vx = Math.cos(bounceAngle) * 340
-        p.vy = Math.sin(bounceAngle) * 340
-        p.hopHeight = 28
-        p.invulnSec = 1.15
-        p.starBounceSec = 0.85
-        p.hitFlashSec = 0.18
-        sim.shakeIntensity = Math.max(sim.shakeIntensity, 6)
-        playSound('enemyHit')
-        spawnStars(sim, p.x, p.y - 42 * playerScale, 7)
+        if (p.invulnSec <= 0) {
+          const bounceAngle = Math.atan2(p.y - enemy.y, p.x - enemy.x)
+          if (enemy.isExplosive && !enemy.isGigaBoss) {
+            explodeEnemyOnContact(sim, i, bounceAngle, playerScale)
+            return
+          }
+          p.vx = Math.cos(bounceAngle) * 340
+          p.vy = Math.sin(bounceAngle) * 340
+          p.hopHeight = 28
+          p.invulnSec = 1.15
+          p.starBounceSec = 0.85
+          p.hitFlashSec = 0.18
+          sim.shakeIntensity = Math.max(sim.shakeIntensity, 6)
+          playSound('enemyHit')
+          spawnStars(sim, p.x, p.y - 42 * playerScale, 7)
+        }
       }
     })
 
@@ -1771,6 +2236,38 @@ function updateEnemies(sim: GameSimulation, dt: number): void {
       sim.enemies.splice(i, 1)
     }
   }
+}
+
+function updateChests(sim: GameSimulation, dt: number): void {
+  const p = sim.player
+  for (let i = sim.chests.length - 1; i >= 0; i--) {
+    const chest = sim.chests[i]
+    if (!chest) continue
+    chest.bobPhase += dt * 2.8
+
+    const dist = Math.hypot(p.x - chest.x, p.y - chest.y)
+    if (dist > ENEMY_DESPAWN_RANGE_PX) {
+      sim.chests.splice(i, 1)
+      continue
+    }
+
+    if (dist < CHEST_OPEN_RADIUS_PX) {
+      openChest(sim, i)
+    }
+  }
+}
+
+function openChest(sim: GameSimulation, index: number): void {
+  const chest = sim.chests[index]
+  if (!chest) return
+  sim.chests.splice(index, 1)
+  sim.clearedSpawnIds.add(chest.spawnId)
+  playSound('magicChime')
+  playSound('enemyPop')
+  spawnFxRing(sim, chest.x, chest.y - 24, '#f5c423', 68)
+  spawnConfettiBurst(sim, chest.x, chest.y - 28, 22)
+  spawnStars(sim, chest.x, chest.y - 36, 6)
+  dropRandomWeapon(sim, chest.x, chest.y + 6, 0.35)
 }
 
 function updateWeapons(sim: GameSimulation, dt: number): void {
@@ -1816,7 +2313,7 @@ function updateWeapons(sim: GameSimulation, dt: number): void {
 function updateMounts(sim: GameSimulation, input: InputState, dt: number): void {
   const p = sim.player
   let closestIdx = -1
-  let closestDist = 115
+  let closestDist = 128
 
   for (let i = sim.mounts.length - 1; i >= 0; i--) {
     const mount = sim.mounts[i]
@@ -1909,6 +2406,11 @@ function dismountPlayer(sim: GameSimulation): void {
 
 function updateAnimals(sim: GameSimulation, dt: number): void {
   const p = sim.player
+  const bySpawnId = new Map<string, AnimalEntity>()
+  for (const animal of sim.animals) {
+    bySpawnId.set(animal.spawnId, animal)
+  }
+
   for (let i = sim.animals.length - 1; i >= 0; i--) {
     const animal = sim.animals[i]
     if (!animal) continue
@@ -1927,14 +2429,39 @@ function updateAnimals(sim: GameSimulation, dt: number): void {
       animal.happyTimerSec = 0.7
     }
 
-    animal.wanderTimerSec -= dt
-    if (animal.wanderTimerSec <= 0) {
-      animal.wanderTimerSec = 1.6 + Math.random() * 2.6
-      animal.wanderAngle = Math.random() * Math.PI * 2
+    const parent = animal.parentSpawnId ? bySpawnId.get(animal.parentSpawnId) : undefined
+    if (parent) {
+      const dx = parent.x - animal.x
+      const dy = parent.y - animal.y
+      const distToParent = Math.hypot(dx, dy)
+      if (distToParent > ANIMAL_FOLLOW_RADIUS_PX) {
+        const followAngle = Math.atan2(dy, dx) + Math.sin(animal.wobblePhase * 0.45) * 0.25
+        const followSpeed = Math.min(
+          180,
+          ANIMAL_FOLLOW_SPEED_PX + (distToParent - ANIMAL_FOLLOW_RADIUS_PX) * 0.5
+        )
+        animal.vx += (Math.cos(followAngle) * followSpeed - animal.vx) * Math.min(1, 4.5 * dt)
+        animal.vy += (Math.sin(followAngle) * followSpeed - animal.vy) * Math.min(1, 4.5 * dt)
+      } else {
+        animal.wanderTimerSec -= dt
+        if (animal.wanderTimerSec <= 0) {
+          animal.wanderTimerSec = 1.2 + Math.random() * 1.6
+          animal.wanderAngle = Math.random() * Math.PI * 2
+        }
+        const idleSpeed = 24
+        animal.vx += (Math.cos(animal.wanderAngle) * idleSpeed - animal.vx) * Math.min(1, 2.5 * dt)
+        animal.vy += (Math.sin(animal.wanderAngle) * idleSpeed - animal.vy) * Math.min(1, 2.5 * dt)
+      }
+    } else {
+      animal.wanderTimerSec -= dt
+      if (animal.wanderTimerSec <= 0) {
+        animal.wanderTimerSec = 1.6 + Math.random() * 2.6
+        animal.wanderAngle = Math.random() * Math.PI * 2
+      }
+      const speed = animal.happyTimerSec > 0 ? 64 : 44
+      animal.vx += (Math.cos(animal.wanderAngle) * speed - animal.vx) * Math.min(1, 2.5 * dt)
+      animal.vy += (Math.sin(animal.wanderAngle) * speed - animal.vy) * Math.min(1, 2.5 * dt)
     }
-    const speed = animal.happyTimerSec > 0 ? 64 : 44
-    animal.vx += (Math.cos(animal.wanderAngle) * speed - animal.vx) * Math.min(1, 2.5 * dt)
-    animal.vy += (Math.sin(animal.wanderAngle) * speed - animal.vy) * Math.min(1, 2.5 * dt)
 
     if (animal.vx < -5) animal.facingX = -1
     else if (animal.vx > 5) animal.facingX = 1
@@ -1982,10 +2509,21 @@ function updateFoods(sim: GameSimulation, dt: number): void {
       p.foodEffect = food.effect
       p.foodEffectDurationSec = FOOD_EFFECT_DURATION_SEC
       p.foodEffectTimerSec = FOOD_EFFECT_DURATION_SEC
+      p.fireCooldownSec = food.effect === 'fire' ? 0.12 : 0
       p.hopHeight = Math.max(p.hopHeight, 26)
+      const effectColor = FOOD_EFFECT_COLORS[food.effect]
+      sim.eatPopup = {
+        effect: food.effect,
+        label: FR.arcade.foodPopups[food.effect],
+        remainingSec: EAT_POPUP_DURATION_SEC,
+        totalSec: EAT_POPUP_DURATION_SEC,
+        x: p.x,
+        y: p.y - 72
+      }
       playSound('foodCrunch')
-      playSound('powerUp')
-      spawnConfettiBurst(sim, food.x, food.y - 16, 18)
+      playSound(FOOD_EFFECT_SOUNDS[food.effect])
+      spawnFxRing(sim, food.x, food.y - 16, effectColor, 58)
+      spawnFoodEatBurst(sim, food.x, food.y - 18, effectColor)
     }
   }
 }
@@ -2153,7 +2691,10 @@ function triggerSandboxEvent(sim: GameSimulation, kind: SandboxEventKind, rng: (
     const angle = rng() * Math.PI * 2
     sim.enemies.push({
       assetId: enemyAsset?.id ?? null,
+      chilledSec: 0,
+      confusedSec: 0,
       facingX: 1,
+      frozenSec: 0,
       hitFlashSec: 0,
       hp: 5,
       isBlob: enemyAsset?.meta.enemyBlob ?? false,
@@ -2161,9 +2702,11 @@ function triggerSandboxEvent(sim: GameSimulation, kind: SandboxEventKind, rng: (
       isGigaBoss: false,
       isMega: true,
       isMiniBlob: false,
+      isTall: enemyAsset?.meta.enemyTall ?? false,
       maxHp: 5,
       scale: 2.15,
       spawnId: `mega:${String(sim.eventIndex)}`,
+      spawnInvulnSec: 0,
       stompCooldownSec: 0,
       variantIndex: Math.floor(rng() * 3),
       vx: 0,
@@ -2377,6 +2920,7 @@ function streamChunksAroundPlayer(sim: GameSimulation): void {
 function hydrateChunkSpawns(sim: GameSimulation, chunk: ChunkData): void {
   const activeIds = new Set<string>()
   for (const d of sim.decors) activeIds.add(d.spawnId)
+  for (const c of sim.chests) activeIds.add(c.spawnId)
   for (const e of sim.enemies) activeIds.add(e.spawnId)
   for (const a of sim.animals) activeIds.add(a.spawnId)
   for (const m of sim.mounts) activeIds.add(m.spawnId)
@@ -2427,7 +2971,10 @@ function hydrateSingleSpawn(
       const maxHp = asset?.meta.enemyHp ?? 3
       sim.enemies.push({
         assetId: spawn.assetId,
+        chilledSec: 0,
+        confusedSec: 0,
         facingX: 1,
+        frozenSec: 0,
         hitFlashSec: 0,
         hp: maxHp,
         isBlob: asset?.meta.enemyBlob ?? false,
@@ -2435,9 +2982,11 @@ function hydrateSingleSpawn(
         isGigaBoss: false,
         isMega: false,
         isMiniBlob: false,
+        isTall: asset?.meta.enemyTall ?? false,
         maxHp,
         scale: spawn.scale,
         spawnId: spawn.spawnId,
+        spawnInvulnSec: 0,
         stompCooldownSec: 0,
         variantIndex: hash % 3,
         vx: 0,
@@ -2455,6 +3004,7 @@ function hydrateSingleSpawn(
         assetId: spawn.assetId,
         facingX: 1,
         happyTimerSec: 0,
+        parentSpawnId: spawn.parentSpawnId ?? null,
         scale: spawn.scale,
         spawnId: spawn.spawnId,
         variantIndex: hash % 3,
@@ -2468,12 +3018,24 @@ function hydrateSingleSpawn(
       })
       break
     }
+    case 'chest': {
+      sim.chests.push({
+        assetId: spawn.assetId,
+        bobPhase: (hash % 60) / 10,
+        scale: spawn.scale,
+        spawnId: spawn.spawnId,
+        variantIndex: hash % 3,
+        x: spawn.x,
+        y: spawn.y
+      })
+      break
+    }
     case 'mount': {
       sim.mounts.push({
         assetId: spawn.assetId,
         facingX: 1,
         isNearby: false,
-        scale: Math.max(1.25, spawn.scale * 1.35),
+        scale: Math.max(1.25, spawn.scale * 1.35) * MOUNT_SIZE_MULTIPLIER,
         spawnId: spawn.spawnId,
         variantIndex: hash % 3,
         vx: 0,
@@ -2540,7 +3102,7 @@ function dropRandomFood(sim: GameSimulation, x: number, y: number): void {
   })
 }
 
-function dropRandomWeapon(sim: GameSimulation, x: number, y: number): void {
+function dropRandomWeapon(sim: GameSimulation, x: number, y: number, pickupCooldownSec = 0): void {
   if (sim.catalog.weapons.length === 0) return
   const asset = sim.catalog.weapons[Math.floor(Math.random() * sim.catalog.weapons.length)]
   if (!asset) return
@@ -2550,7 +3112,7 @@ function dropRandomWeapon(sim: GameSimulation, x: number, y: number): void {
     assetId: asset.id,
     bobPhase: 0,
     kind: wKind,
-    pickupCooldownSec: 0,
+    pickupCooldownSec,
     reachPx: asset.meta.weaponReachPx ?? 74,
     scale: 1,
     spawnId: `drop-weapon:${String(sim.dropCounter++)}`,
@@ -2643,6 +3205,56 @@ function spawnDust(sim: GameSimulation, x: number, y: number): void {
       vx: (Math.random() - 0.5) * 45,
       vy: -15 - Math.random() * 20,
       x: x + (Math.random() - 0.5) * 16,
+      y
+    })
+  }
+}
+
+function updateEatPopup(sim: GameSimulation, dt: number): void {
+  if (!sim.eatPopup) return
+  sim.eatPopup.remainingSec -= dt
+  sim.eatPopup.y -= 36 * dt
+  if (sim.eatPopup.remainingSec <= 0) {
+    sim.eatPopup = null
+  }
+}
+
+function spawnFoodEatBurst(sim: GameSimulation, x: number, y: number, color: string): void {
+  for (let i = 0; i < 16; i++) {
+    const angle = (Math.PI * 2 * i) / 16 + (Math.random() - 0.5) * 0.25
+    const speed = 95 + Math.random() * 140
+    pushFx(sim, {
+      color: i % 3 === 0 ? '#fffdf7' : color,
+      lifeSec: 0.55 + Math.random() * 0.3,
+      maxLifeSec: 0.85,
+      rotation: Math.random() * Math.PI * 2,
+      rotationSpeed: (Math.random() - 0.5) * 10,
+      shape: i % 2 === 0 ? 'sparkle' : 'confetti',
+      size: 8 + Math.random() * 6,
+      vx: Math.cos(angle) * speed,
+      vy: Math.sin(angle) * speed - 40,
+      x,
+      y
+    })
+  }
+}
+
+function spawnIceShatter(sim: GameSimulation, x: number, y: number): void {
+  spawnFxRing(sim, x, y, '#74c0fc', 44)
+  for (let i = 0; i < 10; i++) {
+    const angle = (Math.PI * 2 * i) / 10 + (Math.random() - 0.5) * 0.3
+    const speed = 85 + Math.random() * 130
+    pushFx(sim, {
+      color: i % 2 === 0 ? '#a5d8ff' : '#e7f5ff',
+      lifeSec: 0.45 + Math.random() * 0.2,
+      maxLifeSec: 0.65,
+      rotation: Math.random() * Math.PI,
+      rotationSpeed: (Math.random() - 0.5) * 12,
+      shape: 'confetti',
+      size: 7 + Math.random() * 5,
+      vx: Math.cos(angle) * speed,
+      vy: Math.sin(angle) * speed - 65,
+      x,
       y
     })
   }

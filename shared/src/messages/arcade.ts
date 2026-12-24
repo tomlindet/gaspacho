@@ -1,4 +1,5 @@
 // French UI copy for the play screen, visual timer, hero picker, and sandbox events.
+import type { FoodEffect } from '../constants.ts'
 
 export const ARCADE_MESSAGES = {
   adminLink: 'Admin',
@@ -22,6 +23,16 @@ export const ARCADE_MESSAGES = {
     weaponPile: 'Cadeau surprise !'
   },
   farewellSubtitle: 'Raconte tes aventures à oncle Tom !',
+  foodPopups: {
+    bouncy: 'BOING !',
+    fire: 'SOUFFLE DE FEU !',
+    freeze: 'GEL !',
+    ghost: 'FANTÔME !',
+    giant: 'GÉANT !',
+    rainbow: 'ARC-EN-CIEL !',
+    tiny: 'TOUT PETIT !',
+    turbo: 'TURBO !'
+  } satisfies Record<FoodEffect, string>,
   freePlay: 'Essai libre',
   honkKeyHint: 'Pouet',
   insertCoin: 'Mettre une pièce',
@@ -43,11 +54,16 @@ export const ARCADE_MESSAGES = {
     boonFairy: 'Bénédiction de la Fée !',
     boonMagician: 'Pouvoir du Magicien !',
     bossDefeated: 'Giga-Boss vaincu ! Bravo !',
+    bossSplashTitle: 'GIGA-BOSS !',
     bossSummoned: 'Le Giga-Boss arrive !',
     caveEntered: 'Géode de cristal !',
     crystalCollected: 'Cristal trouvé ! Direction le socle !',
     exitCave: 'Sortie',
-    gooBounce: 'Plouf dans la gelée !'
+    gooBounce: 'Plouf dans la gelée !',
+    wayfinderCave: 'Grotte',
+    wayfinderFairy: 'Fée',
+    wayfinderMagician: 'Magicien',
+    wayfinderPedestal: 'Piédestal'
   },
   swapKeyHint: 'Monture',
   swingKeyHint: 'Taper',

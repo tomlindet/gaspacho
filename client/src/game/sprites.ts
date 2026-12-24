@@ -1400,6 +1400,51 @@ function drawStoryDoodle(role: StoryRole): HTMLCanvasElement {
       return
     }
 
+    if (role === 'chest') {
+      // Hand-drawn wooden treasure chest with golden bands & keyhole!
+      ctx.fillStyle = '#9b5630'
+      ctx.strokeStyle = INK_COLOR
+      ctx.lineWidth = 4.5
+      ctx.beginPath()
+      ctx.roundRect(22, 54, 84, 52, 10)
+      ctx.fill()
+      ctx.stroke()
+
+      // Curved chest lid.
+      ctx.fillStyle = '#b86b3a'
+      ctx.beginPath()
+      ctx.moveTo(22, 56)
+      ctx.quadraticCurveTo(22, 26, 64, 26)
+      ctx.quadraticCurveTo(106, 26, 106, 56)
+      ctx.closePath()
+      ctx.fill()
+      ctx.stroke()
+
+      // Golden trim straps & seam.
+      ctx.fillStyle = '#f5c423'
+      ctx.beginPath()
+      ctx.roundRect(22, 52, 84, 10, 4)
+      ctx.fill()
+      ctx.stroke()
+      ctx.fillRect(36, 28, 10, 76)
+      ctx.strokeRect(36, 28, 10, 76)
+      ctx.fillRect(82, 28, 10, 76)
+      ctx.strokeRect(82, 28, 10, 76)
+
+      // Golden lock plate & keyhole.
+      ctx.fillStyle = '#f5c423'
+      ctx.beginPath()
+      ctx.roundRect(54, 48, 20, 22, 6)
+      ctx.fill()
+      ctx.stroke()
+      ctx.fillStyle = INK_COLOR
+      ctx.beginPath()
+      ctx.arc(64, 57, 3.5, 0, Math.PI * 2)
+      ctx.fill()
+      ctx.fillRect(62.5, 58, 3, 7)
+      return
+    }
+
     if (role === 'arcade_coin') {
       // Sunlit golden arcade coin fallback!
       ctx.fillStyle = '#f5c423'

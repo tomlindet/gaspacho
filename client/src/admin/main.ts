@@ -45,7 +45,6 @@ async function startAdminApp(root: HTMLElement): Promise<void> {
       assets: [],
       busyPlayerId: null,
       creating: false,
-      editingPlayerId: null,
       players: [],
       showArchived: false
     }

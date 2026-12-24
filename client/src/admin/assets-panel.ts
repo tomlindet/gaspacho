@@ -84,6 +84,7 @@ function buildMetaSummaryBadge(asset: Asset): string | null {
       const parts = [`${FR.admin.enemyHpLabel}: ${String(asset.meta.enemyHp ?? ENEMY_HP_DEFAULT)}`]
       if (asset.meta.enemyBlob) parts.push(FR.admin.enemyBlobBadge)
       if (asset.meta.enemyExplodes) parts.push(FR.admin.enemyExplodesBadge)
+      if (asset.meta.enemyTall) parts.push(FR.admin.enemyTallBadge)
       return parts.join(' · ')
     }
     case 'weapon': {
@@ -99,6 +100,7 @@ function buildMetaSummaryBadge(asset: Asset): string | null {
     case 'story':
       return asset.meta.storyRole ? FR.labels.storyRole[asset.meta.storyRole] : null
     case 'animal':
+      return asset.meta.animalCluster ? FR.admin.animalClusterBadge : null
     case 'character':
     case 'ground':
     case 'letter':
@@ -428,12 +430,20 @@ export function renderAssetsPanel(
               el('span', undefined, FR.admin.enemyExplodesLabel)
             )
 
+            const tallLabel = el('label', 'admin-checkbox-label')
+            const tallCheckbox = el('input')
+            tallCheckbox.type = 'checkbox'
+            tallCheckbox.checked = asset.meta.enemyTall ?? false
+            tallLabel.append(tallCheckbox, el('span', undefined, FR.admin.enemyTallLabel))
+
             metaContainer.append(
               hpField,
               blobLabel,
               el('p', 'admin-safety-note', FR.admin.enemyBlobHint),
               explodesLabel,
-              el('p', 'admin-safety-note', FR.admin.enemyExplodesHint)
+              el('p', 'admin-safety-note', FR.admin.enemyExplodesHint),
+              tallLabel,
+              el('p', 'admin-safety-note', FR.admin.enemyTallHint)
             )
             readMeta = () => {
               const meta: AssetMeta = {
@@ -444,6 +454,9 @@ export function renderAssetsPanel(
               }
               if (explodesCheckbox.checked) {
                 meta.enemyExplodes = true
+              }
+              if (tallCheckbox.checked) {
+                meta.enemyTall = true
               }
               return meta
             }
@@ -565,7 +578,19 @@ export function renderAssetsPanel(
             }
             break
           }
-          case 'animal':
+          case 'animal': {
+            const clusterLabel = el('label', 'admin-checkbox-label')
+            const clusterCheckbox = el('input')
+            clusterCheckbox.type = 'checkbox'
+            clusterCheckbox.checked = asset.meta.animalCluster ?? false
+            clusterLabel.append(clusterCheckbox, el('span', undefined, FR.admin.animalClusterLabel))
+            metaContainer.append(
+              clusterLabel,
+              el('p', 'admin-safety-note', FR.admin.animalClusterHint)
+            )
+            readMeta = () => (clusterCheckbox.checked ? { animalCluster: true } : {})
+            break
+          }
           case 'character':
           case 'ground':
           case 'letter':

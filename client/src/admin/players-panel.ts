@@ -5,7 +5,6 @@ import {
   type Player,
   PLAYER_SLOT_COLORS,
   PLAYER_SLOTS_MAX,
-  SESSION_MINUTES_DEFAULT,
   SESSION_MINUTES_MAX,
   SESSION_MINUTES_MIN
 } from '@gaspacho/shared'
@@ -26,7 +25,7 @@ export type PlayersPanelState = {
   players: Player[]
   assets: Asset[]
   showArchived: boolean
-  editingPlayerId: string | null
+  renamingPlayerId?: string | null
   busyPlayerId: string | null
   creating: boolean
 }
@@ -48,12 +47,31 @@ function findCustomCoinAsset(assets: readonly Asset[]): Asset | null {
   return best
 }
 
-function clampInt(raw: string, min: number, max: number, fallback: number): number {
-  const parsed = Number.parseInt(raw, 10)
-  if (!Number.isFinite(parsed)) {
-    return fallback
-  }
-  return Math.min(max, Math.max(min, parsed))
+function savePlayerPatch(
+  state: PlayersPanelState,
+  callbacks: PlayersPanelCallbacks,
+  rerender: () => void,
+  playerId: string,
+  patch: { name?: string; sessionMinutes?: number; easyMode?: boolean }
+): void {
+  state.busyPlayerId = playerId
+  rerender()
+  void (async () => {
+    const result = await updatePlayer(playerId, patch)
+    state.busyPlayerId = null
+    if (patch.name !== undefined) {
+      state.renamingPlayerId = null
+    }
+    if (!result.ok) {
+      callbacks.onNotify('error', result.error)
+      rerender()
+      return
+    }
+    state.players = state.players.map((item) => (item.id === playerId ? result.value.player : item))
+    callbacks.onPlayersChange(state.players)
+    callbacks.onNotify('success', FR.admin.playerUpdated(result.value.player.name))
+    rerender()
+  })()
 }
 
 function buildSlotAvatarNode(player: Player, slotIndex: number): HTMLElement {
@@ -146,7 +164,7 @@ export function renderPlayersPanel(
 
   slotPlayers.forEach((player, slotIndex) => {
     const isBusy = state.busyPlayerId === player.id
-    const isEditing = state.editingPlayerId === player.id
+    const isRenaming = state.renamingPlayerId === player.id
 
     const card = el('article', 'admin-player-card')
 
@@ -154,18 +172,115 @@ export function renderPlayersPanel(
     top.append(buildSlotAvatarNode(player, slotIndex))
 
     const meta = el('div', 'admin-player-meta')
-    meta.append(el('h3', 'admin-player-name', player.name))
-    const badges = el('div', 'admin-badges')
-    badges.append(
-      el('span', 'admin-badge', FR.admin.playerSlotBadge(slotIndex + 1)),
-      el('span', 'admin-badge', FR.admin.sessionMinutesBadge(player.sessionMinutes))
-    )
-    if (player.easyMode) {
-      badges.append(el('span', 'admin-badge', FR.admin.easyModeBadge))
+    if (isRenaming) {
+      const renameInput = el('input', 'admin-player-name-input')
+      renameInput.type = 'text'
+      renameInput.maxLength = 40
+      renameInput.value = player.name
+      renameInput.disabled = isBusy
+      renameInput.setAttribute('aria-label', FR.admin.nameLabel)
+
+      let finished = false
+      const cancelRename = (): void => {
+        if (finished) return
+        finished = true
+        state.renamingPlayerId = null
+        rerender()
+      }
+      const commitRename = (): void => {
+        if (finished) return
+        const nextName = renameInput.value.trim()
+        if (!nextName) {
+          callbacks.onNotify('error', FR.admin.playerNameRequired)
+          cancelRename()
+          return
+        }
+        if (nextName === player.name) {
+          cancelRename()
+          return
+        }
+        finished = true
+        savePlayerPatch(state, callbacks, rerender, player.id, { name: nextName })
+      }
+
+      renameInput.addEventListener('keydown', (event) => {
+        if (event.key === 'Enter') {
+          event.preventDefault()
+          commitRename()
+        } else if (event.key === 'Escape') {
+          event.preventDefault()
+          cancelRename()
+        }
+      })
+      renameInput.addEventListener('blur', () => {
+        commitRename()
+      })
+
+      meta.append(renameInput)
+      queueMicrotask(() => {
+        renameInput.focus()
+        renameInput.select()
+      })
+    } else {
+      const nameBtn = el('button', 'admin-player-name admin-player-name-btn', player.name)
+      nameBtn.type = 'button'
+      nameBtn.disabled = isBusy
+      nameBtn.title = FR.admin.quickRenameHint
+      nameBtn.addEventListener('click', () => {
+        state.renamingPlayerId = player.id
+        rerender()
+      })
+      meta.append(nameBtn)
     }
+
+    const badges = el('div', 'admin-badges')
+    badges.append(el('span', 'admin-badge', FR.admin.playerSlotBadge(slotIndex + 1)))
     meta.append(badges)
     top.append(meta)
     card.append(top)
+
+    // Direct inline playtime & Easy Mode controls (saves immediately on change).
+    const inlineControls = el('div', 'admin-player-inline-controls')
+
+    const durationField = el('label', 'admin-inline-duration')
+    durationField.append(el('span', undefined, FR.admin.sessionMinutesLabel))
+    const durationSelect = el('select', 'admin-select admin-inline-select')
+    durationSelect.disabled = isBusy
+    for (let minutes = SESSION_MINUTES_MIN; minutes <= SESSION_MINUTES_MAX; minutes++) {
+      const opt = el('option', undefined, FR.admin.sessionMinutesBadge(minutes))
+      opt.value = String(minutes)
+      if (minutes === player.sessionMinutes) {
+        opt.selected = true
+      }
+      durationSelect.append(opt)
+    }
+    durationSelect.addEventListener('change', () => {
+      const nextMinutes = Number.parseInt(durationSelect.value, 10)
+      if (
+        !Number.isFinite(nextMinutes) ||
+        nextMinutes < SESSION_MINUTES_MIN ||
+        nextMinutes > SESSION_MINUTES_MAX ||
+        nextMinutes === player.sessionMinutes
+      ) {
+        return
+      }
+      savePlayerPatch(state, callbacks, rerender, player.id, { sessionMinutes: nextMinutes })
+    })
+    durationField.append(durationSelect)
+
+    const easyLabel = el('label', 'admin-checkbox-label admin-inline-easy-toggle')
+    easyLabel.title = FR.admin.easyModeHint
+    const easyInput = el('input')
+    easyInput.type = 'checkbox'
+    easyInput.checked = player.easyMode
+    easyInput.disabled = isBusy
+    easyInput.addEventListener('change', () => {
+      savePlayerPatch(state, callbacks, rerender, player.id, { easyMode: easyInput.checked })
+    })
+    easyLabel.append(easyInput, el('span', undefined, FR.admin.easyModeBadge))
+
+    inlineControls.append(durationField, easyLabel)
+    card.append(inlineControls)
 
     // Golden coin jar & tactile buttons.
     const jar = el('div', 'admin-coin-jar')
@@ -214,90 +329,6 @@ export function renderPlayersPanel(
     }
     jar.append(coinActions)
     card.append(jar)
-
-    if (isEditing) {
-      const editForm = el('form', 'admin-inline-edit')
-
-      const editNameField = el('label', 'admin-field', FR.admin.nameLabel)
-      const editNameInput = el('input', 'admin-input')
-      editNameInput.type = 'text'
-      editNameInput.maxLength = 40
-      editNameInput.required = true
-      editNameInput.value = player.name
-      editNameField.append(editNameInput)
-
-      const editDurationField = el('label', 'admin-field', FR.admin.sessionMinutesLabel)
-      const editDurationInput = el('input', 'admin-input')
-      editDurationInput.type = 'number'
-      editDurationInput.min = String(SESSION_MINUTES_MIN)
-      editDurationInput.max = String(SESSION_MINUTES_MAX)
-      editDurationInput.step = '1'
-      editDurationInput.value = String(player.sessionMinutes)
-      editDurationField.append(editDurationInput)
-
-      const editEasyLabel = el('label', 'admin-checkbox-label')
-      const editEasyInput = el('input')
-      editEasyInput.type = 'checkbox'
-      editEasyInput.checked = player.easyMode
-      editEasyLabel.append(editEasyInput, el('span', undefined, FR.admin.easyModeLabel))
-
-      const editActions = el('div', 'admin-card-actions')
-      const cancelBtn = el('button', 'admin-btn admin-btn-ghost admin-btn-sm', FR.common.cancel)
-      cancelBtn.type = 'button'
-      cancelBtn.addEventListener('click', () => {
-        state.editingPlayerId = null
-        rerender()
-      })
-      const saveBtn = el('button', 'admin-btn admin-btn-primary admin-btn-sm', FR.common.save)
-      saveBtn.type = 'submit'
-      saveBtn.disabled = isBusy
-      editActions.append(cancelBtn, saveBtn)
-
-      editForm.append(
-        editNameField,
-        editDurationField,
-        editEasyLabel,
-        el('p', 'admin-safety-note', FR.admin.easyModeHint),
-        editActions
-      )
-      editForm.addEventListener('submit', (event) => {
-        event.preventDefault()
-        const updatedName = editNameInput.value.trim()
-        if (!updatedName) {
-          callbacks.onNotify('error', FR.admin.playerNameRequired)
-          return
-        }
-        state.busyPlayerId = player.id
-        rerender()
-        void (async () => {
-          const result = await updatePlayer(player.id, {
-            easyMode: editEasyInput.checked,
-            name: updatedName,
-            sessionMinutes: clampInt(
-              editDurationInput.value,
-              SESSION_MINUTES_MIN,
-              SESSION_MINUTES_MAX,
-              SESSION_MINUTES_DEFAULT
-            )
-          })
-          state.busyPlayerId = null
-          if (!result.ok) {
-            callbacks.onNotify('error', result.error)
-            rerender()
-            return
-          }
-          state.editingPlayerId = null
-          state.players = state.players.map((item) =>
-            item.id === player.id ? result.value.player : item
-          )
-          callbacks.onPlayersChange(state.players)
-          callbacks.onNotify('success', FR.admin.playerUpdated(result.value.player.name))
-          rerender()
-        })()
-      })
-
-      card.append(editForm)
-    }
 
     const actions = el('div', 'admin-card-actions')
 
@@ -368,15 +399,6 @@ export function renderPlayersPanel(
       actions.append(removePhotoBtn)
     }
 
-    const editBtn = el('button', 'admin-btn admin-btn-sm', FR.admin.editPlayer)
-    editBtn.type = 'button'
-    editBtn.disabled = isBusy
-    editBtn.addEventListener('click', () => {
-      state.editingPlayerId = isEditing ? null : player.id
-      rerender()
-    })
-
-    actions.append(editBtn)
     card.append(actions)
     grid.append(card)
   })

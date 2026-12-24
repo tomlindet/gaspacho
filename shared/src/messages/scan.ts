@@ -3,6 +3,7 @@
 export const SCAN_MESSAGES = {
   activeSourcePhotoBanner: (label: string, count: number) =>
     `Photo : ${label} · ${String(count)} élément${count > 1 ? 's' : ''} découpé${count > 1 ? 's' : ''}`,
+  animalClusterLabel: 'En famille (maman + bébés parfois !)',
   applyCrop: 'Utiliser ce recadrage',
   backToAdmin: 'Admin',
   backToGame: 'Jouer',
@@ -46,6 +47,7 @@ export const SCAN_MESSAGES = {
   enemyBlobLabel: 'Blob (se divise en 2–3 mini monstres en mourant)',
   enemyExplodesLabel: 'Explosif (explose au contact du joueur)',
   enemyHpLabel: 'Coups pour vaincre',
+  enemyTallLabel: 'Grand / Haut (monstre plus imposant)',
   fileTooLarge: 'Cette photo est trop lourde (10 Mo max).',
   foodEffectLabel: 'Effet rigolo (tiré au sort)',
   loadAssetError: 'Impossible de charger le dessin original.',

@@ -616,10 +616,37 @@ body.page-tool {
   user-select: none;
 }
 
+.scan-canvas-stage {
+  position: relative;
+  display: inline-block;
+  max-width: 100%;
+  line-height: 0;
+}
+
+.scan-brush-cursor {
+  position: absolute;
+  border-radius: 50%;
+  border: 2.5px solid var(--accent-green);
+  box-shadow:
+    0 0 0 1.5px rgba(255, 255, 255, 0.92),
+    inset 0 0 0 1.5px rgba(255, 255, 255, 0.72);
+  transform: translate(-50%, -50%);
+  pointer-events: none;
+  z-index: 4;
+}
+
+.scan-brush-cursor[hidden] {
+  display: none;
+}
+
 .scan-preview-canvas.is-interactive {
   cursor: crosshair;
   outline: 3px dashed var(--accent-gold);
   outline-offset: 4px;
+}
+
+.scan-preview-canvas.is-interactive.has-brush-cursor {
+  cursor: none;
 }
 
 .scan-tools-bar {

@@ -34,6 +34,8 @@ export const assetMetaSchema = z.object({
   enemyHp: z.number().int().min(1).max(10).optional(),
   enemyBlob: z.boolean().optional(),
   enemyExplodes: z.boolean().optional(),
+  enemyTall: z.boolean().optional(),
+  animalCluster: z.boolean().optional(),
   weaponReachPx: z.number().int().min(24).max(200).optional(),
   weaponKind: weaponKindSchema.optional(),
   ammoAssetId: z.string().min(1).optional(),

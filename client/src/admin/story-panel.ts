@@ -6,6 +6,7 @@ import { clearAndAppend, el } from './dom.ts'
 
 const STORY_ROLE_ICON: Record<StoryRole, IconName> = {
   arcade_coin: 'star',
+  chest: 'chest',
   crystal: 'crystal',
   crystal_cave: 'torch',
   fairy: 'fairy',

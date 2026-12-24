@@ -95,7 +95,7 @@ describe('mouse & trackpad deadzone movement', () => {
     expect(outside.x / outside.y).toBeCloseTo(400 / 300, 4)
   })
 
-  it('stops movement and recenters the cursor after drifting too long without pointer movement', () => {
+  it('stops movement and recenters the cursor after drifting within a 5° arc too long', () => {
     const sim = createSim()
     const input = createInputState()
     input.pointerActive = true
@@ -103,14 +103,43 @@ describe('mouse & trackpad deadzone movement', () => {
     input.pointerOffsetX = 120
     input.pointerOffsetY = 0
 
-    // Simulate slightly past POINTER_AUTO_STOP_SEC without any new pointer movement.
+    // Simulate slightly past POINTER_AUTO_STOP_SEC with small ±2° jitters (4° total < 5° arc).
     const steps = Math.ceil((POINTER_AUTO_STOP_SEC + 0.2) / 0.05)
     for (let i = 0; i < steps; i++) {
+      const jitterRad = ((i % 2 === 0 ? 2 : -2) * Math.PI) / 180
+      input.pointerOffsetX = Math.cos(jitterRad) * 120
+      input.pointerOffsetY = Math.sin(jitterRad) * 120
       stepSimulation(sim, input, 0.05)
+      if (input.pointerOffsetX === 0 && input.pointerOffsetY === 0) break
     }
 
     expect(input.pointerOffsetX).toBe(0)
     expect(input.pointerOffsetY).toBe(0)
+  })
+
+  it('disables pointer movement inside the crystal cave while keeping arrow keys active', () => {
+    const sim = createSim()
+    sim.story.location = 'cave'
+    sim.player.x = 0
+    sim.player.y = 0
+    const input = createInputState()
+    input.pointerActive = true
+    input.pointerLocked = true
+    input.pointerOffsetX = 140
+    input.pointerOffsetY = 0
+
+    for (let i = 0; i < 6; i++) {
+      stepSimulation(sim, input, 0.016)
+    }
+
+    expect(sim.player.x).toBeCloseTo(0, 4)
+    expect(sim.pointerCursor.locked).toBe(false)
+
+    input.heldCodes.add('ArrowRight')
+    for (let i = 0; i < 6; i++) {
+      stepSimulation(sim, input, 0.016)
+    }
+    expect(sim.player.x).toBeGreaterThan(5)
   })
 
   it('auto-swings melee and auto-shoots ranged weapons on enemy proximity in easy mode only', () => {
@@ -124,7 +153,10 @@ describe('mouse & trackpad deadzone movement', () => {
     }
     const baseEnemy = {
       assetId: null,
+      chilledSec: 0,
+      confusedSec: 0,
       facingX: -1 as const,
+      frozenSec: 0,
       hitFlashSec: 0,
       hp: 2,
       isBlob: false,
@@ -132,9 +164,11 @@ describe('mouse & trackpad deadzone movement', () => {
       isGigaBoss: false,
       isMega: false,
       isMiniBlob: false,
+      isTall: false,
       maxHp: 2,
       scale: 1,
       spawnId: 'easy:melee-target',
+      spawnInvulnSec: 0,
       stompCooldownSec: 0,
       variantIndex: 0,
       vx: 0,

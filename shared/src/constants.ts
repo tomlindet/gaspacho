@@ -42,7 +42,16 @@ export const ASSET_CATEGORIES = [
 
 export type AssetCategory = (typeof ASSET_CATEGORIES)[number]
 
-export const FOOD_EFFECTS = ['giant', 'turbo', 'rainbow', 'bouncy', 'tiny'] as const
+export const FOOD_EFFECTS = [
+  'giant',
+  'turbo',
+  'rainbow',
+  'bouncy',
+  'tiny',
+  'fire',
+  'freeze',
+  'ghost'
+] as const
 
 export type FoodEffect = (typeof FOOD_EFFECTS)[number]
 
@@ -55,6 +64,7 @@ export const STORY_ROLES = [
   'magician',
   'crystal_cave',
   'crystal',
+  'chest',
   'splash_tomato',
   'arcade_coin'
 ] as const

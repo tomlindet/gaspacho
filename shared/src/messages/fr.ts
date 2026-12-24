@@ -10,12 +10,14 @@ import {
   STORY_ROLE_LABELS,
   WEAPON_KIND_LABELS
 } from './common.ts'
+import { LAB_MESSAGES } from './lab.ts'
 import { SCAN_MESSAGES } from './scan.ts'
 
 export const FR = {
   admin: ADMIN_MESSAGES,
   arcade: ARCADE_MESSAGES,
   common: COMMON_MESSAGES,
+  lab: LAB_MESSAGES,
   labels: {
     category: ASSET_CATEGORY_LABELS,
     decorAmount: DECOR_AMOUNT_LABELS,

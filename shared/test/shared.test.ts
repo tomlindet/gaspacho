@@ -4,6 +4,7 @@ import { describe, expect, it } from 'vitest'
 import type { Asset } from '../src/index.ts'
 
 import {
+  ANIMAL_PARADE_MINI_COUNT,
   applyKnockbackAndDamping,
   assetMetaSchema,
   CHUNK_SIZE_PX,
@@ -77,7 +78,7 @@ describe('prng & world-gen determinism', () => {
     expect(biomes.size).toBeGreaterThan(1)
   })
 
-  it('keeps origin spawn clear of hazards and guarantees a reachable starter weapon', () => {
+  it('keeps origin spawn clear of hazards and guarantees a reachable starter chest when weapons exist', () => {
     const catalog = partitionAssetCatalog([
       makeAsset('tree-1', 'decor'),
       makeAsset('blob-1', 'enemy'),
@@ -90,20 +91,20 @@ describe('prng & world-gen determinism', () => {
 
     for (const seed of [1, 7, 42, 999]) {
       const chunk = generateChunk(seed, 0, 0, catalog)
-      const starterWeapons = chunk.spawns.filter(
-        (spawn) => spawn.kind === 'weapon' && spawn.spawnId === '0:0:weapon:starter'
+      const starterChests = chunk.spawns.filter(
+        (spawn) => spawn.kind === 'chest' && spawn.spawnId === '0:0:chest:starter'
       )
-      expect(starterWeapons).toHaveLength(1)
-      const starter = starterWeapons[0]
+      expect(starterChests).toHaveLength(1)
+      expect(chunk.spawns.filter((spawn) => spawn.kind === 'weapon')).toHaveLength(0)
+      const starter = starterChests[0]
       expect(starter).toBeDefined()
       if (starter) {
         const distance = Math.hypot(starter.x - centerX, starter.y - centerY)
         expect(distance).toBeGreaterThan(40)
         expect(distance).toBeLessThan(160)
-        expect(starter.assetId).toBe('sword-1')
       }
 
-      const otherSpawns = chunk.spawns.filter((spawn) => spawn.spawnId !== '0:0:weapon:starter')
+      const otherSpawns = chunk.spawns.filter((spawn) => spawn.spawnId !== '0:0:chest:starter')
       for (const spawn of otherSpawns) {
         expect(Math.hypot(spawn.x - centerX, spawn.y - centerY)).toBeGreaterThanOrEqual(160)
       }
@@ -242,8 +243,12 @@ describe('zod boundary schemas', () => {
       assetMetaSchema.safeParse({ ammoAssetId: 'rock-1', weaponKind: 'shooting' }).success
     ).toBe(true)
     expect(assetMetaSchema.safeParse({ storyRole: 'crystal_cave' }).success).toBe(true)
+    expect(assetMetaSchema.safeParse({ storyRole: 'chest' }).success).toBe(true)
     expect(assetMetaSchema.safeParse({ storyRole: 'splash_tomato' }).success).toBe(true)
     expect(assetMetaSchema.safeParse({ storyRole: 'arcade_coin' }).success).toBe(true)
+    expect(assetMetaSchema.safeParse({ enemyTall: true, animalCluster: true }).success).toBe(true)
+    expect(assetMetaSchema.safeParse({ enemyTall: 'huge' }).success).toBe(false)
+    expect(assetMetaSchema.safeParse({ animalCluster: 'many' }).success).toBe(false)
     expect(
       assetMetaSchema.safeParse({
         decorAmount: 'unique',
@@ -444,6 +449,63 @@ describe('weapon partitioning & unique story landmarks', () => {
     expect(chunk.spawns.filter((s) => s.kind === 'animal')).toHaveLength(1)
     expect(chunk.spawns.filter((s) => s.kind === 'mount')).toHaveLength(1)
   })
+
+  it('spawns animal family clusters (~15% chance) with 1–2 minis or a rare 12-mini parade', () => {
+    const familyAnimal = makeAsset('duck-mom', 'animal', { animalCluster: true })
+    const catalog = partitionAssetCatalog([familyAnimal])
+    let parentCount = 0
+    let clusterCount = 0
+    let paradeCount = 0
+
+    for (let seed = 1; seed <= 400; seed++) {
+      const chunk = generateChunk(seed, 0, 0, catalog)
+      const parents = chunk.spawns.filter((s) => s.kind === 'animal' && !s.parentSpawnId)
+      const minis = chunk.spawns.filter((s) => s.kind === 'animal' && Boolean(s.parentSpawnId))
+      for (const parent of parents) {
+        parentCount += 1
+        const children = minis.filter((m) => m.parentSpawnId === parent.spawnId)
+        if (children.length > 0) {
+          clusterCount += 1
+          if (children.length === ANIMAL_PARADE_MINI_COUNT) {
+            paradeCount += 1
+          } else {
+            expect(children.length).toBeGreaterThanOrEqual(1)
+            expect(children.length).toBeLessThanOrEqual(2)
+          }
+          for (const child of children) {
+            expect(child.scale).toBeGreaterThanOrEqual(parent.scale * 0.51)
+            expect(child.scale).toBeLessThanOrEqual(parent.scale * 0.63)
+          }
+        }
+      }
+    }
+
+    expect(parentCount).toBe(400)
+    // Expect ~15% cluster rate across 400 trials (loose statistical bounds).
+    expect(clusterCount).toBeGreaterThan(30)
+    expect(clusterCount).toBeLessThan(100)
+    // Expect at least one rare 12-mini parade across 400 trials (~6 expected).
+    expect(paradeCount).toBeGreaterThanOrEqual(1)
+  })
+
+  it('replaces floor weapons with chest spawns picking from uploaded chest story assets', () => {
+    const catalog = partitionAssetCatalog([
+      makeAsset('sword-1', 'weapon', { weaponKind: 'blunt', weaponReachPx: 72 }),
+      makeAsset('chest-1', 'story', { storyRole: 'chest' }, 1),
+      makeAsset('chest-2', 'story', { storyRole: 'chest' }, 2)
+    ])
+    const seenAssetIds = new Set<string>()
+    for (let seed = 1; seed <= 20; seed++) {
+      const chunk = generateChunk(seed, 0, 0, catalog)
+      expect(chunk.spawns.filter((s) => s.kind === 'weapon')).toHaveLength(0)
+      const chests = chunk.spawns.filter((s) => s.kind === 'chest')
+      expect(chests.length).toBeGreaterThanOrEqual(1)
+      for (const chest of chests) {
+        if (chest.assetId) seenAssetIds.add(chest.assetId)
+      }
+    }
+    expect(seenAssetIds.size).toBe(2)
+  })
 })
 
 describe('random asset name generator & food effect picker', () => {
@@ -461,12 +523,26 @@ describe('random asset name generator & food effect picker', () => {
     expect(generateRandomAssetName('story', { storyRole: 'splash_tomato' })).toBe(
       'Tomate du générique'
     )
+    expect(generateRandomAssetName('story', { storyRole: 'chest' })).toBe('Coffre')
     expect(generateRandomAssetName('story', { storyRole: 'arcade_coin' })).toBe('Pièce de jeu')
     expect(generateRandomAssetName('animal', undefined, () => 0).length).toBeGreaterThan(0)
     expect(generateRandomAssetName('mount', undefined, () => 0).length).toBeGreaterThan(0)
   })
 
-  it('picks a valid FoodEffect from FOOD_EFFECTS', () => {
+  it('picks a valid FoodEffect from FOOD_EFFECTS and validates fantasy effects', () => {
+    expect(FOOD_EFFECTS).toEqual([
+      'giant',
+      'turbo',
+      'rainbow',
+      'bouncy',
+      'tiny',
+      'fire',
+      'freeze',
+      'ghost'
+    ])
+    for (const effect of ['fire', 'freeze', 'ghost'] as const) {
+      expect(assetMetaSchema.safeParse({ foodEffect: effect }).success).toBe(true)
+    }
     expect(FOOD_EFFECTS).toContain(pickRandomFoodEffect(() => 0))
     expect(FOOD_EFFECTS).toContain(pickRandomFoodEffect(() => 0.99))
   })

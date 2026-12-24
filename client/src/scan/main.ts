@@ -114,6 +114,8 @@ type ScanState = {
   enemyHp: number
   enemyBlob: boolean
   enemyExplodes: boolean
+  enemyTall: boolean
+  animalCluster: boolean
   foodEffect: FoodEffect
   weaponKind: WeaponKind
   ammoAssetId: string | null
@@ -254,6 +256,8 @@ const state: ScanState = {
   enemyBlob: false,
   enemyExplodes: false,
   enemyHp: 2,
+  enemyTall: false,
+  animalCluster: false,
   errorMessage: null,
   foodEffect: pickRandomFoodEffect(),
   lockedStoryRole: initialLockedStoryRole,
@@ -360,6 +364,8 @@ async function openInitialAuthenticatedStep(root: HTMLElement): Promise<void> {
     state.enemyHp = asset.meta.enemyHp ?? 2
     state.enemyBlob = asset.meta.enemyBlob ?? false
     state.enemyExplodes = asset.meta.enemyExplodes ?? false
+    state.enemyTall = asset.meta.enemyTall ?? false
+    state.animalCluster = asset.meta.animalCluster ?? false
     state.foodEffect = asset.meta.foodEffect ?? pickRandomFoodEffect()
     state.weaponKind = asset.meta.weaponKind ?? 'blunt'
     state.ammoAssetId = asset.meta.ammoAssetId ?? null
@@ -1300,10 +1306,19 @@ function buildCutoutCard(root: HTMLElement): HTMLElement {
   const previewWrap = document.createElement('div')
   previewWrap.className = 'scan-preview-wrap'
 
+  const canvasStage = document.createElement('div')
+  canvasStage.className = 'scan-canvas-stage'
+
   const canvas = document.createElement('canvas')
   canvas.className = 'scan-preview-canvas is-interactive'
   canvas.setAttribute('aria-label', FR.scan.previewAlt)
-  previewWrap.append(canvas)
+
+  const brushCursor = document.createElement('div')
+  brushCursor.className = 'scan-brush-cursor'
+  brushCursor.hidden = true
+
+  canvasStage.append(canvas, brushCursor)
+  previewWrap.append(canvasStage)
 
   // Cache the border flood-fill result per tolerance so finger painting stays smooth at 60fps.
   let cachedTolerance = -1
@@ -1356,6 +1371,7 @@ function buildCutoutCard(root: HTMLElement): HTMLElement {
   let activeStroke: Extract<CutoutEdit, { points: StrokePoint[] }> | null = null
   let liveStrokeRgba: Uint8ClampedArray | null = null
   let activePointerId: number | null = null
+  let lastPointerClient: { x: number; y: number } | null = null
 
   const getCanvasPoint = (event: PointerEvent): StrokePoint | null => {
     const cropped = state.cropped
@@ -1377,12 +1393,58 @@ function buildCutoutCard(root: HTMLElement): HTMLElement {
     return Math.max(3, Math.round(baseRadius * refScale))
   }
 
+  const hideBrushCursor = (): void => {
+    brushCursor.hidden = true
+    canvas.classList.remove('has-brush-cursor')
+  }
+
+  const syncBrushCursor = (clientX?: number, clientY?: number): void => {
+    if (clientX !== undefined && clientY !== undefined) {
+      lastPointerClient = { x: clientX, y: clientY }
+    }
+    const cropped = state.cropped
+    if (state.activeTool === 'magic-erase' || !cropped || !lastPointerClient) {
+      hideBrushCursor()
+      return
+    }
+    const rect = canvas.getBoundingClientRect()
+    if (rect.width <= 0 || rect.height <= 0) {
+      hideBrushCursor()
+      return
+    }
+    const relX = lastPointerClient.x - rect.left
+    const relY = lastPointerClient.y - rect.top
+    if (relX < 0 || relY < 0 || relX > rect.width || relY > rect.height) {
+      if (!activeStroke) {
+        hideBrushCursor()
+        return
+      }
+    }
+    const scaleX = rect.width / cropped.width
+    const diameterPx = Math.max(6, getScaledBrushRadiusPx() * 2 * scaleX)
+    brushCursor.style.left = `${String(relX)}px`
+    brushCursor.style.top = `${String(relY)}px`
+    brushCursor.style.width = `${String(diameterPx)}px`
+    brushCursor.style.height = `${String(diameterPx)}px`
+    if (state.activeTool === 'color-pen') {
+      const swatch = PEN_COLOR_SWATCHES.find((item) => item.key === state.penColor)
+      brushCursor.style.borderColor = swatch?.hex ?? '#2b292d'
+    } else if (state.activeTool === 'paint-out') {
+      brushCursor.style.borderColor = '#df3b2c'
+    } else {
+      brushCursor.style.borderColor = '#4fa444'
+    }
+    brushCursor.hidden = false
+    canvas.classList.add('has-brush-cursor')
+  }
+
   canvas.addEventListener('pointerdown', (event) => {
     const cropped = state.cropped
     const point = getCanvasPoint(event)
     if (!cropped || !point) return
 
     event.preventDefault()
+    syncBrushCursor(event.clientX, event.clientY)
 
     if (state.activeTool === 'magic-erase') {
       state.editHistory.push({
@@ -1423,6 +1485,7 @@ function buildCutoutCard(root: HTMLElement): HTMLElement {
   })
 
   canvas.addEventListener('pointermove', (event) => {
+    syncBrushCursor(event.clientX, event.clientY)
     if (!activeStroke || !liveStrokeRgba || activePointerId !== event.pointerId) return
     const cropped = state.cropped
     const point = getCanvasPoint(event)
@@ -1471,6 +1534,12 @@ function buildCutoutCard(root: HTMLElement): HTMLElement {
 
   canvas.addEventListener('pointerup', finishStroke)
   canvas.addEventListener('pointercancel', finishStroke)
+  canvas.addEventListener('pointerleave', () => {
+    lastPointerClient = null
+    if (!activeStroke) {
+      hideBrushCursor()
+    }
+  })
 
   // Finger tools bar
   const toolsField = document.createElement('div')
@@ -1503,6 +1572,7 @@ function buildCutoutCard(root: HTMLElement): HTMLElement {
     }
     brushOptionsWrap.hidden = state.activeTool === 'magic-erase'
     colorOptionsWrap.hidden = state.activeTool !== 'color-pen'
+    syncBrushCursor()
   }
 
   for (const item of TOOL_ITEMS) {
@@ -1557,6 +1627,7 @@ function buildCutoutCard(root: HTMLElement): HTMLElement {
       for (const [k, b] of sizeButtons) {
         b.setAttribute('aria-pressed', String(k === state.brushSize))
       }
+      syncBrushCursor()
     })
     sizeButtons.set(entry.key, btn)
     brushSizeRow.append(btn)
@@ -1584,6 +1655,7 @@ function buildCutoutCard(root: HTMLElement): HTMLElement {
       for (const [k, b] of swatchButtons) {
         b.setAttribute('aria-pressed', String(k === state.penColor))
       }
+      syncBrushCursor()
     })
     swatchButtons.set(swatch.key, btn)
     swatchRow.append(btn)
@@ -1683,6 +1755,8 @@ function buildCutoutCard(root: HTMLElement): HTMLElement {
   const categoryField = document.createElement('div')
   categoryField.className = 'scan-field'
 
+  const animalOptionsWrap = document.createElement('div')
+  animalOptionsWrap.className = 'scan-field'
   const decorOptionsWrap = document.createElement('div')
   decorOptionsWrap.className = 'scan-field'
   const enemyOptionsWrap = document.createElement('div')
@@ -1693,6 +1767,7 @@ function buildCutoutCard(root: HTMLElement): HTMLElement {
   weaponOptionsWrap.className = 'scan-field'
 
   const syncCategorySubOptions = (): void => {
+    animalOptionsWrap.hidden = state.category !== 'animal'
     decorOptionsWrap.hidden = state.category !== 'decor'
     enemyOptionsWrap.hidden = state.category !== 'enemy'
     foodOptionsWrap.hidden = state.category !== 'food'
@@ -1830,7 +1905,32 @@ function buildCutoutCard(root: HTMLElement): HTMLElement {
   enemyExplodesText.textContent = FR.scan.enemyExplodesLabel
   enemyExplodesRow.append(enemyExplodesInput, enemyExplodesText)
 
-  enemyOptionsWrap.append(enemyHpLabel, enemyHpRow, enemyBlobRow, enemyExplodesRow)
+  const enemyTallRow = document.createElement('label')
+  enemyTallRow.className = 'scan-checkbox-row'
+  const enemyTallInput = document.createElement('input')
+  enemyTallInput.type = 'checkbox'
+  enemyTallInput.checked = state.enemyTall
+  enemyTallInput.addEventListener('change', () => {
+    state.enemyTall = enemyTallInput.checked
+  })
+  const enemyTallText = document.createElement('span')
+  enemyTallText.textContent = FR.scan.enemyTallLabel
+  enemyTallRow.append(enemyTallInput, enemyTallText)
+
+  enemyOptionsWrap.append(enemyHpLabel, enemyHpRow, enemyBlobRow, enemyExplodesRow, enemyTallRow)
+
+  const animalClusterRow = document.createElement('label')
+  animalClusterRow.className = 'scan-checkbox-row'
+  const animalClusterInput = document.createElement('input')
+  animalClusterInput.type = 'checkbox'
+  animalClusterInput.checked = state.animalCluster
+  animalClusterInput.addEventListener('change', () => {
+    state.animalCluster = animalClusterInput.checked
+  })
+  const animalClusterText = document.createElement('span')
+  animalClusterText.textContent = FR.scan.animalClusterLabel
+  animalClusterRow.append(animalClusterInput, animalClusterText)
+  animalOptionsWrap.append(animalClusterRow)
 
   // Food effect selector (pre-picked at random on each new addition, still selectable).
   const foodEffectLabel = document.createElement('span')
@@ -2015,7 +2115,13 @@ function buildCutoutCard(root: HTMLElement): HTMLElement {
 
   syncCategorySubOptions()
 
-  categoryField.append(decorOptionsWrap, enemyOptionsWrap, foodOptionsWrap, weaponOptionsWrap)
+  categoryField.append(
+    animalOptionsWrap,
+    decorOptionsWrap,
+    enemyOptionsWrap,
+    foodOptionsWrap,
+    weaponOptionsWrap
+  )
 
   // Primary & QoL save actions
   const submitWrap = document.createElement('div')
@@ -2535,6 +2641,8 @@ function resetScannerState(): void {
   state.decorCluster = false
   state.enemyBlob = false
   state.enemyExplodes = false
+  state.enemyTall = false
+  state.animalCluster = false
   state.tolerance = TOLERANCE_DEFAULT
   state.uploading = false
   state.step = 'pick'
@@ -2576,6 +2684,9 @@ function buildUploadMeta(): AssetMeta {
     }
     return meta
   }
+  if (state.category === 'animal') {
+    return state.animalCluster ? { animalCluster: true } : {}
+  }
   if (state.category === 'enemy') {
     const meta: AssetMeta = { enemyHp: state.enemyHp }
     if (state.enemyBlob) {
@@ -2583,6 +2694,9 @@ function buildUploadMeta(): AssetMeta {
     }
     if (state.enemyExplodes) {
       meta.enemyExplodes = true
+    }
+    if (state.enemyTall) {
+      meta.enemyTall = true
     }
     return meta
   }

@@ -10,6 +10,9 @@ import {
 } from './chaos.ts'
 import {
   type AnimalEntity,
+  BOSS_ARENA_PAD_BOTTOM,
+  BOSS_ARENA_PAD_TOP,
+  BOSS_ARENA_PAD_X,
   CAVE_CRYSTAL_PAD_RADIUS,
   CAVE_CRYSTAL_X,
   CAVE_CRYSTAL_Y,
@@ -18,12 +21,17 @@ import {
   CAVE_PATH_HALF_WIDTH,
   CAVE_RX,
   CAVE_START_PAD_RADIUS,
+  type ChestEntity,
   type CritterEntity,
   type CrystalCaveState,
   type CrystalPedestalState,
   type DecorEntity,
+  ENEMY_TALL_SCALE,
   type EnemyEntity,
   type FallingDrop,
+  FOOD_EFFECT_COLORS,
+  FOOD_EFFECT_WARN_SEC,
+  FREEZE_AURA_RADIUS_PX,
   type FxParticle,
   type GameSimulation,
   getGeodeWallPoint,
@@ -247,6 +255,18 @@ export function createGameRenderer(canvas: HTMLCanvasElement, sprites: SpriteCac
         })
       }
 
+      for (const chest of sim.chests) {
+        drawables.push({
+          draw: () => {
+            drawChest(ctx, sprites, chest, sim.elapsedSec)
+          },
+          reason: 'draw-chest',
+          sortY: chest.y,
+          x: chest.x,
+          y: chest.y
+        })
+      }
+
       for (const weapon of sim.weapons) {
         drawables.push({
           draw: () => {
@@ -361,6 +381,11 @@ export function createGameRenderer(canvas: HTMLCanvasElement, sprites: SpriteCac
     drawFxParticles(ctx, sim.fx)
     drawChaosParticles(ctx, sim.chaos)
 
+    // Bold comic popup above the hero right after eating food!
+    if (sim.eatPopup) {
+      drawFoodEatPopup(ctx, sim)
+    }
+
     // World-space weather particles (rain, swirling leaves, bouncy snow).
     if (sim.story.location === 'world' && sim.weather.activeKind) {
       drawWorldWeatherParticles(ctx, sim)
@@ -389,7 +414,19 @@ export function createGameRenderer(canvas: HTMLCanvasElement, sprites: SpriteCac
     }
 
     if (showHud) {
+      if (sim.player.foodEffect && sim.player.foodEffectTimerSec > 0) {
+        drawFoodEffectOverlay(ctx, sim, viewW, viewH)
+      }
+      if (sim.story.location === 'world' && sim.story.pedestal.bossActive) {
+        drawBossArenaFrame(ctx, viewW, viewH, sim.elapsedSec)
+      }
       drawScreenHud(ctx, sim, sprites, viewW, viewH)
+      if (sim.story.location === 'cave') {
+        drawCaveArrowKeysHint(ctx, sim, viewW, viewH)
+      }
+      if (sim.story.pedestal.bossActive && sim.story.pedestal.bossSplashTimerSec > 0) {
+        drawBossSplashOverlay(ctx, sim, sprites, viewW, viewH)
+      }
     }
   }
 
@@ -519,6 +556,40 @@ function drawFood(ctx: CanvasRenderingContext2D, sprites: SpriteCache, food: Gro
   ctx.restore()
 }
 
+function drawChest(
+  ctx: CanvasRenderingContext2D,
+  sprites: SpriteCache,
+  chest: ChestEntity,
+  elapsedSec: number
+): void {
+  const sprite = getStorySprite(sprites, chest.assetId, 'chest')
+  const bob = Math.sin(chest.bobPhase) * 4
+  const { h, w } = computeSpriteDrawSize(sprite, 76 * chest.scale)
+  drawShadow(ctx, chest.x, chest.y, w * 0.42)
+
+  // Soft golden halo so unopened chests pop clearly on the paper ground.
+  const pulse = 0.72 + 0.28 * Math.sin(elapsedSec * 4 + chest.bobPhase)
+  ctx.save()
+  ctx.fillStyle = `rgba(245, 196, 35, ${(0.24 * pulse).toFixed(3)})`
+  ctx.beginPath()
+  ctx.ellipse(chest.x, chest.y, Math.max(36, w * 0.56), 16, 0, 0, Math.PI * 2)
+  ctx.fill()
+  ctx.restore()
+
+  ctx.save()
+  ctx.translate(chest.x, chest.y - 4 + bob)
+  ctx.rotate(Math.sin(chest.bobPhase * 0.7) * 0.04)
+  ctx.drawImage(sprite, -w / 2, -h, w, h)
+  ctx.restore()
+
+  // Subtle twinkling golden star sparkle above the lid.
+  const twinkle = 0.45 + 0.55 * Math.abs(Math.sin(elapsedSec * 3.8 + chest.bobPhase))
+  ctx.save()
+  ctx.globalAlpha = twinkle
+  drawStarShape(ctx, chest.x + w * 0.34, chest.y - h * 0.88 + bob, 9, '#f5c423')
+  ctx.restore()
+}
+
 function drawGroundWeapon(
   ctx: CanvasRenderingContext2D,
   sprites: SpriteCache,
@@ -549,10 +620,37 @@ function drawEnemy(
   ) => void
 ): void {
   const sprite = getAssetSprite(sprites, enemy.assetId, 'enemy', enemy.variantIndex)
-  const { h, w } = computeSpriteDrawSize(sprite, BASE_ENTITY_PX * enemy.scale)
+  const tallFactor = enemy.isTall ? ENEMY_TALL_SCALE : 1
+  const { h, w } = computeSpriteDrawSize(sprite, BASE_ENTITY_PX * enemy.scale * tallFactor)
   const hop = Math.abs(Math.sin(enemy.wobblePhase)) * (enemy.isMega ? 12 : 8)
   const tilt = Math.sin(enemy.wobblePhase) * 0.09
   drawShadow(ctx, enemy.x, enemy.y, w * 0.35 * (1 - hop / 120))
+
+  // Glowing golden spawn-invincibility shield shimmer aura!
+  if (enemy.spawnInvulnSec > 0) {
+    const shieldPulse = 1 + Math.sin(enemy.wobblePhase * 3.2) * 0.08
+    const shieldR = Math.max(w, h) * 0.62 * shieldPulse
+    ctx.save()
+    ctx.translate(enemy.x, enemy.y - h * 0.5 - hop)
+    ctx.fillStyle = 'rgba(245, 196, 35, 0.22)'
+    ctx.beginPath()
+    ctx.arc(0, 0, shieldR, 0, Math.PI * 2)
+    ctx.fill()
+    ctx.strokeStyle = '#f5c423'
+    ctx.lineWidth = 5
+    ctx.setLineDash([16, 10])
+    ctx.rotate(enemy.spawnInvulnSec * 2.6)
+    ctx.beginPath()
+    ctx.arc(0, 0, shieldR, 0, Math.PI * 2)
+    ctx.stroke()
+    ctx.setLineDash([])
+    ctx.strokeStyle = 'rgba(255, 253, 247, 0.85)'
+    ctx.lineWidth = 2.5
+    ctx.beginPath()
+    ctx.arc(0, 0, shieldR * 0.88, 0, Math.PI * 2)
+    ctx.stroke()
+    ctx.restore()
+  }
 
   ctx.save()
   ctx.translate(enemy.x, enemy.y - hop)
@@ -560,6 +658,68 @@ function drawEnemy(
   ctx.scale(enemy.facingX, 1)
   drawTinted(ctx, sprite, w, h, enemy.hitFlashSec > 0)
   ctx.restore()
+
+  // Translucent wobbly blue ice cube encasing frozen regular & mega enemies!
+  if (enemy.frozenSec > 0) {
+    const iceW = w * 1.12
+    const iceH = h * 1.08
+    const wobble = Math.sin(enemy.wobblePhase * 3) * 0.03
+    ctx.save()
+    ctx.translate(enemy.x, enemy.y - hop + 4)
+    ctx.rotate(wobble)
+    ctx.fillStyle = 'rgba(116, 192, 252, 0.42)'
+    ctx.strokeStyle = '#1c7ed6'
+    ctx.lineWidth = 3
+    ctx.beginPath()
+    ctx.roundRect(-iceW / 2, -iceH, iceW, iceH, 12)
+    ctx.fill()
+    ctx.stroke()
+    ctx.strokeStyle = 'rgba(255, 255, 255, 0.75)'
+    ctx.lineWidth = 2.5
+    ctx.beginPath()
+    ctx.moveTo(-iceW * 0.34, -iceH * 0.72)
+    ctx.lineTo(-iceW * 0.14, -iceH * 0.9)
+    ctx.moveTo(-iceW * 0.3, -iceH * 0.5)
+    ctx.lineTo(0, -iceH * 0.8)
+    ctx.stroke()
+    ctx.restore()
+  } else if (enemy.chilledSec > 0) {
+    // Frosty rim + tiny snowflake aura for the chilled Giga-Boss.
+    ctx.save()
+    ctx.translate(enemy.x, enemy.y - h * 0.5 - hop)
+    ctx.strokeStyle = 'rgba(78, 197, 241, 0.8)'
+    ctx.lineWidth = 4
+    ctx.setLineDash([12, 8])
+    ctx.beginPath()
+    ctx.ellipse(0, 0, w * 0.58, h * 0.56, 0, 0, Math.PI * 2)
+    ctx.stroke()
+    ctx.setLineDash([])
+    for (let i = 0; i < 3; i++) {
+      const a = enemy.wobblePhase * 0.9 + (i * Math.PI * 2) / 3
+      drawIcon(ctx, 'snow', Math.cos(a) * w * 0.56, Math.sin(a) * h * 0.42, 16, '#4ec5f1')
+    }
+    ctx.restore()
+  }
+
+  // Cute floating "?" above enemies confused by the Ghost hero!
+  if (enemy.confusedSec > 0) {
+    const qBob = Math.sin(enemy.wobblePhase * 1.4) * 5
+    const qY = enemy.y - h - hop - 24 + qBob
+    ctx.save()
+    ctx.fillStyle = '#fffdf7'
+    ctx.strokeStyle = INK_HEX
+    ctx.lineWidth = 2.6
+    ctx.beginPath()
+    ctx.arc(enemy.x, qY, 13, 0, Math.PI * 2)
+    ctx.fill()
+    ctx.stroke()
+    ctx.fillStyle = '#9d7fe8'
+    ctx.font = `20px ${HAND_FONT}`
+    ctx.textAlign = 'center'
+    ctx.textBaseline = 'middle'
+    ctx.fillText('?', enemy.x, qY + 1)
+    ctx.restore()
+  }
 
   if (enemy.isGigaBoss) {
     drawGoldenCrown(ctx, enemy.x, enemy.y - h - hop - 6, 30)
@@ -780,28 +940,128 @@ function drawPlayer(
     Math.max(heroDims.w, mountDims?.w ?? 0) * 0.38 * Math.max(0.55, 1 - p.hopHeight / 100)
   )
 
-  // Rainbow aura ring when powered up!
-  if (p.foodEffect === 'rainbow') {
+  // Theme-specific hero auras behind the sprite!
+  if (p.foodEffect === 'fire') {
+    const flicker = 0.92 + Math.sin(sim.elapsedSec * 16) * 0.08
+    ctx.save()
+    ctx.fillStyle = 'rgba(242, 100, 25, 0.24)'
+    ctx.beginPath()
+    ctx.ellipse(
+      p.x,
+      p.y - heroDims.h * 0.35,
+      heroDims.w * 0.62 * flicker,
+      heroDims.h * 0.56 * flicker,
+      0,
+      0,
+      Math.PI * 2
+    )
+    ctx.fill()
+    ctx.strokeStyle = '#ff922b'
+    ctx.lineWidth = 4
+    ctx.beginPath()
+    ctx.ellipse(
+      p.x,
+      p.y,
+      heroDims.w * 0.48 * flicker,
+      heroDims.w * 0.2 * flicker,
+      0,
+      0,
+      Math.PI * 2
+    )
+    ctx.stroke()
+    ctx.restore()
+  } else if (p.foodEffect === 'freeze' && sim.story.location === 'world') {
+    const pulse = 1 + Math.sin(sim.elapsedSec * 4.5) * 0.03
+    ctx.save()
+    ctx.translate(p.x, p.y - 12)
+    ctx.fillStyle = 'rgba(78, 197, 241, 0.1)'
+    ctx.beginPath()
+    ctx.arc(0, 0, FREEZE_AURA_RADIUS_PX * pulse, 0, Math.PI * 2)
+    ctx.fill()
+    ctx.strokeStyle = 'rgba(78, 197, 241, 0.65)'
+    ctx.lineWidth = 3.5
+    ctx.setLineDash([14, 10])
+    ctx.rotate(sim.elapsedSec * 0.4)
+    ctx.beginPath()
+    ctx.arc(0, 0, FREEZE_AURA_RADIUS_PX * pulse, 0, Math.PI * 2)
+    ctx.stroke()
+    ctx.setLineDash([])
+    for (let i = 0; i < 6; i++) {
+      const a = (i * Math.PI * 2) / 6
+      drawIcon(
+        ctx,
+        'snow',
+        Math.cos(a) * FREEZE_AURA_RADIUS_PX * pulse,
+        Math.sin(a) * FREEZE_AURA_RADIUS_PX * pulse,
+        18,
+        '#4ec5f1'
+      )
+    }
+    ctx.restore()
+  } else if (p.foodEffect === 'rainbow') {
     const color =
       RAINBOW_AURA_COLORS[Math.floor(sim.elapsedSec * 10) % RAINBOW_AURA_COLORS.length] ?? '#ffca3a'
     ctx.save()
     ctx.strokeStyle = color
     ctx.lineWidth = 5
     ctx.beginPath()
-    ctx.ellipse(p.x, p.y, heroDims.w * 0.45, heroDims.w * 0.18, 0, 0, Math.PI * 2)
+    ctx.ellipse(p.x, p.y, heroDims.w * 0.5, heroDims.w * 0.21, 0, 0, Math.PI * 2)
     ctx.stroke()
+    ctx.fillStyle = 'rgba(255, 253, 247, 0.18)'
+    ctx.beginPath()
+    ctx.arc(p.x, p.y - heroDims.h * 0.48 - p.hopHeight, heroDims.w * 0.58, 0, Math.PI * 2)
+    ctx.fill()
+    for (let i = 0; i < 4; i++) {
+      const a = sim.elapsedSec * 5.2 + (i * Math.PI * 2) / 4
+      const sx = p.x + Math.cos(a) * heroDims.w * 0.58
+      const sy = p.y - heroDims.h * 0.48 - p.hopHeight + Math.sin(a) * heroDims.h * 0.34
+      drawStarShape(
+        ctx,
+        sx,
+        sy,
+        7,
+        RAINBOW_AURA_COLORS[(Math.floor(sim.elapsedSec * 8) + i) % RAINBOW_AURA_COLORS.length] ??
+          '#ffca3a'
+      )
+    }
     ctx.restore()
   }
 
   const speed = Math.hypot(p.vx, p.vy)
   const walkTilt = speed > 25 ? Math.sin(p.walkPhase) * 0.1 : Math.sin(sim.elapsedSec * 2.5) * 0.025
   const waveTilt = sim.finaleMode ? Math.sin(p.finaleWavePhase) * 0.18 : 0
-  const squashX = p.hopHeight > 14 ? 0.94 : p.hopHeight > 3 ? 1.04 : 1
-  const squashY = p.hopHeight > 14 ? 1.08 : p.hopHeight > 3 ? 0.96 : 1
+  const isBouncy = p.foodEffect === 'bouncy'
+  const squashX =
+    p.hopHeight > 14 ? (isBouncy ? 0.88 : 0.94) : p.hopHeight > 3 ? (isBouncy ? 1.1 : 1.04) : 1
+  const squashY =
+    p.hopHeight > 14 ? (isBouncy ? 1.16 : 1.08) : p.hopHeight > 3 ? (isBouncy ? 0.9 : 0.96) : 1
+  const ghostBob = p.foodEffect === 'ghost' ? 8 + Math.sin(sim.elapsedSec * 4.5) * 6 : 0
+  const heroAlpha = p.foodEffect === 'ghost' ? 0.55 : 1
+
+  // Fantasy wind-swirl chevrons behind moving Turbo hero!
+  if (p.foodEffect === 'turbo' && speed > 45) {
+    const moveAngle = Math.atan2(p.vy, p.vx)
+    ctx.save()
+    ctx.translate(p.x, p.y - heroDims.h * 0.42 - p.hopHeight)
+    ctx.rotate(moveAngle)
+    ctx.strokeStyle = 'rgba(245, 196, 35, 0.8)'
+    ctx.lineWidth = 3.5
+    ctx.lineCap = 'round'
+    for (let i = 0; i < 3; i++) {
+      const offset = -24 - i * 16 - ((sim.elapsedSec * 90) % 14)
+      ctx.beginPath()
+      ctx.moveTo(offset, -16 + i * 3)
+      ctx.lineTo(offset + 12, 0)
+      ctx.lineTo(offset, 16 - i * 3)
+      ctx.stroke()
+    }
+    ctx.restore()
+  }
 
   if (mountSprite && mountDims) {
     ctx.save()
-    ctx.translate(p.x, p.y - p.hopHeight * 0.7)
+    ctx.globalAlpha = heroAlpha
+    ctx.translate(p.x, p.y - p.hopHeight * 0.7 - ghostBob)
     ctx.rotate(walkTilt * 0.85)
     ctx.scale(p.facingX * squashX, squashY)
     ctx.drawImage(mountSprite, -mountDims.w / 2, -mountDims.h, mountDims.w, mountDims.h)
@@ -811,14 +1071,20 @@ function drawPlayer(
   const riderOffsetY = mountDims ? mountDims.h * 0.38 : 0
 
   ctx.save()
-  ctx.translate(p.x, p.y - p.hopHeight - riderOffsetY)
+  ctx.globalAlpha = heroAlpha
+  ctx.translate(p.x, p.y - p.hopHeight - riderOffsetY - ghostBob)
   ctx.rotate(walkTilt + waveTilt)
   ctx.scale(p.facingX * squashX, squashY)
   drawTinted(ctx, heroSprite, heroDims.w, heroDims.h, p.hitFlashSec > 0)
   ctx.restore()
 
   if (p.hasBossCrown) {
-    drawGoldenCrown(ctx, p.x, p.y - p.hopHeight - riderOffsetY - heroDims.h - 4, 18 * scale)
+    drawGoldenCrown(
+      ctx,
+      p.x,
+      p.y - p.hopHeight - riderOffsetY - ghostBob - heroDims.h - 4,
+      18 * scale
+    )
   }
 
   // Draw equipped weapon floating beside the hero (melee swing arc OR shooting recoil!).
@@ -977,7 +1243,9 @@ function drawScreenHud(
   let badgeX = 44
   if (p.foodEffect) {
     const ratio = Math.max(0, p.foodEffectTimerSec / p.foodEffectDurationSec)
-    drawPowerBadge(ctx, badgeX, 44, p.foodEffect, ratio)
+    const warnPulse =
+      p.foodEffectTimerSec <= FOOD_EFFECT_WARN_SEC ? 1 + Math.sin(sim.elapsedSec * 14) * 0.1 : 1
+    drawPowerBadge(ctx, badgeX, 44, p.foodEffect, ratio, warnPulse)
     badgeX += 64
   }
   if (p.hasFairyBoon) {
@@ -1047,13 +1315,18 @@ function drawStoryWayfinders(
     active: boolean
     x: number
     y: number
+    onScreenArrowY: number
     icon: IconName
+    label: string
     color: string
+    prominent?: boolean
   }[] = [
     {
       active: Boolean(sim.story.fairy.assetId) && !sim.story.fairy.boonGranted,
       color: '#ec88b2',
       icon: 'fairy',
+      label: FR.arcade.story.wayfinderFairy,
+      onScreenArrowY: sim.story.fairy.y - 165,
       x: sim.story.fairy.x,
       y: sim.story.fairy.y - 48
     },
@@ -1061,6 +1334,8 @@ function drawStoryWayfinders(
       active: Boolean(sim.story.magician.assetId) && !sim.story.magician.boonGranted,
       color: '#7e3b8c',
       icon: 'wand',
+      label: FR.arcade.story.wayfinderMagician,
+      onScreenArrowY: sim.story.magician.y - 165,
       x: sim.story.magician.x,
       y: sim.story.magician.y - 48
     },
@@ -1068,6 +1343,8 @@ function drawStoryWayfinders(
       active: Boolean(sim.story.crystalCave.assetId) && !sim.story.crystalCave.crystalCollected,
       color: '#1f8a7b',
       icon: 'crystal',
+      label: FR.arcade.story.wayfinderCave,
+      onScreenArrowY: sim.story.crystalCave.y - 265,
       x: sim.story.crystalCave.x,
       y: sim.story.crystalCave.y - 90
     },
@@ -1075,14 +1352,17 @@ function drawStoryWayfinders(
       active: sim.player.hasCrystal && !sim.story.pedestal.activated,
       color: '#f5c423',
       icon: 'bolt',
+      label: FR.arcade.story.wayfinderPedestal,
+      onScreenArrowY: sim.story.pedestal.y - 115,
+      prominent: true,
       x: sim.story.pedestal.x,
       y: sim.story.pedestal.y - 36
     }
   ]
 
-  const padX = 48
-  const padTop = 74
-  const padBottom = 64
+  const padX = 68
+  const padTop = 98
+  const padBottom = 104
   const halfW = viewW / 2 - padX
   const halfH = viewH / 2 - (padTop + padBottom) / 2
   const centerX = viewW / 2
@@ -1092,8 +1372,59 @@ function drawStoryWayfinders(
     if (!target.active) continue
     const screenX = target.x - sim.cameraX + viewW / 2
     const screenY = target.y - sim.cameraY + viewH / 2
-    // Only show wayfinder when the landmark is outside the visible viewport.
-    if (screenX >= 28 && screenX <= viewW - 28 && screenY >= 28 && screenY <= viewH - 28) {
+    const isOnScreen =
+      screenX >= 28 && screenX <= viewW - 28 && screenY >= 28 && screenY <= viewH - 28
+
+    if (isOnScreen) {
+      // Gentle bouncing downward pointer arrow & badge directly above on-screen active landmarks!
+      const bob = Math.sin(sim.elapsedSec * 5.8) * 9
+      const badgeScreenX = Math.max(46, Math.min(viewW - 46, screenX))
+      const badgeScreenY = Math.max(
+        68,
+        Math.min(viewH - 80, target.onScreenArrowY - sim.cameraY + viewH / 2 + bob)
+      )
+      const r = target.prominent ? 28 : 23
+
+      ctx.save()
+      ctx.translate(badgeScreenX, badgeScreenY)
+
+      // Bright soft halo glow
+      ctx.fillStyle = target.color
+      ctx.globalAlpha = 0.28 + 0.14 * Math.sin(sim.elapsedSec * 6.5)
+      ctx.beginPath()
+      ctx.arc(0, 0, r + 12, 0, Math.PI * 2)
+      ctx.fill()
+      ctx.globalAlpha = 1
+
+      // Chunky downward pointer arrow
+      ctx.fillStyle = target.color
+      ctx.strokeStyle = INK_HEX
+      ctx.lineWidth = 3
+      ctx.beginPath()
+      ctx.moveTo(0, r + 20)
+      ctx.lineTo(-14, r - 1)
+      ctx.lineTo(14, r - 1)
+      ctx.closePath()
+      ctx.fill()
+      ctx.stroke()
+
+      // Circular sticker badge
+      ctx.fillStyle = '#fffdf7'
+      ctx.strokeStyle = INK_HEX
+      ctx.lineWidth = 3.5
+      ctx.beginPath()
+      ctx.arc(0, 0, r, 0, Math.PI * 2)
+      ctx.fill()
+      ctx.stroke()
+
+      ctx.strokeStyle = target.color
+      ctx.lineWidth = 4.5
+      ctx.beginPath()
+      ctx.arc(0, 0, r - 5, 0, Math.PI * 2)
+      ctx.stroke()
+
+      drawIcon(ctx, target.icon, 0, 0, target.prominent ? 28 : 24, INK_HEX)
+      ctx.restore()
       continue
     }
 
@@ -1107,43 +1438,75 @@ function drawStoryWayfinders(
     const t = Math.min(scaleX, scaleY)
     const bx = centerX + cos * t
     const by = centerY + sin * t
-    const pulse = 1 + Math.sin(sim.elapsedSec * 5) * 0.08
+    const radius = target.prominent ? 36 : 32
+    const pulse =
+      1 +
+      Math.sin(sim.elapsedSec * (target.prominent ? 7.2 : 6.0)) * (target.prominent ? 0.14 : 0.11)
 
     ctx.save()
     ctx.translate(bx, by)
     ctx.scale(pulse, pulse)
 
-    // Pointer triangle towards the off-screen landmark
+    // Bright colored outer glow/halo
+    ctx.save()
+    ctx.fillStyle = target.color
+    ctx.globalAlpha = target.prominent ? 0.42 : 0.3
+    ctx.beginPath()
+    ctx.arc(0, 0, radius + (target.prominent ? 16 : 12), 0, Math.PI * 2)
+    ctx.fill()
+    ctx.restore()
+
+    // Chunky pointer triangle towards the off-screen landmark
     ctx.save()
     ctx.rotate(angle)
     ctx.fillStyle = target.color
     ctx.strokeStyle = INK_HEX
-    ctx.lineWidth = 2.5
+    ctx.lineWidth = 3.2
     ctx.beginPath()
-    ctx.moveTo(28, 0)
-    ctx.lineTo(15, -9)
-    ctx.lineTo(15, 9)
+    ctx.moveTo(radius + 20, 0)
+    ctx.lineTo(radius - 6, -15)
+    ctx.lineTo(radius - 6, 15)
     ctx.closePath()
     ctx.fill()
     ctx.stroke()
     ctx.restore()
 
-    // Crisp circular sticker badge
+    // Large crisp circular sticker badge
     ctx.fillStyle = '#fffdf7'
     ctx.strokeStyle = INK_HEX
-    ctx.lineWidth = 3
+    ctx.lineWidth = 4
     ctx.beginPath()
-    ctx.arc(0, 0, 21, 0, Math.PI * 2)
+    ctx.arc(0, 0, radius, 0, Math.PI * 2)
     ctx.fill()
     ctx.stroke()
 
     ctx.strokeStyle = target.color
-    ctx.lineWidth = 3.5
+    ctx.lineWidth = 5
     ctx.beginPath()
-    ctx.arc(0, 0, 16.5, 0, Math.PI * 2)
+    ctx.arc(0, 0, radius - 6, 0, Math.PI * 2)
     ctx.stroke()
 
-    drawIcon(ctx, target.icon, 0, 0, 22, INK_HEX)
+    drawIcon(ctx, target.icon, 0, 0, target.prominent ? 34 : 30, INK_HEX)
+
+    // Short French pill label underneath the badge
+    ctx.font = `17px ${HAND_FONT}`
+    const textW = ctx.measureText(target.label).width
+    const pillW = textW + 18
+    const pillH = 24
+    const pillY = radius + 6
+    ctx.fillStyle = target.prominent ? '#fff4cc' : '#fffdf7'
+    ctx.strokeStyle = INK_HEX
+    ctx.lineWidth = 2.6
+    ctx.beginPath()
+    ctx.roundRect(-pillW / 2, pillY, pillW, pillH, 12)
+    ctx.fill()
+    ctx.stroke()
+
+    ctx.fillStyle = INK_HEX
+    ctx.textAlign = 'center'
+    ctx.textBaseline = 'middle'
+    ctx.fillText(target.label, 0, pillY + pillH / 2 + 1)
+
     ctx.restore()
   }
 }
@@ -1179,6 +1542,38 @@ function drawProjectile(
   sprites: SpriteCache,
   proj: ProjectileEntity
 ): void {
+  if (proj.kind === 'fireball') {
+    const angle = Math.atan2(proj.vy, proj.vx)
+    drawShadow(ctx, proj.x, proj.y + 18, 13)
+    ctx.save()
+    ctx.translate(proj.x, proj.y)
+    ctx.rotate(angle)
+    // Outer glowing orange aura
+    ctx.fillStyle = 'rgba(255, 107, 0, 0.35)'
+    ctx.beginPath()
+    ctx.arc(0, 0, 22, 0, Math.PI * 2)
+    ctx.fill()
+    // Teardrop flame body trailing behind velocity vector
+    ctx.fillStyle = '#f26419'
+    ctx.strokeStyle = INK_HEX
+    ctx.lineWidth = 2.5
+    ctx.beginPath()
+    ctx.moveTo(16, 0)
+    ctx.quadraticCurveTo(6, -13, -10, -8)
+    ctx.lineTo(-22, 0)
+    ctx.lineTo(-10, 8)
+    ctx.quadraticCurveTo(6, 13, 16, 0)
+    ctx.closePath()
+    ctx.fill()
+    ctx.stroke()
+    // Bright yellow-white core
+    ctx.fillStyle = '#ffe066'
+    ctx.beginPath()
+    ctx.arc(4, 0, 7, 0, Math.PI * 2)
+    ctx.fill()
+    ctx.restore()
+    return
+  }
   const sprite = getThrowableSprite(sprites, proj.assetId, proj.variantIndex)
   const size = proj.isDud ? 26 : proj.powerCharged ? 42 : 34
   drawShadow(ctx, proj.x, proj.y + 16, size * 0.32)
@@ -1236,20 +1631,6 @@ function drawStoryNpc(
     const sx = npc.x + Math.cos(a) * 62
     const sy = npc.y - h * 0.55 + bob + Math.sin(a * 1.3) * 18
     drawStarShape(ctx, sx, sy, 7 + (i % 2) * 3, i % 2 === 0 ? accentColor : secondaryColor)
-  }
-
-  if (!npc.boonGranted) {
-    const badgeY = npc.y - h - 24 + Math.sin(elapsedSec * 5) * 7
-    ctx.save()
-    ctx.fillStyle = '#fffdf7'
-    ctx.strokeStyle = INK_HEX
-    ctx.lineWidth = 3
-    ctx.beginPath()
-    ctx.arc(npc.x, badgeY, 18, 0, Math.PI * 2)
-    ctx.fill()
-    ctx.stroke()
-    drawIcon(ctx, isFairy ? 'fairy' : 'wand', npc.x, badgeY, 24, INK_HEX)
-    ctx.restore()
   }
 }
 
@@ -1728,6 +2109,140 @@ function drawGoldenCrown(ctx: CanvasRenderingContext2D, x: number, y: number, ha
   ctx.restore()
 }
 
+function drawBossArenaFrame(
+  ctx: CanvasRenderingContext2D,
+  viewW: number,
+  viewH: number,
+  elapsedSec: number
+): void {
+  const left = Math.max(10, BOSS_ARENA_PAD_X - 24)
+  const right = viewW - left
+  const top = Math.max(10, BOSS_ARENA_PAD_TOP - 28)
+  const bottom = viewH - Math.max(10, BOSS_ARENA_PAD_BOTTOM - 26)
+  const w = Math.max(80, right - left)
+  const h = Math.max(80, bottom - top)
+  const pulse = 0.55 + 0.35 * Math.sin(elapsedSec * 3.8)
+
+  ctx.save()
+  // Outer soft golden vignette frame
+  ctx.strokeStyle = `rgba(245, 196, 35, ${(0.28 * pulse).toFixed(3)})`
+  ctx.lineWidth = 14
+  ctx.beginPath()
+  ctx.roundRect(left, top, w, h, 28)
+  ctx.stroke()
+
+  // Crisp hand-drawn dashed golden arena border
+  ctx.strokeStyle = `rgba(245, 196, 35, ${(0.88 * pulse).toFixed(3)})`
+  ctx.lineWidth = 4
+  ctx.setLineDash([20, 12])
+  ctx.lineDashOffset = -elapsedSec * 24
+  ctx.beginPath()
+  ctx.roundRect(left, top, w, h, 28)
+  ctx.stroke()
+  ctx.setLineDash([])
+  ctx.restore()
+}
+
+function drawBossSplashOverlay(
+  ctx: CanvasRenderingContext2D,
+  sim: GameSimulation,
+  sprites: SpriteCache,
+  viewW: number,
+  viewH: number
+): void {
+  const pedestal = sim.story.pedestal
+  const total = Math.max(0.01, pedestal.bossSplashTotalSec)
+  const progress = 1 - Math.max(0, pedestal.bossSplashTimerSec) / total
+  const fadeIn = Math.min(1, progress / 0.16)
+  const fadeOut = progress > 0.8 ? Math.max(0, (1 - progress) / 0.2) : 1
+  const alpha = fadeIn * fadeOut
+  const cx = viewW / 2
+  const cy = viewH / 2
+  const gigaBoss = sim.enemies.find((enemy) => enemy.isGigaBoss)
+
+  ctx.save()
+  ctx.globalAlpha = alpha
+
+  // Darkened dramatic vignette backdrop
+  const vignette = ctx.createRadialGradient(
+    cx,
+    cy,
+    Math.min(viewW, viewH) * 0.12,
+    cx,
+    cy,
+    Math.max(viewW, viewH) * 0.72
+  )
+  vignette.addColorStop(0, 'rgba(54, 24, 62, 0.58)')
+  vignette.addColorStop(1, 'rgba(22, 12, 26, 0.88)')
+  ctx.fillStyle = vignette
+  ctx.fillRect(0, 0, viewW, viewH)
+
+  // Rotating comic starburst rays
+  ctx.save()
+  ctx.translate(cx, cy - 16)
+  ctx.rotate(sim.elapsedSec * 0.9)
+  const rayCount = 16
+  const outerR = Math.max(viewW, viewH) * 0.85
+  for (let i = 0; i < rayCount; i++) {
+    const a0 = (Math.PI * 2 * i) / rayCount
+    const a1 = a0 + (Math.PI * 2) / (rayCount * 2.1)
+    ctx.beginPath()
+    ctx.moveTo(0, 0)
+    ctx.lineTo(Math.cos(a0) * outerR, Math.sin(a0) * outerR)
+    ctx.lineTo(Math.cos(a1) * outerR, Math.sin(a1) * outerR)
+    ctx.closePath()
+    ctx.fillStyle = i % 2 === 0 ? 'rgba(245, 196, 35, 0.34)' : 'rgba(223, 59, 44, 0.26)'
+    ctx.fill()
+  }
+  ctx.restore()
+
+  // Enlarged Giga-Boss sticker with golden crown
+  const sprite = getAssetSprite(
+    sprites,
+    gigaBoss?.assetId ?? null,
+    'enemy',
+    gigaBoss?.variantIndex ?? 0
+  )
+  const popScale =
+    progress < 0.22 ? 0.4 + (progress / 0.22) * 0.75 : 1.05 + Math.sin(sim.elapsedSec * 11) * 0.04
+  const baseSize = Math.min(viewW, viewH) * 0.44
+  const dims = computeSpriteDrawSize(sprite, baseSize)
+
+  ctx.save()
+  ctx.translate(cx, cy + dims.h * 0.34)
+  ctx.scale(popScale, popScale)
+  ctx.rotate(Math.sin(sim.elapsedSec * 9) * 0.05)
+
+  // Golden paper glow behind boss
+  ctx.fillStyle = 'rgba(255, 244, 194, 0.35)'
+  ctx.beginPath()
+  ctx.arc(0, -dims.h * 0.48, Math.max(dims.w, dims.h) * 0.58, 0, Math.PI * 2)
+  ctx.fill()
+
+  ctx.drawImage(sprite, -dims.w / 2, -dims.h, dims.w, dims.h)
+  drawGoldenCrown(ctx, 0, -dims.h - 14, Math.max(38, dims.w * 0.26))
+  ctx.restore()
+
+  // Big comic French title banner (Patrick Hand unbolded with crisp dark ink outline)
+  const titleText = FR.arcade.story.bossSplashTitle
+  const fontSize = Math.round(Math.min(82, Math.max(46, viewW * 0.085)))
+  ctx.save()
+  ctx.translate(cx, cy + dims.h * 0.44 + 44)
+  ctx.scale(popScale, popScale)
+  ctx.font = `${String(fontSize)}px ${HAND_FONT}`
+  ctx.textAlign = 'center'
+  ctx.textBaseline = 'middle'
+  ctx.lineJoin = 'round'
+  ctx.strokeStyle = INK_HEX
+  ctx.lineWidth = 12
+  ctx.strokeText(titleText, 0, 0)
+  ctx.fillStyle = '#f5c423'
+  ctx.fillText(titleText, 0, 0)
+  ctx.restore()
+
+  ctx.restore()
+}
+
 function drawBossHealthBar(
   ctx: CanvasRenderingContext2D,
   viewW: number,
@@ -1763,6 +2278,112 @@ function drawBossHealthBar(
     ctx.fill()
     ctx.stroke()
   }
+  ctx.restore()
+}
+
+function drawCaveArrowKeysHint(
+  ctx: CanvasRenderingContext2D,
+  sim: GameSimulation,
+  _viewW: number,
+  viewH: number
+): void {
+  const keySize = 44
+  const gap = 8
+  const baseX = 24 + keySize + gap
+  const baseY = viewH - 28 - keySize
+  const p = sim.player
+  const isMoving = Math.hypot(p.vx, p.vy) > 20
+  const pulseIndex = Math.floor(sim.elapsedSec * 2.2) % 4
+
+  const keys: {
+    cx: number
+    cy: number
+    angle: number
+    active: boolean
+    pulse: boolean
+  }[] = [
+    {
+      active: isMoving && p.vy < -25,
+      angle: -Math.PI / 2,
+      cx: baseX + keySize / 2,
+      cy: baseY - keySize - gap + keySize / 2,
+      pulse: !isMoving && pulseIndex === 0
+    },
+    {
+      active: isMoving && p.vx < -25,
+      angle: Math.PI,
+      cx: baseX - keySize - gap + keySize / 2,
+      cy: baseY + keySize / 2,
+      pulse: !isMoving && pulseIndex === 1
+    },
+    {
+      active: isMoving && p.vy > 25,
+      angle: Math.PI / 2,
+      cx: baseX + keySize / 2,
+      cy: baseY + keySize / 2,
+      pulse: !isMoving && pulseIndex === 2
+    },
+    {
+      active: isMoving && p.vx > 25,
+      angle: 0,
+      cx: baseX + keySize + gap + keySize / 2,
+      cy: baseY + keySize / 2,
+      pulse: !isMoving && pulseIndex === 3
+    }
+  ]
+
+  ctx.save()
+
+  // Soft paper backing card behind the 4 arrow keys so they stand out clearly against the geode.
+  const cardX = baseX - keySize - gap - 12
+  const cardY = baseY - keySize - gap - 12
+  const cardW = keySize * 3 + gap * 2 + 24
+  const cardH = keySize * 2 + gap + 24
+  ctx.fillStyle = 'rgba(255, 253, 247, 0.88)'
+  ctx.strokeStyle = INK_HEX
+  ctx.lineWidth = 3
+  ctx.beginPath()
+  ctx.roundRect(cardX, cardY, cardW, cardH, 16)
+  ctx.fill()
+  ctx.stroke()
+
+  for (const key of keys) {
+    const half = keySize / 2
+    const pressOffset = key.active ? 2 : 0
+    const x = key.cx - half
+    const y = key.cy - half + pressOffset
+
+    // Keycap base shadow.
+    if (!key.active) {
+      ctx.fillStyle = 'rgba(43, 41, 45, 0.22)'
+      ctx.beginPath()
+      ctx.roundRect(x, y + 4, keySize, keySize, 10)
+      ctx.fill()
+    }
+
+    // Keycap surface (sunny gold when pressed or gently pulsing while idle).
+    ctx.fillStyle = key.active ? '#f5c423' : key.pulse ? '#ffe680' : '#fffdf7'
+    ctx.strokeStyle = INK_HEX
+    ctx.lineWidth = 2.8
+    ctx.beginPath()
+    ctx.roundRect(x, y, keySize, keySize, 10)
+    ctx.fill()
+    ctx.stroke()
+
+    // Bold hand-drawn directional triangle arrow.
+    ctx.save()
+    ctx.translate(key.cx, key.cy + pressOffset)
+    ctx.rotate(key.angle)
+    ctx.beginPath()
+    ctx.moveTo(10, 0)
+    ctx.lineTo(-7, -9)
+    ctx.lineTo(-7, 9)
+    ctx.closePath()
+    ctx.fillStyle = INK_HEX
+    ctx.fill()
+    ctx.restore()
+  }
+
   ctx.restore()
 }
 
@@ -1949,17 +2570,14 @@ function drawPowerBadge(
   cx: number,
   cy: number,
   effect: FoodEffect,
-  ratio: number
+  ratio: number,
+  pulseScale = 1
 ): void {
-  const colors: Record<FoodEffect, string> = {
-    bouncy: '#4fa444',
-    giant: '#df3b2c',
-    rainbow: '#7e3b8c',
-    tiny: '#29a3d6',
-    turbo: '#f5c423'
-  }
   const icons: Record<FoodEffect, IconName> = {
     bouncy: 'bounce',
+    fire: 'flame',
+    freeze: 'snow',
+    ghost: 'ghost',
     giant: 'arrowUp',
     rainbow: 'star',
     tiny: 'arrowDown',
@@ -1967,21 +2585,195 @@ function drawPowerBadge(
   }
 
   ctx.save()
+  ctx.translate(cx, cy)
+  ctx.scale(pulseScale, pulseScale)
   ctx.fillStyle = '#fffdf7'
   ctx.strokeStyle = INK_HEX
   ctx.lineWidth = 3
   ctx.beginPath()
-  ctx.arc(cx, cy, 28, 0, Math.PI * 2)
+  ctx.arc(0, 0, 28, 0, Math.PI * 2)
   ctx.fill()
   ctx.stroke()
 
-  ctx.strokeStyle = colors[effect]
+  ctx.strokeStyle = FOOD_EFFECT_COLORS[effect]
   ctx.lineWidth = 6
   ctx.beginPath()
-  ctx.arc(cx, cy, 22, -Math.PI / 2, -Math.PI / 2 + Math.PI * 2 * ratio)
+  ctx.arc(0, 0, 22, -Math.PI / 2, -Math.PI / 2 + Math.PI * 2 * ratio)
   ctx.stroke()
 
-  drawIcon(ctx, icons[effect], cx, cy, 24, INK_HEX)
+  drawIcon(ctx, icons[effect], 0, 0, 24, INK_HEX)
+  ctx.restore()
+}
+
+function drawFoodEatPopup(ctx: CanvasRenderingContext2D, sim: GameSimulation): void {
+  const popup = sim.eatPopup
+  if (!popup) return
+  const elapsed = Math.max(0, popup.totalSec - popup.remainingSec)
+  const progress = Math.min(1, elapsed / Math.max(0.01, popup.totalSec))
+  const popScale =
+    progress < 0.16
+      ? 0.4 + (progress / 0.16) * 0.8
+      : progress < 0.28
+        ? 1.2 - ((progress - 0.16) / 0.12) * 0.2
+        : 1
+  const alpha = progress > 0.72 ? Math.max(0, (1 - progress) / 0.28) : 1
+
+  ctx.save()
+  ctx.globalAlpha = alpha
+  ctx.translate(popup.x, popup.y)
+  ctx.scale(popScale, popScale)
+  ctx.rotate(Math.sin(elapsed * 9) * 0.04)
+  ctx.font = `36px ${HAND_FONT}`
+  ctx.textAlign = 'center'
+  ctx.textBaseline = 'middle'
+  ctx.lineJoin = 'round'
+  ctx.strokeStyle = '#fffdf7'
+  ctx.lineWidth = 11
+  ctx.strokeText(popup.label, 0, 0)
+  ctx.strokeStyle = INK_HEX
+  ctx.lineWidth = 6
+  ctx.strokeText(popup.label, 0, 0)
+  ctx.fillStyle = FOOD_EFFECT_COLORS[popup.effect]
+  ctx.fillText(popup.label, 0, 0)
+  ctx.restore()
+}
+
+function drawFoodEffectOverlay(
+  ctx: CanvasRenderingContext2D,
+  sim: GameSimulation,
+  viewW: number,
+  viewH: number
+): void {
+  const effect = sim.player.foodEffect
+  if (!effect) return
+  const remaining = sim.player.foodEffectTimerSec
+  const t = sim.elapsedSec
+  const warnFactor =
+    remaining <= FOOD_EFFECT_WARN_SEC
+      ? Math.max(0.18, (remaining / FOOD_EFFECT_WARN_SEC) * (0.65 + 0.35 * Math.sin(t * 14)))
+      : 1
+  const cx = viewW / 2
+  const cy = viewH / 2
+  const outerR = Math.hypot(cx, cy)
+  const innerR = Math.min(viewW, viewH) * 0.41
+
+  ctx.save()
+  ctx.globalAlpha = warnFactor
+
+  switch (effect) {
+    case 'turbo': {
+      // Animated comic speed lines / wind streaks around all four edges.
+      ctx.strokeStyle = 'rgba(245, 196, 35, 0.72)'
+      ctx.lineWidth = 3.5
+      ctx.lineCap = 'round'
+      for (let i = 0; i < 20; i++) {
+        const angle = (i * Math.PI * 2) / 20 + Math.sin(t * 3 + i) * 0.03
+        const pulse = (t * 2.4 + i * 0.37) % 1
+        const rStart = outerR * (0.76 - pulse * 0.1)
+        const rEnd = outerR * (0.98 - pulse * 0.05)
+        ctx.beginPath()
+        ctx.moveTo(cx + Math.cos(angle) * rStart, cy + Math.sin(angle) * rStart)
+        ctx.lineTo(cx + Math.cos(angle) * rEnd, cy + Math.sin(angle) * rEnd)
+        ctx.stroke()
+      }
+      break
+    }
+    case 'rainbow': {
+      // Soft prismatic rainbow border glow cycling smoothly around the screen edges.
+      const hue = (t * 120) % 360
+      const grad = ctx.createRadialGradient(cx, cy, innerR, cx, cy, outerR)
+      grad.addColorStop(0, 'rgba(255,255,255,0)')
+      grad.addColorStop(0.7, `hsla(${String(hue)}, 90%, 60%, 0.14)`)
+      grad.addColorStop(1, `hsla(${String((hue + 65) % 360)}, 92%, 58%, 0.34)`)
+      ctx.fillStyle = grad
+      ctx.fillRect(0, 0, viewW, viewH)
+      break
+    }
+    case 'giant': {
+      // Warm amber/gold impact vignette.
+      const grad = ctx.createRadialGradient(cx, cy, innerR, cx, cy, outerR)
+      grad.addColorStop(0, 'rgba(245, 159, 0, 0)')
+      grad.addColorStop(0.72, 'rgba(223, 59, 44, 0.12)')
+      grad.addColorStop(1, 'rgba(245, 159, 0, 0.34)')
+      ctx.fillStyle = grad
+      ctx.fillRect(0, 0, viewW, viewH)
+      break
+    }
+    case 'bouncy': {
+      // Playful mint/yellow springy edge glow synced to the hero's hop height.
+      const hopSync = Math.min(1, sim.player.hopHeight / 32)
+      const grad = ctx.createRadialGradient(cx, cy, innerR, cx, cy, outerR)
+      grad.addColorStop(0, 'rgba(79, 164, 68, 0)')
+      grad.addColorStop(0.72, `rgba(123, 211, 78, ${(0.1 + hopSync * 0.12).toFixed(3)})`)
+      grad.addColorStop(1, `rgba(245, 196, 35, ${(0.22 + hopSync * 0.18).toFixed(3)})`)
+      ctx.fillStyle = grad
+      ctx.fillRect(0, 0, viewW, viewH)
+      break
+    }
+    case 'tiny': {
+      // Soft magnifying-glass vignette frame around edges.
+      const grad = ctx.createRadialGradient(cx, cy, innerR * 1.02, cx, cy, outerR)
+      grad.addColorStop(0, 'rgba(41, 163, 214, 0)')
+      grad.addColorStop(0.8, 'rgba(41, 163, 214, 0.12)')
+      grad.addColorStop(1, 'rgba(30, 62, 86, 0.32)')
+      ctx.fillStyle = grad
+      ctx.fillRect(0, 0, viewW, viewH)
+      ctx.strokeStyle = 'rgba(255, 253, 247, 0.55)'
+      ctx.lineWidth = 4
+      ctx.beginPath()
+      ctx.ellipse(cx, cy, viewW * 0.45, viewH * 0.44, 0, 0, Math.PI * 2)
+      ctx.stroke()
+      break
+    }
+    case 'fire': {
+      // Flickering warm orange/red ember vignette & rising sparks along edges.
+      const flick = 0.85 + Math.sin(t * 15) * 0.15
+      const grad = ctx.createRadialGradient(cx, cy, innerR, cx, cy, outerR)
+      grad.addColorStop(0, 'rgba(242, 100, 25, 0)')
+      grad.addColorStop(0.72, `rgba(242, 100, 25, ${(0.14 * flick).toFixed(3)})`)
+      grad.addColorStop(1, `rgba(223, 59, 44, ${(0.34 * flick).toFixed(3)})`)
+      ctx.fillStyle = grad
+      ctx.fillRect(0, 0, viewW, viewH)
+      for (let i = 0; i < 14; i++) {
+        const edgeSide = i % 2 === 0 ? 0.04 + ((i * 0.012) % 0.08) : 0.96 - ((i * 0.012) % 0.08)
+        const x = viewW * edgeSide + Math.sin(t * 4 + i * 2) * 14
+        const y = viewH - ((t * 75 + i * 93) % (viewH * 0.92))
+        ctx.fillStyle = i % 2 === 0 ? '#ffd43b' : '#ff7b00'
+        ctx.beginPath()
+        ctx.arc(x, y, 4 + (i % 3), 0, Math.PI * 2)
+        ctx.fill()
+      }
+      break
+    }
+    case 'freeze': {
+      // Icy cyan frost edge vignette & drifting snowflake icons along edges.
+      const grad = ctx.createRadialGradient(cx, cy, innerR, cx, cy, outerR)
+      grad.addColorStop(0, 'rgba(78, 197, 241, 0)')
+      grad.addColorStop(0.7, 'rgba(116, 192, 252, 0.16)')
+      grad.addColorStop(1, 'rgba(28, 126, 214, 0.36)')
+      ctx.fillStyle = grad
+      ctx.fillRect(0, 0, viewW, viewH)
+      for (let i = 0; i < 12; i++) {
+        const onLeft = i % 2 === 0
+        const x = onLeft ? 28 + ((i * 19) % 72) : viewW - 28 - ((i * 19) % 72)
+        const y = ((t * 38 + i * 87) % (viewH + 32)) - 16
+        drawIcon(ctx, 'snow', x, y, 18 + (i % 2) * 6, 'rgba(255, 255, 255, 0.85)')
+      }
+      break
+    }
+    case 'ghost': {
+      // Soft lavender/misty ethereal edge vignette.
+      const drift = 0.88 + Math.sin(t * 2.8) * 0.12
+      const grad = ctx.createRadialGradient(cx, cy, innerR * 0.96, cx, cy, outerR)
+      grad.addColorStop(0, 'rgba(157, 127, 232, 0)')
+      grad.addColorStop(0.7, `rgba(182, 160, 242, ${(0.18 * drift).toFixed(3)})`)
+      grad.addColorStop(1, `rgba(104, 78, 170, ${(0.36 * drift).toFixed(3)})`)
+      ctx.fillStyle = grad
+      ctx.fillRect(0, 0, viewW, viewH)
+      break
+    }
+  }
+
   ctx.restore()
 }
 
