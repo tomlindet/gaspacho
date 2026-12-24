@@ -137,15 +137,14 @@ export function createTimerHud(container: HTMLElement): TimerHud {
   const track = document.createElement('div')
   track.className = 'timer-track'
 
-  const fill = document.createElement('div')
-  fill.className = 'timer-fill'
+  const { clipRect, svg: trackSvg } = createRoughTrackSvg()
+  track.append(trackSvg)
 
   const sun = document.createElement('div')
   sun.className = 'timer-sun'
   sun.setAttribute('aria-hidden', 'true')
   sun.append(createRoughSunSvg())
 
-  track.append(fill)
   container.append(track, sun)
 
   return {
@@ -158,9 +157,10 @@ export function createTimerHud(container: HTMLElement): TimerHud {
     },
     update(timer, snapshot) {
       const percent = Math.round(snapshot.progress * 100)
+      const clampedProgress = Math.max(0, Math.min(1, snapshot.progress))
       container.setAttribute('aria-valuenow', String(percent))
-      fill.style.width = `${String(Math.max(0, snapshot.progress * 100))}%`
-      sun.style.left = `${String(Math.max(4, Math.min(96, snapshot.progress * 100)))}%`
+      clipRect.setAttribute('width', (508 * clampedProgress).toFixed(1))
+      sun.style.left = `${String(Math.max(4, Math.min(96, clampedProgress * 100)))}%`
       container.style.setProperty('--timer-urgency', snapshot.urgency.toFixed(3))
 
       container.classList.toggle('is-free-play', snapshot.isFreePlay)
@@ -180,6 +180,59 @@ export function createTimerHud(container: HTMLElement): TimerHud {
       }
     }
   }
+}
+
+function createRoughTrackSvg(): { clipRect: SVGRectElement; svg: SVGSVGElement } {
+  const ns = 'http://www.w3.org/2000/svg'
+  const svg = document.createElementNS(ns, 'svg')
+  svg.setAttribute('viewBox', '0 0 520 36')
+  svg.setAttribute('preserveAspectRatio', 'none')
+  svg.setAttribute('class', 'timer-track-svg')
+  svg.setAttribute('aria-hidden', 'true')
+
+  const defs = document.createElementNS(ns, 'defs')
+  const clipPath = document.createElementNS(ns, 'clipPath')
+  const clipId = 'timer-fill-clip'
+  clipPath.setAttribute('id', clipId)
+  const clipRect = document.createElementNS(ns, 'rect')
+  clipRect.setAttribute('x', '6')
+  clipRect.setAttribute('y', '4')
+  clipRect.setAttribute('width', '508')
+  clipRect.setAttribute('height', '28')
+  clipPath.append(clipRect)
+  defs.append(clipPath)
+  svg.append(defs)
+
+  const rs = rough.svg(svg)
+
+  // Cream paper base behind the rough fill
+  svg.append(
+    rs.rectangle(4, 4, 512, 28, roughOpts('#fffdf7', { fillStyle: 'solid', stroke: 'none' }))
+  )
+
+  // Rough hachured progress fill inheriting `.timer-fill` color via CSS `currentColor`
+  const fillGroup = document.createElementNS(ns, 'g')
+  fillGroup.setAttribute('class', 'timer-fill')
+  fillGroup.setAttribute('clip-path', `url(#${clipId})`)
+  fillGroup.append(
+    rs.rectangle(
+      6,
+      6,
+      508,
+      24,
+      roughOpts('currentColor', {
+        fillWeight: 2.2,
+        hachureGap: 3.5,
+        stroke: 'none'
+      })
+    )
+  )
+  svg.append(fillGroup)
+
+  // Hand-sketched outer ink frame on top
+  svg.append(rs.rectangle(4, 4, 512, 28, roughOpts(undefined, { strokeWidth: 2.8 })))
+
+  return { clipRect, svg }
 }
 
 function createRoughSunSvg(): SVGSVGElement {

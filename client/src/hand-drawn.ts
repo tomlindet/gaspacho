@@ -1,11 +1,11 @@
-// Felt-tip interface kit: one handwriting font and ink-stroke icons shared by the DOM and canvas.
+// Felt-tip interface kit: one handwriting font and Rough.js-processed SVG icons shared by DOM and canvas.
 // Emoji are avoided because each device draws them differently and none match the drawings.
+import { createRoughSvgIcon, drawRoughSvgPath } from './game/rough-style.ts'
 
 // Single weight (400): always use it unbolded so browsers never smear a synthetic bold.
 export const HAND_FONT = "'Patrick Hand', system-ui, sans-serif"
 
 const ICON_VIEW_SIZE = 24
-const ICON_LINE_WIDTH = 2.2
 
 // Slightly uneven SVG paths on a 24x24 grid, stroked with round caps like a marker.
 const ICON_PATHS = {
@@ -50,21 +50,9 @@ const ICON_PATHS = {
 
 export type IconName = keyof typeof ICON_PATHS
 
-/** Inline SVG icon that inherits the surrounding text color. */
+/** Inline Rough.js SVG icon that inherits the surrounding text color. */
 export function createIcon(name: IconName): SVGSVGElement {
-  const svg = document.createElementNS('http://www.w3.org/2000/svg', 'svg')
-  svg.setAttribute('viewBox', `0 0 ${String(ICON_VIEW_SIZE)} ${String(ICON_VIEW_SIZE)}`)
-  svg.setAttribute('class', 'hand-icon')
-  svg.setAttribute('aria-hidden', 'true')
-  const path = document.createElementNS('http://www.w3.org/2000/svg', 'path')
-  path.setAttribute('d', ICON_PATHS[name])
-  path.setAttribute('fill', 'none')
-  path.setAttribute('stroke', 'currentColor')
-  path.setAttribute('stroke-width', String(ICON_LINE_WIDTH))
-  path.setAttribute('stroke-linecap', 'round')
-  path.setAttribute('stroke-linejoin', 'round')
-  svg.append(path)
-  return svg
+  return createRoughSvgIcon(ICON_VIEW_SIZE, ICON_PATHS[name])
 }
 
 /** Replaces an element's content with an icon followed by its label. */
@@ -74,7 +62,7 @@ export function setIconLabel(element: Element, name: IconName, label: string): v
   element.replaceChildren(createIcon(name), text)
 }
 
-/** Strokes an icon centered on (x, y) onto a canvas. */
+/** Strokes a Rough.js-processed icon centered on (x, y) onto a canvas. */
 export function drawIcon(
   ctx: CanvasRenderingContext2D,
   name: IconName,
@@ -87,10 +75,8 @@ export function drawIcon(
   ctx.save()
   ctx.translate(x - sizePx / 2, y - sizePx / 2)
   ctx.scale(scale, scale)
-  ctx.strokeStyle = color
-  ctx.lineWidth = ICON_LINE_WIDTH
   ctx.lineCap = 'round'
   ctx.lineJoin = 'round'
-  ctx.stroke(new Path2D(ICON_PATHS[name]))
+  drawRoughSvgPath(ctx, name, ICON_PATHS[name], color)
   ctx.restore()
 }

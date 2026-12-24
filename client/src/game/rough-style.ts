@@ -62,3 +62,53 @@ export function drawRoughCached(
 export function getRoughGenerator(): RoughGenerator {
   return generator
 }
+
+const ICON_ROUGH_OPTIONS: Partial<RoughOptions> = {
+  bowing: 0.9,
+  curveStepCount: 10,
+  disableMultiStroke: false,
+  roughness: 0.58,
+  seed: 7,
+  strokeWidth: 1.9
+}
+
+/** Draws a cached Rough.js version of any 24x24 SVG path string onto a canvas. */
+export function drawRoughSvgPath(
+  ctx: CanvasRenderingContext2D,
+  key: string,
+  pathD: string,
+  color: string,
+  extra?: Partial<RoughOptions>
+): void {
+  drawRoughCached(ctx, `svg-path:${key}:${color}`, (gen) =>
+    gen.path(pathD, {
+      ...GASPACHO_ROUGH_OPTIONS,
+      ...ICON_ROUGH_OPTIONS,
+      ...extra,
+      stroke: color
+    })
+  )
+}
+
+/** Renders an SVG path string into an inline Rough.js <svg> element inheriting `currentColor`. */
+export function createRoughSvgIcon(
+  viewSize: number,
+  pathD: string,
+  className = 'hand-icon'
+): SVGSVGElement {
+  const svg = document.createElementNS('http://www.w3.org/2000/svg', 'svg')
+  svg.setAttribute('viewBox', `0 0 ${String(viewSize)} ${String(viewSize)}`)
+  svg.setAttribute('class', className)
+  svg.setAttribute('aria-hidden', 'true')
+
+  const rs = rough.svg(svg)
+  const node = rs.path(pathD, {
+    ...GASPACHO_ROUGH_OPTIONS,
+    ...ICON_ROUGH_OPTIONS,
+    stroke: 'currentColor'
+  })
+  node.setAttribute('stroke-linecap', 'round')
+  node.setAttribute('stroke-linejoin', 'round')
+  svg.append(node)
+  return svg
+}

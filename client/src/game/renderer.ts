@@ -568,13 +568,22 @@ function drawChest(
   const { h, w } = computeSpriteDrawSize(sprite, 76 * chest.scale)
   drawShadow(ctx, chest.x, chest.y, w * 0.42)
 
-  // Soft golden halo so unopened chests pop clearly on the paper ground.
+  // Soft golden Rough.js halo so unopened chests pop clearly on the paper ground.
   const pulse = 0.72 + 0.28 * Math.sin(elapsedSec * 4 + chest.bobPhase)
+  const haloScale = Math.max(36, w * 0.56) / 48
   ctx.save()
-  ctx.fillStyle = `rgba(245, 196, 35, ${(0.24 * pulse).toFixed(3)})`
-  ctx.beginPath()
-  ctx.ellipse(chest.x, chest.y, Math.max(36, w * 0.56), 16, 0, 0, Math.PI * 2)
-  ctx.fill()
+  ctx.translate(chest.x, chest.y)
+  ctx.scale(haloScale, 1)
+  ctx.globalAlpha = 0.45 * pulse
+  drawRoughCached(ctx, 'glow:chest', (gen) =>
+    gen.ellipse(
+      0,
+      0,
+      96,
+      32,
+      roughOpts('#f5c423', { fillWeight: 1.8, hachureGap: 4.5, stroke: 'none' })
+    )
+  )
   ctx.restore()
 
   ctx.save()
@@ -707,18 +716,15 @@ function drawEnemy(
     const qBob = Math.sin(enemy.wobblePhase * 1.4) * 5
     const qY = enemy.y - h - hop - 24 + qBob
     ctx.save()
-    ctx.fillStyle = '#fffdf7'
-    ctx.strokeStyle = INK_HEX
-    ctx.lineWidth = 2.6
-    ctx.beginPath()
-    ctx.arc(enemy.x, qY, 13, 0, Math.PI * 2)
-    ctx.fill()
-    ctx.stroke()
+    ctx.translate(enemy.x, qY)
+    drawRoughCached(ctx, 'enemy:confused-q', (gen) =>
+      gen.circle(0, 0, 26, roughOpts('#fffdf7', { fillStyle: 'solid', strokeWidth: 2.4 }))
+    )
     ctx.fillStyle = '#9d7fe8'
     ctx.font = `20px ${HAND_FONT}`
     ctx.textAlign = 'center'
     ctx.textBaseline = 'middle'
-    ctx.fillText('?', enemy.x, qY + 1)
+    ctx.fillText('?', 0, 1)
     ctx.restore()
   }
 
@@ -786,18 +792,46 @@ function drawMount(
   const { h, w } = computeSpriteDrawSize(sprite, BASE_ENTITY_PX * mount.scale)
   const hop = Math.abs(Math.sin(mount.wobblePhase)) * 5
   const tilt = Math.sin(mount.wobblePhase) * 0.05
-  drawShadow(ctx, mount.x, mount.y, w * 0.38)
 
-  if (mount.isNearby) {
-    ctx.save()
-    ctx.strokeStyle = '#f5c423'
-    ctx.lineWidth = 4
-    ctx.setLineDash([7, 6])
-    ctx.beginPath()
-    ctx.ellipse(mount.x, mount.y, Math.max(46, w * 0.44), 19, 0, 0, Math.PI * 2)
-    ctx.stroke()
-    ctx.restore()
-  }
+  // Soft warm golden Rough.js glow + rotating dashed ring under mounts (similar to Fairy & Magician)
+  // so kids can immediately spot rideable mounts in the world!
+  ctx.save()
+  const pulse = 1 + Math.sin(elapsedSec * 3.8 + mount.wobblePhase) * 0.1
+  const glowScale = (Math.max(54, w * 0.48) * pulse) / 60
+  ctx.translate(mount.x, mount.y)
+  ctx.save()
+  ctx.scale(glowScale, glowScale)
+  ctx.globalAlpha = mount.isNearby ? 0.56 : 0.36
+  drawRoughCached(ctx, 'glow:mount-fill', (gen) =>
+    gen.ellipse(
+      0,
+      0,
+      120,
+      50,
+      roughOpts('#f5c423', { fillWeight: 2, hachureGap: 4.5, stroke: 'none' })
+    )
+  )
+  ctx.restore()
+
+  const ringScale = (Math.max(46, w * 0.44) * pulse) / 56
+  ctx.scale(ringScale, ringScale * 0.42)
+  ctx.rotate(elapsedSec * (mount.isNearby ? 1.1 : 0.65))
+  ctx.globalAlpha = mount.isNearby ? 1 : 0.85
+  drawRoughCached(ctx, 'glow:mount-ring', (gen) =>
+    gen.circle(
+      0,
+      0,
+      112,
+      roughOpts(undefined, {
+        stroke: '#f5c423',
+        strokeLineDash: [12, 9],
+        strokeWidth: 3.8
+      })
+    )
+  )
+  ctx.restore()
+
+  drawShadow(ctx, mount.x, mount.y, w * 0.38)
 
   ctx.save()
   ctx.translate(mount.x, mount.y - hop)
@@ -848,13 +882,9 @@ function drawKeyPromptBubble(
   ctx.fill()
 
   // Keycap face in bright golden yellow.
-  ctx.fillStyle = '#f5c423'
-  ctx.strokeStyle = INK_HEX
-  ctx.lineWidth = 3.5
-  ctx.beginPath()
-  ctx.roundRect(-size / 2, -size, size, size, 12)
-  ctx.fill()
-  ctx.stroke()
+  drawRoughCached(ctx, 'hud:key-prompt-face', (gen) =>
+    gen.rectangle(-size / 2, -size, size, size, roughOpts('#f5c423'))
+  )
 
   // Large high-contrast letter.
   ctx.fillStyle = INK_HEX
@@ -1283,14 +1313,11 @@ function drawScreenHud(
     const drawW = aspect >= 1 ? 52 : 52 * aspect
     const drawH = aspect >= 1 ? 52 / aspect : 52
     ctx.save()
-    ctx.fillStyle = 'rgba(255, 253, 247, 0.92)'
-    ctx.strokeStyle = '#221f1a'
-    ctx.lineWidth = 3.5
-    ctx.beginPath()
-    ctx.roundRect(16, viewH - 80, 64, 64, 16)
-    ctx.fill()
-    ctx.stroke()
-    ctx.drawImage(wSprite, 48 - drawW / 2, viewH - 48 - drawH / 2, drawW, drawH)
+    ctx.translate(16, viewH - 80)
+    drawRoughCached(ctx, 'hud:weapon-box', (gen) =>
+      gen.rectangle(0, 0, 64, 64, roughOpts('#fffdf7', { fillStyle: 'solid', strokeWidth: 3 }))
+    )
+    ctx.drawImage(wSprite, 32 - drawW / 2, 32 - drawH / 2, drawW, drawH)
     ctx.restore()
   }
 
@@ -1596,25 +1623,39 @@ function drawStoryNpc(
   const isFairy = npc.role === 'fairy'
   const accentColor = isFairy ? '#ec88b2' : '#7e3b8c'
   const secondaryColor = isFairy ? '#f5c423' : '#29a3d6'
-  const glowColor = isFairy ? 'rgba(236, 136, 178, 0.42)' : 'rgba(126, 59, 140, 0.38)'
 
-  // Radiant magical sanctuary aura + rotating dashed magic circle on the ground
+  // Radiant magical Rough.js sanctuary aura + rotating dashed magic circle on the ground
   ctx.save()
   const pulse = 1 + Math.sin(elapsedSec * 4 + npc.bobPhase) * 0.12
-  ctx.fillStyle = glowColor
-  ctx.beginPath()
-  ctx.ellipse(npc.x, npc.y, 76 * pulse, 32 * pulse, 0, 0, Math.PI * 2)
-  ctx.fill()
-
   ctx.translate(npc.x, npc.y)
-  ctx.scale(1, 0.42)
+  ctx.save()
+  ctx.scale(pulse, pulse)
+  ctx.globalAlpha = isFairy ? 0.5 : 0.44
+  drawRoughCached(ctx, `glow:npc-fill:${npc.role}`, (gen) =>
+    gen.ellipse(
+      0,
+      0,
+      152,
+      64,
+      roughOpts(accentColor, { fillWeight: 2, hachureGap: 4.5, stroke: 'none' })
+    )
+  )
+  ctx.restore()
+
+  ctx.scale(pulse, pulse * 0.42)
   ctx.rotate(elapsedSec * (isFairy ? 0.9 : -0.7))
-  ctx.strokeStyle = accentColor
-  ctx.lineWidth = 4
-  ctx.setLineDash([12, 10])
-  ctx.beginPath()
-  ctx.arc(0, 0, 68 * pulse, 0, Math.PI * 2)
-  ctx.stroke()
+  drawRoughCached(ctx, `glow:npc-ring:${npc.role}`, (gen) =>
+    gen.circle(
+      0,
+      0,
+      136,
+      roughOpts(undefined, {
+        stroke: accentColor,
+        strokeLineDash: [14, 10],
+        strokeWidth: 4
+      })
+    )
+  )
   ctx.restore()
 
   drawShadow(ctx, npc.x, npc.y, Math.max(42, w * 0.36))
@@ -1644,24 +1685,50 @@ function drawCrystalCaveExterior(
   const { h, w } = computeSpriteDrawSize(sprite, 286)
   const pulse = 0.7 + 0.3 * Math.sin(elapsedSec * 3.5)
 
-  // Monumental glowing crystal sanctuary floor ring
+  // Monumental glowing crystal sanctuary Rough.js floor ring
   ctx.save()
-  ctx.fillStyle = `rgba(31, 138, 123, ${(0.28 * pulse).toFixed(3)})`
-  ctx.beginPath()
-  ctx.ellipse(cave.x, cave.y + 8, Math.max(132, w * 0.46), 48, 0, 0, Math.PI * 2)
-  ctx.fill()
+  ctx.translate(cave.x, cave.y + 8)
+  ctx.save()
+  ctx.scale(Math.max(132, w * 0.46) / 132, 1)
+  ctx.globalAlpha = 0.42 * pulse
+  drawRoughCached(ctx, 'glow:cave-outer', (gen) =>
+    gen.ellipse(
+      0,
+      0,
+      264,
+      96,
+      roughOpts('#1f8a7b', { fillWeight: 2.2, hachureGap: 5.5, stroke: 'none' })
+    )
+  )
+  ctx.restore()
 
-  ctx.fillStyle = `rgba(41, 163, 214, ${(0.34 * pulse).toFixed(3)})`
-  ctx.beginPath()
-  ctx.ellipse(cave.x, cave.y + 8, 76, 30, 0, 0, Math.PI * 2)
-  ctx.fill()
+  ctx.save()
+  ctx.globalAlpha = 0.46 * pulse
+  drawRoughCached(ctx, 'glow:cave-inner', (gen) =>
+    gen.ellipse(
+      0,
+      0,
+      152,
+      60,
+      roughOpts('#29a3d6', { fillWeight: 2, hachureGap: 4.5, stroke: 'none' })
+    )
+  )
+  ctx.restore()
 
-  ctx.strokeStyle = '#29a3d6'
-  ctx.lineWidth = 4
-  ctx.setLineDash([10, 7])
-  ctx.beginPath()
-  ctx.ellipse(cave.x, cave.y + 6, 56, 23, 0, 0, Math.PI * 2)
-  ctx.stroke()
+  ctx.translate(0, -2)
+  drawRoughCached(ctx, 'glow:cave-ring', (gen) =>
+    gen.ellipse(
+      0,
+      0,
+      112,
+      46,
+      roughOpts(undefined, {
+        stroke: '#29a3d6',
+        strokeLineDash: [12, 8],
+        strokeWidth: 3.6
+      })
+    )
+  )
   ctx.restore()
 
   drawShadow(ctx, cave.x, cave.y + 4, Math.max(124, w * 0.44))
@@ -2021,19 +2088,36 @@ function drawCrystalPedestal(
 ): void {
   const pulse = 0.72 + 0.28 * Math.sin(pedestal.pulsePhase)
 
-  // Radiant golden rune ring on the floor
+  // Radiant golden Rough.js rune ring on the floor
   ctx.save()
-  ctx.fillStyle = `rgba(245, 196, 35, ${(0.28 * pulse).toFixed(3)})`
-  ctx.beginPath()
-  ctx.ellipse(pedestal.x, pedestal.y + 4, 88, 34, 0, 0, Math.PI * 2)
-  ctx.fill()
+  ctx.translate(pedestal.x, pedestal.y + 4)
+  ctx.save()
+  ctx.globalAlpha = 0.45 * pulse
+  drawRoughCached(ctx, 'glow:pedestal-fill', (gen) =>
+    gen.ellipse(
+      0,
+      0,
+      176,
+      68,
+      roughOpts('#f5c423', { fillWeight: 2, hachureGap: 4.5, stroke: 'none' })
+    )
+  )
+  ctx.restore()
 
-  ctx.strokeStyle = pedestal.activated ? '#3bc9db' : '#f5c423'
-  ctx.lineWidth = 4
-  ctx.setLineDash([10, 8])
-  ctx.beginPath()
-  ctx.ellipse(pedestal.x, pedestal.y + 4, 72, 28, 0, 0, Math.PI * 2)
-  ctx.stroke()
+  const ringColor = pedestal.activated ? '#3bc9db' : '#f5c423'
+  drawRoughCached(ctx, `glow:pedestal-ring:${ringColor}`, (gen) =>
+    gen.ellipse(
+      0,
+      0,
+      144,
+      56,
+      roughOpts(undefined, {
+        stroke: ringColor,
+        strokeLineDash: [12, 8],
+        strokeWidth: 3.6
+      })
+    )
+  )
   ctx.restore()
 
   drawShadow(ctx, pedestal.x, pedestal.y + 4, 52)
@@ -2827,13 +2911,20 @@ function drawKeyHints(
     const leftX = rightX - totalW
     const topY = viewH - 42
 
-    ctx.fillStyle = pill.highlighted ? '#fff4cc' : 'rgba(255, 253, 247, 0.85)'
-    ctx.strokeStyle = '#221f1a'
-    ctx.lineWidth = pill.highlighted ? 3 : 2
-    ctx.beginPath()
-    ctx.roundRect(leftX, topY, totalW, 28, 10)
-    ctx.fill()
-    ctx.stroke()
+    const pillW = Math.round(totalW)
+    const pillFill = pill.highlighted ? '#fff4cc' : '#fffdf7'
+    ctx.save()
+    ctx.translate(leftX, topY)
+    drawRoughCached(ctx, `hud:keyhint:${String(pillW)}:${pillFill}`, (gen) =>
+      gen.rectangle(
+        0,
+        0,
+        pillW,
+        28,
+        roughOpts(pillFill, { fillStyle: 'solid', strokeWidth: pill.highlighted ? 2.6 : 2 })
+      )
+    )
+    ctx.restore()
 
     ctx.fillStyle = pill.highlighted ? '#f5c423' : '#f5e8c8'
     ctx.beginPath()
