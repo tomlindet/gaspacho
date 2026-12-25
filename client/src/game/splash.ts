@@ -12,7 +12,7 @@ import {
   updateChaos
 } from './chaos.ts'
 import { drawRoughCached, roughOpts } from './rough-style.ts'
-import { getHeroSprite, getReadyAssetImage, type HeroOption, type SpriteCache } from './sprites.ts'
+import { getReadyAssetImage, type HeroOption, type SpriteCache } from './sprites.ts'
 
 export type SplashMode = 'closing' | 'opening-boot' | 'opening-launch'
 
@@ -854,24 +854,16 @@ function drawBonker(
     ctx.restore()
   }
 
-  if (scene.mode === 'opening-launch' && scene.hero) {
-    // When launching a game, Gaspard's chosen hero zooms in to bonk R & D into GASPACHO!
-    const heroSprite = getHeroSprite(sprites, scene.hero.assetId, scene.hero.fallbackKey)
-    ctx.drawImage(heroSprite, -size / 2, -size / 2, size, size)
+  // Always use the uploaded splash tomato sprite when available, or the cartoon fallback.
+  const customTomato = scene.tomatoAssetId ? getReadyAssetImage(sprites, scene.tomatoAssetId) : null
+  if (customTomato) {
+    const ratio =
+      customTomato.naturalHeight > 0 ? customTomato.naturalWidth / customTomato.naturalHeight : 1
+    const drawW = ratio >= 1 ? size : size * ratio
+    const drawH = ratio >= 1 ? size / ratio : size
+    ctx.drawImage(customTomato, -drawW / 2, -drawH / 2, drawW, drawH)
   } else {
-    // On boot, use Gaspard's uploaded splash tomato sprite when available, or the cartoon fallback.
-    const customTomato = scene.tomatoAssetId
-      ? getReadyAssetImage(sprites, scene.tomatoAssetId)
-      : null
-    if (customTomato) {
-      const ratio =
-        customTomato.naturalHeight > 0 ? customTomato.naturalWidth / customTomato.naturalHeight : 1
-      const drawW = ratio >= 1 ? size : size * ratio
-      const drawH = ratio >= 1 ? size / ratio : size
-      ctx.drawImage(customTomato, -drawW / 2, -drawH / 2, drawW, drawH)
-    } else {
-      drawCartoonTomato(ctx, size * 0.48)
-    }
+    drawCartoonTomato(ctx, size * 0.48)
   }
   ctx.restore()
 }

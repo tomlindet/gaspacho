@@ -1,14 +1,18 @@
-// Admin passcode cookie gate using Web Crypto HMAC-SHA256 and fail-closed login/logout endpoints.
+// Admin and family passcode cookie gates using Web Crypto HMAC-SHA256 and Hono signed cookies.
 import { adminLoginInputSchema } from '@gaspacho/shared'
 import { type Context, Hono, type MiddlewareHandler } from 'hono'
-import { deleteCookie, getCookie, setCookie } from 'hono/cookie'
+import { deleteCookie, getCookie, getSignedCookie, setCookie, setSignedCookie } from 'hono/cookie'
 
 import type { AppEnv } from '../env.ts'
 
 const ADMIN_COOKIE_NAME = 'gaspacho_admin'
 const ADMIN_SESSION_TTL_SECONDS = 60 * 60 * 24 * 7
 const ADMIN_SESSION_TTL_MS = ADMIN_SESSION_TTL_SECONDS * 1000
+const FAMILY_COOKIE_NAME = 'gaspacho_family'
+const FAMILY_COOKIE_VALUE = 'unlocked'
+const FAMILY_SESSION_TTL_SECONDS = 60 * 60 * 24 * 365
 const LOGIN_RATE_LIMIT_KEY = 'admin-login:global'
+const FAMILY_UNLOCK_RATE_LIMIT_KEY = 'family-unlock:global'
 const LOGIN_RATE_LIMIT_RETRY_AFTER_SECONDS = '60'
 const NONCE_BYTES = 16
 const TEXT_ENCODER = new TextEncoder()
@@ -22,7 +26,17 @@ export const requireAdmin: MiddlewareHandler<AppEnv> = async (c, next) => {
   return undefined
 }
 
+export const requireFamily: MiddlewareHandler<AppEnv> = async (c, next) => {
+  const unlocked = await isFamilyUnlocked(c)
+  if (!unlocked) {
+    return c.json({ error: 'Family unlock required', code: 'FAMILY_LOCKED' }, 401)
+  }
+  await next()
+  return undefined
+}
+
 export const authRoutes = new Hono<AppEnv>()
+export const familyAuthRoutes = new Hono<AppEnv>()
 
 authRoutes.get('/me', async (c) => {
   const authenticated = await isAdminAuthenticated(c)
@@ -77,6 +91,79 @@ authRoutes.post('/logout', (c) => {
   return c.json({ ok: true })
 })
 
+familyAuthRoutes.get('/me', async (c) => {
+  const unlocked = await isFamilyUnlocked(c)
+  return c.json({ unlocked })
+})
+
+familyAuthRoutes.post('/unlock', async (c) => {
+  const configuredPasscode = c.env.ADMIN_PASSCODE
+  if (!configuredPasscode) {
+    return c.json({ error: 'Admin passcode is not configured', code: 'ADMIN_NOT_CONFIGURED' }, 503)
+  }
+
+  if (c.env.LOGIN_RATE_LIMITER) {
+    const { success } = await c.env.LOGIN_RATE_LIMITER.limit({ key: FAMILY_UNLOCK_RATE_LIMIT_KEY })
+    if (!success) {
+      c.header('Retry-After', LOGIN_RATE_LIMIT_RETRY_AFTER_SECONDS)
+      return c.json({ error: 'Too many unlock attempts', code: 'RATE_LIMITED' }, 429)
+    }
+  }
+
+  const body: unknown = await c.req.json().catch(() => null)
+  const parsed = adminLoginInputSchema.safeParse(body)
+  if (!parsed.success) {
+    return c.json({ error: 'Invalid unlock payload', code: 'INVALID_INPUT' }, 400)
+  }
+
+  const matches = await verifyPasscodeConstantTime(parsed.data.passcode, configuredPasscode)
+  if (!matches) {
+    return c.json({ error: 'Invalid passcode', code: 'INVALID_PASSCODE' }, 401)
+  }
+
+  await setSignedCookie(
+    c,
+    FAMILY_COOKIE_NAME,
+    FAMILY_COOKIE_VALUE,
+    deriveFamilyCookieSecret(configuredPasscode),
+    {
+      httpOnly: true,
+      maxAge: FAMILY_SESSION_TTL_SECONDS,
+      path: '/',
+      sameSite: 'Lax',
+      secure: isHttpsRequest(c.req.url)
+    }
+  )
+
+  return c.json({ unlocked: true })
+})
+
+familyAuthRoutes.post('/lock', (c) => {
+  deleteCookie(c, FAMILY_COOKIE_NAME, {
+    httpOnly: true,
+    path: '/',
+    sameSite: 'Lax',
+    secure: isHttpsRequest(c.req.url)
+  })
+  return c.json({ ok: true })
+})
+
+export async function isFamilyUnlocked(c: Context<AppEnv>): Promise<boolean> {
+  const configuredPasscode = c.env.ADMIN_PASSCODE
+  if (!configuredPasscode) {
+    return false
+  }
+  const cookieValue = await getSignedCookie(
+    c,
+    deriveFamilyCookieSecret(configuredPasscode),
+    FAMILY_COOKIE_NAME
+  )
+  if (cookieValue === FAMILY_COOKIE_VALUE) {
+    return true
+  }
+  return isAdminAuthenticated(c)
+}
+
 export async function isAdminAuthenticated(c: Context<AppEnv>): Promise<boolean> {
   const configuredPasscode = c.env.ADMIN_PASSCODE
   if (!configuredPasscode) {
@@ -87,6 +174,11 @@ export async function isAdminAuthenticated(c: Context<AppEnv>): Promise<boolean>
     return false
   }
   return verifyAdminToken(token, configuredPasscode, Date.now())
+}
+
+function deriveFamilyCookieSecret(configuredPasscode: string): string {
+  // Distinct domain prefix ensures a family cookie can never validate as an admin cookie.
+  return `family-v1:${configuredPasscode}`
 }
 
 async function importHmacKey(secret: string): Promise<CryptoKey> {

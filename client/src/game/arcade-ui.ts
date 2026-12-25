@@ -15,7 +15,9 @@ import {
   fetchAssets,
   fetchCurrentSession,
   fetchPlayers,
-  startArcadeSession
+  lockFamily,
+  startArcadeSession,
+  unlockFamily
 } from '../api/client.ts'
 import { createIcon, setIconLabel } from '../hand-drawn.ts'
 import { isMuted, playSound, toggleMuted, unlockAudio } from './audio.ts'
@@ -27,6 +29,7 @@ export type ArcadeLaunchPayload = {
   hero: HeroOption
   player: Player | null
   isFreePlay: boolean
+  isPublicGuest?: boolean
   mode: RoomMode
   joinRoom: ActiveRoomSummary | null
   showPlayerBadges: boolean
@@ -56,6 +59,7 @@ type ScreenState =
       player: Player | null
       session: ActiveSession | null
       isFreePlay: boolean
+      isPublicGuest: boolean
       selectedMode: RoomMode
       busy: boolean
       errorText: string | null
@@ -79,6 +83,10 @@ export function createArcadeUi(options: {
 }): ArcadeUiController {
   const { container } = options
   let players: Player[] = []
+  let familyUnlocked = false
+  let unlockFormOpen = false
+  let unlockError: string | null = null
+  let unlockBusy = false
   let assets: Asset[] = []
   let screen: ScreenState = { phase: 'loading' }
   let screenSeq = 0
@@ -119,11 +127,17 @@ export function createArcadeUi(options: {
     }
 
     if (playersRes.ok) {
-      players = playersRes.value.players
-        .filter((p) => p.archivedAt === null)
-        .slice(0, PLAYER_SLOTS_MAX)
+      familyUnlocked = playersRes.value.familyUnlocked
+      players = familyUnlocked
+        ? playersRes.value.players.filter((p) => p.archivedAt === null).slice(0, PLAYER_SLOTS_MAX)
+        : []
+      if (familyUnlocked) {
+        unlockFormOpen = false
+        unlockError = null
+      }
       setScreen({ errorText: null, phase: 'players' })
     } else {
+      familyUnlocked = false
       players = []
       setScreen({ errorText: FR.arcade.loadError, phase: 'players' })
     }
@@ -171,6 +185,7 @@ export function createArcadeUi(options: {
         busy: false,
         errorText: null,
         isFreePlay: false,
+        isPublicGuest: false,
         phase: 'hero-pick',
         player: currentPlayer,
         selectedMode: 'coop',
@@ -188,6 +203,7 @@ export function createArcadeUi(options: {
       busy: false,
       errorText: null,
       isFreePlay: false,
+      isPublicGuest: false,
       phase: 'hero-pick',
       player: currentPlayer,
       selectedMode: 'coop',
@@ -203,6 +219,23 @@ export function createArcadeUi(options: {
       busy: false,
       errorText: null,
       isFreePlay: true,
+      isPublicGuest: false,
+      phase: 'hero-pick',
+      player: null,
+      selectedMode: 'coop',
+      session: null
+    })
+    render()
+  }
+
+  function startPublicGuest(): void {
+    unlockAudio()
+    playSound('stepHop')
+    setScreen({
+      busy: false,
+      errorText: null,
+      isFreePlay: false,
+      isPublicGuest: true,
       phase: 'hero-pick',
       player: null,
       selectedMode: 'coop',
@@ -224,7 +257,22 @@ export function createArcadeUi(options: {
     let session = screen.session
     let player = screen.player
     const isFreePlay = screen.isFreePlay
+    const isPublicGuest = screen.isPublicGuest
     const selectedMode = screen.selectedMode
+
+    if (isPublicGuest) {
+      launchGame({
+        hero,
+        isFreePlay: false,
+        isPublicGuest: true,
+        joinRoom: null,
+        mode: 'coop',
+        player: null,
+        session: null,
+        showPlayerBadges: false
+      })
+      return
+    }
 
     if (!isFreePlay && !session && player) {
       const currentHeroPick = screen
@@ -259,6 +307,7 @@ export function createArcadeUi(options: {
         busy: true,
         errorText: null,
         isFreePlay: false,
+        isPublicGuest: false,
         phase: 'hero-pick',
         player,
         selectedMode,
@@ -396,7 +445,19 @@ export function createArcadeUi(options: {
     adminLink.setAttribute('aria-label', FR.arcade.adminLink)
     setIconLabel(adminLink, 'key', FR.arcade.adminLink)
 
-    bar.append(muteBtn, scanLink, adminLink)
+    bar.append(muteBtn)
+    if (familyUnlocked) {
+      const lockBtn = document.createElement('button')
+      lockBtn.type = 'button'
+      lockBtn.className = 'arcade-chip-btn'
+      lockBtn.setAttribute('aria-label', FR.arcade.lockFamilyButton)
+      setIconLabel(lockBtn, 'star', FR.arcade.lockFamilyButton)
+      lockBtn.addEventListener('click', () => {
+        void lockFamily().then(() => openHome())
+      })
+      bar.append(lockBtn)
+    }
+    bar.append(scanLink, adminLink)
     return bar
   }
 
@@ -488,7 +549,107 @@ export function createArcadeUi(options: {
         card.append(notice)
       }
 
-      if (players.length > 0) {
+      if (!familyUnlocked) {
+        const grid = document.createElement('div')
+        grid.className = 'player-grid is-single-guest'
+
+        const guestBtn = document.createElement('button')
+        guestBtn.type = 'button'
+        guestBtn.className = 'player-tile is-guest-tile'
+
+        const avatar = document.createElement('div')
+        avatar.className = 'player-avatar-initial is-guest-avatar'
+        avatar.append(createIcon('star'))
+
+        const name = document.createElement('span')
+        name.className = 'player-name'
+        name.textContent = FR.arcade.publicPlayerName
+
+        const badge = document.createElement('span')
+        badge.className = 'arcade-badge is-green'
+        badge.textContent = FR.arcade.publicPlayerBadge
+
+        guestBtn.append(avatar, name, badge)
+        guestBtn.addEventListener('click', startPublicGuest)
+        grid.append(guestBtn)
+        card.append(grid)
+
+        const hint = document.createElement('p')
+        hint.className = 'arcade-controls-hint'
+        hint.textContent = FR.arcade.publicPlayerHint
+        card.append(hint)
+
+        const unlockWrap = document.createElement('div')
+        unlockWrap.className = 'family-unlock-section'
+
+        const toggleBtn = document.createElement('button')
+        toggleBtn.type = 'button'
+        toggleBtn.className = 'arcade-chip-btn family-unlock-toggle'
+        setIconLabel(toggleBtn, 'key', FR.arcade.unlockFamilyToggle)
+        toggleBtn.setAttribute('aria-expanded', String(unlockFormOpen))
+        toggleBtn.addEventListener('click', () => {
+          unlockFormOpen = !unlockFormOpen
+          unlockError = null
+          render()
+          if (unlockFormOpen) {
+            container.querySelector<HTMLInputElement>('.family-unlock-input')?.focus()
+          }
+        })
+        unlockWrap.append(toggleBtn)
+
+        if (unlockFormOpen) {
+          const form = document.createElement('form')
+          form.className = 'family-unlock-form'
+
+          const input = document.createElement('input')
+          input.type = 'password'
+          input.className = 'family-unlock-input'
+          input.placeholder = FR.arcade.unlockFamilyPlaceholder
+          input.setAttribute('aria-label', FR.arcade.unlockFamilyPlaceholder)
+          input.autocomplete = 'current-password'
+          input.required = true
+          input.disabled = unlockBusy
+
+          const submitBtn = document.createElement('button')
+          submitBtn.type = 'submit'
+          submitBtn.className = 'arcade-chip-btn family-unlock-submit'
+          submitBtn.disabled = unlockBusy
+          submitBtn.textContent = FR.arcade.unlockFamilySubmit
+
+          form.append(input, submitBtn)
+          form.addEventListener('submit', (event) => {
+            event.preventDefault()
+            if (unlockBusy) return
+            const passcode = input.value
+            if (passcode.trim().length === 0) return
+            unlockBusy = true
+            unlockError = null
+            render()
+            void unlockFamily(passcode).then(async (res) => {
+              unlockBusy = false
+              if (res.ok) {
+                unlockFormOpen = false
+                unlockError = null
+                await openHome()
+              } else {
+                unlockError = FR.arcade.unlockFamilyError
+                render()
+                container.querySelector<HTMLInputElement>('.family-unlock-input')?.focus()
+              }
+            })
+          })
+          unlockWrap.append(form)
+
+          if (unlockError) {
+            const errMsg = document.createElement('p')
+            errMsg.className = 'family-unlock-error'
+            errMsg.textContent = unlockError
+            unlockWrap.append(errMsg)
+          }
+        }
+
+        card.append(unlockWrap)
+      } else if (players.length > 0) {
         const grid = document.createElement('div')
         grid.className = 'player-grid'
         players.forEach((player, slotIndex) => {
@@ -522,6 +683,16 @@ export function createArcadeUi(options: {
         freeBtn.addEventListener('click', startFreePlay)
         card.append(freeBtn)
       }
+
+      const credit = document.createElement('p')
+      credit.className = 'arcade-music-credit'
+      const creditLink = document.createElement('a')
+      creditLink.href = 'https://incompetech.com'
+      creditLink.target = '_blank'
+      creditLink.rel = 'noopener noreferrer'
+      creditLink.textContent = FR.arcade.musicCreditAuthor
+      credit.append(FR.arcade.musicCreditPrefix, creditLink, FR.arcade.musicCreditSuffix)
+      card.append(credit)
 
       container.append(card)
       return

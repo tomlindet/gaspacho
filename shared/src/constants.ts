@@ -3,6 +3,7 @@
 export const SESSION_MINUTES_MIN = 3
 export const SESSION_MINUTES_MAX = 15
 export const SESSION_MINUTES_DEFAULT = 12
+export const PUBLIC_GUEST_SESSION_MINUTES = 3
 
 export const UPLOAD_BYTES_MAX = 10 * 1024 * 1024
 export const SPRITE_DIM_PX_MAX = 512

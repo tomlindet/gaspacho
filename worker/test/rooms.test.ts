@@ -249,6 +249,25 @@ async function loginAsAdmin(env: WorkerBindings): Promise<string> {
   return pair
 }
 
+async function unlockFamily(env: WorkerBindings): Promise<string> {
+  const response = await app.request(
+    'http://localhost/api/family/unlock',
+    {
+      method: 'POST',
+      headers: { 'content-type': 'application/json' },
+      body: JSON.stringify({ passcode: TEST_PASSCODE })
+    },
+    env
+  )
+  expect(response.status).toBe(200)
+  const setCookie = response.headers.get('set-cookie') ?? ''
+  const pair = setCookie.split(';')[0]
+  if (!pair) {
+    throw new Error('Expected set-cookie header')
+  }
+  return pair
+}
+
 describe('showPlayerBadges DB column and API wiring', () => {
   it('defaults showPlayerBadges to true and allows toggling via PATCH and reflects in stats', async () => {
     const { db, env } = createTestEnv()
@@ -256,9 +275,10 @@ describe('showPlayerBadges DB column and API wiring', () => {
       const cookie = await loginAsAdmin(env)
 
       // Auto-provisioned slots default to showPlayerBadges: true.
-      const listRes = await app.request('/api/players', {}, env)
+      const listRes = await app.request('/api/players', { headers: { cookie } }, env)
       expect(listRes.status).toBe(200)
-      const listBody = await listRes.json<{ players: unknown[] }>()
+      const listBody = await listRes.json<{ familyUnlocked: boolean; players: unknown[] }>()
+      expect(listBody.familyUnlocked).toBe(true)
       expect(listBody.players).toHaveLength(4)
       const slot1 = playerSchema.parse(listBody.players[0])
       expect(slot1.showPlayerBadges).toBe(true)
@@ -339,10 +359,15 @@ describe('Rooms API and RoomLobbyDO', () => {
     }
   })
 
-  it('returns empty rooms when ROOM_LOBBY binding is absent', async () => {
+  it('rejects locked room requests with 401 and returns empty rooms when ROOM_LOBBY binding is absent', async () => {
     const { db, env } = createTestEnv()
     try {
-      const res = await app.request('/api/rooms/active', {}, env)
+      const lockedRes = await app.request('/api/rooms/active', {}, env)
+      expect(lockedRes.status).toBe(401)
+      await expect(lockedRes.json()).resolves.toMatchObject({ code: 'FAMILY_LOCKED' })
+
+      const cookie = await unlockFamily(env)
+      const res = await app.request('/api/rooms/active', { headers: { cookie } }, env)
       expect(res.status).toBe(200)
       await expect(res.json()).resolves.toEqual({ rooms: [] })
 
@@ -350,7 +375,7 @@ describe('Rooms API and RoomLobbyDO', () => {
         '/api/rooms',
         {
           method: 'POST',
-          headers: { 'content-type': 'application/json' },
+          headers: { 'content-type': 'application/json', cookie },
           body: JSON.stringify({
             mode: 'coop',
             sessionId: 'sess-1',
@@ -385,6 +410,7 @@ describe('Rooms API and RoomLobbyDO', () => {
       ROOM_LOBBY: roomLobbyNs
     })
     try {
+      const cookie = await unlockFamily(env)
       const nowMs = Date.now()
 
       // Reject expired session endsAt.
@@ -392,7 +418,7 @@ describe('Rooms API and RoomLobbyDO', () => {
         '/api/rooms',
         {
           method: 'POST',
-          headers: { 'content-type': 'application/json' },
+          headers: { 'content-type': 'application/json', cookie },
           body: JSON.stringify({
             mode: 'coop',
             sessionId: 'sess-old',
@@ -411,7 +437,7 @@ describe('Rooms API and RoomLobbyDO', () => {
         '/api/rooms',
         {
           method: 'POST',
-          headers: { 'content-type': 'application/json' },
+          headers: { 'content-type': 'application/json', cookie },
           body: JSON.stringify({
             mode: 'duel',
             sessionId: 'sess-1',
@@ -469,7 +495,7 @@ describe('Rooms API and RoomLobbyDO', () => {
         })
       )
 
-      const activeRes = await app.request('/api/rooms/active', {}, env)
+      const activeRes = await app.request('/api/rooms/active', { headers: { cookie } }, env)
       expect(activeRes.status).toBe(200)
       const activeBody = await activeRes.json<{ rooms: ActiveRoomSummary[] }>()
       expect(activeBody.rooms.map((room) => room.code)).toEqual([createdRoom.code])
@@ -482,7 +508,7 @@ describe('Rooms API and RoomLobbyDO', () => {
           body: JSON.stringify({ code: createdRoom.code })
         })
       )
-      const afterRemove = await app.request('/api/rooms/active', {}, env)
+      const afterRemove = await app.request('/api/rooms/active', { headers: { cookie } }, env)
       await expect(afterRemove.json()).resolves.toEqual({ rooms: [] })
     } finally {
       db.close()
@@ -497,19 +523,20 @@ describe('Rooms API and RoomLobbyDO', () => {
     })
     const { db, env } = createTestEnv({ GAME_ROOMS: gameRoomsNs })
     try {
+      const cookie = await unlockFamily(env)
       const badCode = await app.request(
         '/api/rooms/bad!/ws',
-        { headers: { upgrade: 'websocket' } },
+        { headers: { upgrade: 'websocket', cookie } },
         env
       )
       expect(badCode.status).toBe(400)
 
-      const noUpgrade = await app.request('/api/rooms/AB12/ws', {}, env)
+      const noUpgrade = await app.request('/api/rooms/AB12/ws', { headers: { cookie } }, env)
       expect(noUpgrade.status).toBe(426)
 
       const validUpgrade = await app.request(
         '/api/rooms/ab12/ws',
-        { headers: { upgrade: 'websocket' } },
+        { headers: { upgrade: 'websocket', cookie } },
         env
       )
       expect(validUpgrade.status).toBe(200)

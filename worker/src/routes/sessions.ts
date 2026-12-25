@@ -11,6 +11,7 @@ import { Hono } from 'hono'
 import type { AppEnv } from '../env.ts'
 
 import { type AppDb, createDb, players, sessions } from '../db/index.ts'
+import { requireFamily } from './auth.ts'
 
 const MS_PER_MINUTE = 60_000
 
@@ -27,6 +28,8 @@ type CoinsRowRaw = {
 }
 
 export const sessionRoutes = new Hono<AppEnv>()
+
+sessionRoutes.use('*', requireFamily)
 
 sessionRoutes.post('/start', async (c) => {
   const body: unknown = await c.req.json().catch(() => null)

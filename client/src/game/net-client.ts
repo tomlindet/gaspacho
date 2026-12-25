@@ -45,6 +45,7 @@ export type MultiplayerClientOptions = {
   onPlayerLeft?: (message: Extract<ServerWsMessage, { type: 'player_left' }>) => void
   onEvent?: (message: Extract<ServerWsMessage, { type: 'event' }>) => void
   onDuelSnapshot?: (message: Extract<ServerWsMessage, { type: 'duel_snapshot' }>) => void
+  onDuelEnded?: (message: Extract<ServerWsMessage, { type: 'duel_ended' }>) => void
   onError?: (message: Extract<ServerWsMessage, { type: 'error' }>) => void
   onConnectionChange?: (status: ConnectionStatus) => void
 }
@@ -177,6 +178,9 @@ export function createMultiplayerClient(opts: MultiplayerClientOptions): Multipl
         return
       case 'duel_snapshot':
         opts.onDuelSnapshot?.(message)
+        return
+      case 'duel_ended':
+        opts.onDuelEnded?.(message)
         return
       case 'error':
         opts.onError?.(message)

@@ -14,7 +14,7 @@ import { Hono } from 'hono'
 import type { AppEnv } from '../env.ts'
 
 import { type AppDb, assets, coinEvents, createDb, players } from '../db/index.ts'
-import { requireAdmin } from './auth.ts'
+import { isFamilyUnlocked, requireAdmin } from './auth.ts'
 
 const DEFAULT_SLOT_NAMES = ['Joueur 1', 'Joueur 2', 'Joueur 3', 'Joueur 4'] as const
 const MEDIA_PREFIX = '/media/'
@@ -36,9 +36,13 @@ export const playerRoutes = new Hono<AppEnv>()
 export const adminPlayerRoutes = new Hono<AppEnv>()
 
 playerRoutes.get('/', async (c) => {
+  const familyUnlocked = await isFamilyUnlocked(c)
+  if (!familyUnlocked) {
+    return c.json({ familyUnlocked: false, players: [] })
+  }
   const db = createDb(c.env.DB)
   const rows = await ensurePlayerSlots(db)
-  return c.json({ players: rows.map(toPlayer) })
+  return c.json({ familyUnlocked: true, players: rows.map(toPlayer) })
 })
 
 adminPlayerRoutes.use('*', requireAdmin)

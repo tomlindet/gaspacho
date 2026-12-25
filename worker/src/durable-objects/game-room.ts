@@ -633,6 +633,7 @@ export class GameRoomDO {
   private meta: RoomMeta | null = null
   private duel: DuelSnapshot | null = null
   private countdownEndsAtMs: number | null = null
+  private readonly completedDuelPairs = new Set<string>()
   private hostClientId: string | null = null
   private readonly clients = new Map<string, ConnectedClient>()
 
@@ -761,6 +762,29 @@ export class GameRoomDO {
   async alarm(): Promise<void> {
     await this.ensureHydrated()
     if (!this.duel) {
+      return
+    }
+    if (this.meta?.mode === 'coop' && this.duel.phase === 'match_over') {
+      const winnerClientId = this.duel.matchWinnerId
+      const participantPlayerIds = this.duel.scores
+        .map((score) => this.clients.get(score.clientId)?.state.playerId)
+        .filter((id): id is string => typeof id === 'string' && id.length > 0)
+      for (let i = 0; i < participantPlayerIds.length; i++) {
+        for (let j = i + 1; j < participantPlayerIds.length; j++) {
+          const a = participantPlayerIds[i]
+          const b = participantPlayerIds[j]
+          if (a && b) {
+            this.completedDuelPairs.add(a < b ? `${a}::${b}` : `${b}::${a}`)
+          }
+        }
+      }
+      this.duel = null
+      this.countdownEndsAtMs = null
+      await this.persistDuelState()
+      this.broadcast({
+        type: 'duel_ended',
+        winnerClientId
+      })
       return
     }
     const nowMs = Date.now()
@@ -1009,10 +1033,48 @@ export class GameRoomDO {
   }
 
   private async handleDuelStart(attachment: SocketAttachment): Promise<void> {
-    if (!this.duel || this.meta?.mode !== 'duel') {
+    if (!this.meta || !this.clients.has(attachment.clientId)) {
       return
     }
-    if (attachment.clientId !== this.hostClientId || this.duel.phase !== 'waiting') {
+    if (this.meta.mode === 'coop') {
+      if (this.duel && this.duel.phase !== 'waiting') {
+        return
+      }
+      if (this.clients.size < 2) {
+        return
+      }
+      const connectedPlayerIds = [...this.clients.values()].map((entry) => entry.state.playerId)
+      let hasFreshPair = false
+      for (let i = 0; i < connectedPlayerIds.length && !hasFreshPair; i++) {
+        for (let j = i + 1; j < connectedPlayerIds.length; j++) {
+          const a = connectedPlayerIds[i]
+          const b = connectedPlayerIds[j]
+          if (a && b && !this.completedDuelPairs.has(a < b ? `${a}::${b}` : `${b}::${a}`)) {
+            hasFreshPair = true
+            break
+          }
+        }
+      }
+      if (!hasFreshPair) {
+        return
+      }
+      let nextDuel = createInitialDuelState()
+      for (const [clientId, entry] of this.clients.entries()) {
+        nextDuel = addDuelPlayer(nextDuel, clientId, entry.state.playerName, entry.state.color)
+      }
+      const started = startDuelCountdown(nextDuel, Date.now())
+      this.duel = started.duel
+      this.countdownEndsAtMs = started.countdownEndsAtMs
+      await this.persistDuelState()
+      await this.ctx.storage.setAlarm(started.nextAlarmMs)
+      this.broadcast({
+        type: 'duel_snapshot',
+        duel: this.duel,
+        lastHit: null
+      })
+      return
+    }
+    if (!this.duel || attachment.clientId !== this.hostClientId || this.duel.phase !== 'waiting') {
       return
     }
     const started = startDuelCountdown(this.duel, Date.now())
@@ -1031,9 +1093,10 @@ export class GameRoomDO {
     attachment: SocketAttachment,
     message: Extract<ClientWsMessage, { type: 'duel_hit' }>
   ): Promise<void> {
-    if (!this.duel || this.meta?.mode !== 'duel') {
+    if (!this.duel) {
       return
     }
+    const nowMs = Date.now()
     const result = applyDuelHit(
       this.duel,
       attachment.clientId,
@@ -1041,7 +1104,7 @@ export class GameRoomDO {
       message.damage,
       message.knockX,
       message.knockY,
-      Date.now()
+      nowMs
     )
     if (!result.accepted) {
       return
@@ -1050,6 +1113,8 @@ export class GameRoomDO {
     await this.persistDuelState()
     if (result.scheduleAlarmMs !== null) {
       await this.ctx.storage.setAlarm(result.scheduleAlarmMs)
+    } else if (this.meta?.mode === 'coop' && this.duel.phase === 'match_over') {
+      await this.ctx.storage.setAlarm(nowMs + 3_800)
     }
     this.broadcast({
       type: 'duel_snapshot',
@@ -1062,7 +1127,7 @@ export class GameRoomDO {
     attachment: SocketAttachment,
     message: Extract<ClientWsMessage, { type: 'duel_pickup' }>
   ): Promise<void> {
-    if (!this.duel || this.meta?.mode !== 'duel') {
+    if (!this.duel) {
       return
     }
     const result = applyDuelPickup(this.duel, attachment.clientId, message.pickupId)
@@ -1079,7 +1144,7 @@ export class GameRoomDO {
   }
 
   private async handleDuelRematch(): Promise<void> {
-    if (!this.duel || this.meta?.mode !== 'duel') {
+    if (!this.duel) {
       return
     }
     if (this.duel.phase !== 'match_over' && this.duel.phase !== 'round_over') {

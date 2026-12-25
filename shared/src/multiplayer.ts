@@ -246,6 +246,10 @@ export const serverWsMessageSchema = z.discriminatedUnion('type', [
       .default(null)
   }),
   z.object({
+    type: z.literal('duel_ended'),
+    winnerClientId: z.string().min(1).nullable()
+  }),
+  z.object({
     type: z.literal('error'),
     code: z.string().min(1),
     message: z.string().min(1)

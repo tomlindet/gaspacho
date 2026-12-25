@@ -17,6 +17,7 @@ import {
   ROOM_LOBBY_NAME,
   type RoomInitPayload
 } from '../durable-objects/game-room.ts'
+import { requireFamily } from './auth.ts'
 
 const ROOM_CODE_ALPHABET = 'ABCDEFGHJKLMNPQRSTUVWXYZ23456789'
 
@@ -25,6 +26,8 @@ const lobbyActiveResponseSchema = z.object({
 })
 
 export const roomRoutes = new Hono<AppEnv>()
+
+roomRoutes.use('*', requireFamily)
 
 roomRoutes.get('/active', async (c) => {
   if (!c.env.ROOM_LOBBY) {

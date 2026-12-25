@@ -181,6 +181,23 @@ async function loginAsAdmin(env: WorkerBindings, url = 'http://localhost/api/adm
   }
 }
 
+async function unlockFamily(env: WorkerBindings, url = 'http://localhost/api/family/unlock') {
+  const response = await app.request(
+    url,
+    {
+      method: 'POST',
+      headers: { 'content-type': 'application/json' },
+      body: JSON.stringify({ passcode: TEST_PASSCODE })
+    },
+    env
+  )
+  expect(response.status).toBe(200)
+  return {
+    cookie: extractCookieHeader(response),
+    setCookieHeader: response.headers.get('set-cookie') ?? ''
+  }
+}
+
 describe('Track B: admin auth, players, coins, and arcade sessions', () => {
   let db: DatabaseSync
   let env: WorkerBindings
@@ -344,6 +361,119 @@ describe('Track B: admin auth, players, coins, and arcade sessions', () => {
     })
   })
 
+  describe('family unlock gate', () => {
+    it('fails closed when locked and unlocks family without granting admin access', async () => {
+      // Locked requests never leak players or allow sessions/rooms.
+      const lockedPlayers = await app.request('/api/players', {}, env)
+      expect(lockedPlayers.status).toBe(200)
+      await expect(lockedPlayers.json()).resolves.toEqual({ familyUnlocked: false, players: [] })
+
+      const lockedSession = await app.request(
+        '/api/sessions/start',
+        {
+          method: 'POST',
+          headers: { 'content-type': 'application/json' },
+          body: JSON.stringify({ playerId: 'slot-1' })
+        },
+        env
+      )
+      expect(lockedSession.status).toBe(401)
+      await expect(lockedSession.json()).resolves.toMatchObject({ code: 'FAMILY_LOCKED' })
+
+      const lockedRooms = await app.request('/api/rooms/active', {}, env)
+      expect(lockedRooms.status).toBe(401)
+      await expect(lockedRooms.json()).resolves.toMatchObject({ code: 'FAMILY_LOCKED' })
+
+      const lockedMe = await app.request('/api/family/me', {}, env)
+      expect(lockedMe.status).toBe(200)
+      await expect(lockedMe.json()).resolves.toEqual({ unlocked: false })
+
+      // Rejects wrong passcode.
+      const badUnlock = await app.request(
+        '/api/family/unlock',
+        {
+          method: 'POST',
+          headers: { 'content-type': 'application/json' },
+          body: JSON.stringify({ passcode: 'wrong-code' })
+        },
+        env
+      )
+      expect(badUnlock.status).toBe(401)
+      await expect(badUnlock.json()).resolves.toMatchObject({ code: 'INVALID_PASSCODE' })
+
+      // Valid unlock sets a 1-year signed cookie distinct from admin auth.
+      const family = await unlockFamily(env)
+      expect(family.setCookieHeader).toContain('gaspacho_family=')
+      expect(family.setCookieHeader).toContain('Max-Age=31536000')
+      expect(family.setCookieHeader).toContain('HttpOnly')
+      expect(family.setCookieHeader).toContain('SameSite=Lax')
+      expect(family.setCookieHeader).toContain('Path=/')
+
+      const unlockedMe = await app.request(
+        '/api/family/me',
+        { headers: { cookie: family.cookie } },
+        env
+      )
+      await expect(unlockedMe.json()).resolves.toEqual({ unlocked: true })
+
+      // Family cookie MUST NOT validate as an admin session.
+      const adminMe = await app.request(
+        '/api/admin/me',
+        { headers: { cookie: family.cookie } },
+        env
+      )
+      expect(adminMe.status).toBe(200)
+      await expect(adminMe.json()).resolves.toEqual({ authenticated: false })
+
+      const adminPlayers = await app.request(
+        '/api/admin/players',
+        { headers: { cookie: family.cookie } },
+        env
+      )
+      expect(adminPlayers.status).toBe(401)
+
+      // Unlocked GET /api/players returns the 4 family slots.
+      const unlockedPlayers = await app.request(
+        '/api/players',
+        { headers: { cookie: family.cookie } },
+        env
+      )
+      expect(unlockedPlayers.status).toBe(200)
+      const unlockedBody = await unlockedPlayers.json<{
+        familyUnlocked: boolean
+        players: unknown[]
+      }>()
+      expect(unlockedBody.familyUnlocked).toBe(true)
+      expect(unlockedBody.players).toHaveLength(4)
+
+      // Lock clears the cookie.
+      const lockRes = await app.request(
+        '/api/family/lock',
+        { method: 'POST', headers: { cookie: family.cookie } },
+        env
+      )
+      expect(lockRes.status).toBe(200)
+      expect(lockRes.headers.get('set-cookie') ?? '').toContain('Max-Age=0')
+
+      const afterLock = await app.request('/api/players', {}, env)
+      await expect(afterLock.json()).resolves.toEqual({ familyUnlocked: false, players: [] })
+
+      // Admin cookie also unlocks family view automatically.
+      const admin = await loginAsAdmin(env)
+      const adminFamilyPlayers = await app.request(
+        '/api/players',
+        { headers: { cookie: admin.cookie } },
+        env
+      )
+      const adminFamilyBody = await adminFamilyPlayers.json<{
+        familyUnlocked: boolean
+        players: unknown[]
+      }>()
+      expect(adminFamilyBody.familyUnlocked).toBe(true)
+      expect(adminFamilyBody.players).toHaveLength(4)
+    })
+  })
+
   describe('players and coin ledger', () => {
     it('auto-provisions 4 player slots, preserves existing players, and allows renaming', async () => {
       const { cookie } = await loginAsAdmin(env)
@@ -369,11 +499,23 @@ describe('Track B: admin auth, players, coins, and arcade sessions', () => {
         .all(created.id) as { delta: number; note: string | null }[]
       expect(initialEvents).toEqual([{ delta: 3, note: 'Initial balance' }])
 
-      // Public and admin lists ensure 4 active slots while preserving the existing player first.
-      const publicList = await app.request('/api/players', {}, env)
-      const publicBody = await publicList.json<{ players: unknown[] }>()
-      expect(publicBody.players).toHaveLength(4)
-      expect(playerSchema.parse(publicBody.players[0]).id).toBe(created.id)
+      // Public locked view hides family players; unlocked list ensures 4 active slots.
+      const lockedList = await app.request('/api/players', {}, env)
+      await expect(lockedList.json()).resolves.toEqual({ familyUnlocked: false, players: [] })
+
+      const family = await unlockFamily(env)
+      const unlockedList = await app.request(
+        '/api/players',
+        { headers: { cookie: family.cookie } },
+        env
+      )
+      const unlockedBody = await unlockedList.json<{
+        familyUnlocked: boolean
+        players: unknown[]
+      }>()
+      expect(unlockedBody.familyUnlocked).toBe(true)
+      expect(unlockedBody.players).toHaveLength(4)
+      expect(playerSchema.parse(unlockedBody.players[0]).id).toBe(created.id)
 
       const adminList = await app.request('/api/admin/players', { headers: { cookie } }, env)
       const adminBody = await adminList.json<{ players: unknown[] }>()
@@ -515,7 +657,7 @@ describe('Track B: admin auth, players, coins, and arcade sessions', () => {
         '/api/sessions/start',
         {
           method: 'POST',
-          headers: { 'content-type': 'application/json' },
+          headers: { 'content-type': 'application/json', cookie },
           body: JSON.stringify({ playerId: player.id })
         },
         env
@@ -538,7 +680,7 @@ describe('Track B: admin auth, players, coins, and arcade sessions', () => {
         '/api/sessions/start',
         {
           method: 'POST',
-          headers: { 'content-type': 'application/json' },
+          headers: { 'content-type': 'application/json', cookie },
           body: JSON.stringify({ playerId: player.id })
         },
         env
@@ -558,7 +700,7 @@ describe('Track B: admin auth, players, coins, and arcade sessions', () => {
         '/api/sessions/start',
         {
           method: 'POST',
-          headers: { 'content-type': 'application/json' },
+          headers: { 'content-type': 'application/json', cookie },
           body: JSON.stringify({ playerId: player.id })
         },
         env
@@ -573,7 +715,7 @@ describe('Track B: admin auth, players, coins, and arcade sessions', () => {
 
       const currentActive = await app.request(
         `/api/sessions/current?playerId=${encodeURIComponent(player.id)}`,
-        {},
+        { headers: { cookie } },
         env
       )
       expect(currentActive.status).toBe(200)
@@ -588,7 +730,7 @@ describe('Track B: admin auth, players, coins, and arcade sessions', () => {
 
       const currentExpired = await app.request(
         `/api/sessions/current?playerId=${encodeURIComponent(player.id)}`,
-        {},
+        { headers: { cookie } },
         env
       )
       expect(currentExpired.status).toBe(200)
@@ -598,7 +740,7 @@ describe('Track B: admin auth, players, coins, and arcade sessions', () => {
         '/api/sessions/start',
         {
           method: 'POST',
-          headers: { 'content-type': 'application/json' },
+          headers: { 'content-type': 'application/json', cookie },
           body: JSON.stringify({ playerId: player.id })
         },
         env
@@ -633,7 +775,7 @@ describe('Track B: admin auth, players, coins, and arcade sessions', () => {
           '/api/sessions/start',
           {
             method: 'POST',
-            headers: { 'content-type': 'application/json' },
+            headers: { 'content-type': 'application/json', cookie },
             body: JSON.stringify({ playerId: player.id })
           },
           env
@@ -656,18 +798,18 @@ describe('Track B: admin auth, players, coins, and arcade sessions', () => {
     })
 
     it('returns 404 for unknown or archived players on session start and null on current', async () => {
+      const { cookie } = await loginAsAdmin(env)
       const missingStart = await app.request(
         '/api/sessions/start',
         {
           method: 'POST',
-          headers: { 'content-type': 'application/json' },
+          headers: { 'content-type': 'application/json', cookie },
           body: JSON.stringify({ playerId: 'missing-id' })
         },
         env
       )
       expect(missingStart.status).toBe(404)
 
-      const { cookie } = await loginAsAdmin(env)
       const createResponse = await app.request(
         '/api/admin/players',
         {
@@ -692,7 +834,7 @@ describe('Track B: admin auth, players, coins, and arcade sessions', () => {
         '/api/sessions/start',
         {
           method: 'POST',
-          headers: { 'content-type': 'application/json' },
+          headers: { 'content-type': 'application/json', cookie },
           body: JSON.stringify({ playerId: player.id })
         },
         env
@@ -701,7 +843,7 @@ describe('Track B: admin auth, players, coins, and arcade sessions', () => {
 
       const archivedCurrent = await app.request(
         `/api/sessions/current?playerId=${encodeURIComponent(player.id)}`,
-        {},
+        { headers: { cookie } },
         env
       )
       expect(archivedCurrent.status).toBe(200)
@@ -743,7 +885,7 @@ describe('Track B: admin auth, players, coins, and arcade sessions', () => {
         '/api/sessions/start',
         {
           method: 'POST',
-          headers: { 'content-type': 'application/json' },
+          headers: { 'content-type': 'application/json', cookie },
           body: JSON.stringify({ playerId: player.id })
         },
         env
@@ -755,7 +897,7 @@ describe('Track B: admin auth, players, coins, and arcade sessions', () => {
         `/api/sessions/${session.sessionId}/stats`,
         {
           method: 'POST',
-          headers: { 'content-type': 'application/json' },
+          headers: { 'content-type': 'application/json', cookie },
           body: JSON.stringify({
             boonsCollectedDelta: 1,
             chaosTriggeredDelta: 2,
@@ -780,7 +922,7 @@ describe('Track B: admin auth, players, coins, and arcade sessions', () => {
         `/api/sessions/${session.sessionId}/stats`,
         {
           method: 'POST',
-          headers: { 'content-type': 'application/json' },
+          headers: { 'content-type': 'application/json', cookie },
           body: JSON.stringify({
             boonsCollectedDelta: 1,
             bossKilledDelta: 1,
@@ -849,7 +991,7 @@ describe('Track B: admin auth, players, coins, and arcade sessions', () => {
         '/api/sessions/start',
         {
           method: 'POST',
-          headers: { 'content-type': 'application/json' },
+          headers: { 'content-type': 'application/json', cookie },
           body: JSON.stringify({ playerId: player.id })
         },
         env
@@ -860,7 +1002,7 @@ describe('Track B: admin auth, players, coins, and arcade sessions', () => {
         `/api/sessions/${session.sessionId}/stats`,
         {
           method: 'POST',
-          headers: { 'content-type': 'application/json' },
+          headers: { 'content-type': 'application/json', cookie },
           body: JSON.stringify({
             geodeTimeMsDelta: 10_000,
             playTimeMsDelta: 5_000,
@@ -875,7 +1017,7 @@ describe('Track B: admin auth, players, coins, and arcade sessions', () => {
         `/api/sessions/${session.sessionId}/stats`,
         {
           method: 'POST',
-          headers: { 'content-type': 'application/json' },
+          headers: { 'content-type': 'application/json', cookie },
           body: JSON.stringify({
             enemiesKilledDelta: 1,
             playerId: 'someone-else'
@@ -891,7 +1033,7 @@ describe('Track B: admin auth, players, coins, and arcade sessions', () => {
         `/api/sessions/${session.sessionId}/stats`,
         {
           method: 'POST',
-          headers: { 'content-type': 'application/json' },
+          headers: { 'content-type': 'application/json', cookie },
           body: JSON.stringify({
             enemiesKilledDelta: 1,
             playerId: player.id

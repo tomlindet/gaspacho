@@ -45,8 +45,28 @@ async function requestJson<T>(
   }
 }
 
-export function fetchPlayers(): Promise<Result<{ players: Player[] }, string>> {
-  return requestJson('/api/players', z.object({ players: z.array(playerSchema) }))
+export function fetchPlayers(): Promise<
+  Result<{ familyUnlocked: boolean; players: Player[] }, string>
+> {
+  return requestJson(
+    '/api/players',
+    z.object({ familyUnlocked: z.boolean(), players: z.array(playerSchema) })
+  )
+}
+
+export async function unlockFamily(passcode: string): Promise<Result<true, string>> {
+  const res = await requestJson('/api/family/unlock', z.object({ unlocked: z.literal(true) }), {
+    body: JSON.stringify({ passcode }),
+    headers: { 'content-type': 'application/json' },
+    method: 'POST'
+  })
+  return res.ok ? ok(true) : res
+}
+
+export async function lockFamily(): Promise<void> {
+  await requestJson('/api/family/lock', z.object({ ok: z.boolean() }), {
+    method: 'POST'
+  })
 }
 
 export function fetchAssets(): Promise<Result<{ assets: Asset[] }, string>> {

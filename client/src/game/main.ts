@@ -3,6 +3,7 @@ import {
   type Asset,
   FR,
   partitionAssetCatalog,
+  PUBLIC_GUEST_SESSION_MINUTES,
   type RemotePlayerState,
   type RoomMode,
   SESSION_STATS_COUNT_DELTA_MAX,
@@ -14,7 +15,7 @@ import {
 import { reportSessionStats } from '../api/client.ts'
 import './game.css'
 import { type ArcadeLaunchPayload, createArcadeUi } from './arcade-ui.ts'
-import { unlockAudio } from './audio.ts'
+import { playSound, unlockAudio } from './audio.ts'
 import { triggerChaos } from './chaos.ts'
 import { createDuelRenderer, hitTestDuelRematchButton } from './duel-renderer.ts'
 import {
@@ -447,6 +448,57 @@ function bootArcade(
     }))
   }
 
+  const DUEL_MEET_RADIUS_PX = 115
+  const DUEL_JOIN_COOLDOWN_SEC = 6
+  const DUEL_POST_MATCH_COOLDOWN_SEC = 25
+
+  let localClientId = 'local'
+  let localSlotIndex = 0
+  let localSlotColor = '#f5c423'
+  let activeRoomCode: string | null = null
+  let duelMeetCooldownSec = DUEL_JOIN_COOLDOWN_SEC
+  const dueledPlayerIds = new Set<string>()
+
+  function enterInlineDuel(payload: ArcadeLaunchPayload, roomCode: string): DuelSimulation {
+    const duelCatalog = partitionAssetCatalog(loadedAssets)
+    const duel = createDuelSimulation({
+      assets: loadedAssets,
+      callbacks: {
+        onLocalHit: (targetClientId, damage, knockX, knockY) => {
+          activeNetClient?.sendDuelHit(targetClientId, damage, knockX, knockY)
+        },
+        onLocalPickup: (pickupId) => {
+          activeNetClient?.sendDuelPickup(pickupId)
+        },
+        onLocalProjectile: (x, y, vx, vy, projectileKind, assetId) => {
+          activeNetClient?.sendEvent({
+            assetId,
+            kind: 'projectile',
+            projectileKind,
+            vx,
+            vy,
+            x,
+            y
+          })
+        }
+      },
+      catalog: duelCatalog,
+      clientId: localClientId,
+      easyMode: payload.player?.easyMode ?? false,
+      heroAssetId: payload.hero.assetId,
+      heroFallbackKey: payload.hero.fallbackKey,
+      online: true,
+      playerName: payload.player?.name ?? payload.hero.name,
+      roomCode,
+      slotIndex: localSlotIndex
+    })
+    duel.localPlayer.color = localSlotColor
+    activeDuel = duel
+    resetTouchInputs()
+    playSound('eventFanfare')
+    return duel
+  }
+
   function connectMultiplayerRoom(
     code: string,
     payload: ArcadeLaunchPayload,
@@ -456,19 +508,41 @@ function bootArcade(
     if (seq !== netConnectSeq || !payload.session || !payload.player) return
     const session = payload.session
     const player = payload.player
+    activeRoomCode = code
+    duelMeetCooldownSec = DUEL_JOIN_COOLDOWN_SEC
     const client = createMultiplayerClient({
       code,
       endsAt: session.endsAt,
       heroAssetId: payload.hero.assetId,
+      onDuelEnded: (message) => {
+        if (seq !== netConnectSeq || !activeDuel || !activeSim) return
+        for (const rp of remotePlayers.getPlayers()) {
+          dueledPlayerIds.add(rp.playerId)
+        }
+        if (message.winnerClientId && message.winnerClientId === localClientId) {
+          activeSim.player.hasBossCrown = true
+          playSound('magicChime')
+        }
+        activeDuel = null
+        duelMeetCooldownSec = DUEL_POST_MATCH_COOLDOWN_SEC
+        resetTouchInputs()
+      },
       onDuelSnapshot: (message) => {
-        if (seq !== netConnectSeq || !duel) return
-        applyDuelSnapshot(duel, message.duel, message.lastHit)
+        if (seq !== netConnectSeq) return
+        let targetDuel = activeDuel ?? duel
+        if (!targetDuel && activeSim && message.duel.phase !== 'waiting') {
+          targetDuel = enterInlineDuel(payload, activeRoomCode ?? code)
+        }
+        if (!targetDuel) return
+        applyDuelSnapshot(targetDuel, message.duel, message.lastHit)
       },
       onEvent: (message) => {
-        if (seq !== netConnectSeq || !duel) return
+        if (seq !== netConnectSeq) return
+        const targetDuel = activeDuel ?? duel
+        if (!targetDuel) return
         if (message.event.kind === 'projectile') {
           addRemoteDuelProjectile(
-            duel,
+            targetDuel,
             message.fromClientId,
             message.event.x,
             message.event.y,
@@ -489,23 +563,31 @@ function bootArcade(
       },
       onWelcome: (message) => {
         if (seq !== netConnectSeq) return
-        if (duel) {
-          duel.roomCode = message.code
-          duel.localPlayer.clientId = message.clientId
-          duel.localPlayer.slotIndex = message.slotIndex
-          duel.localPlayer.color = message.color
-          if (duel.phase === 'waiting') {
+        localClientId = message.clientId
+        localSlotIndex = message.slotIndex
+        localSlotColor = message.color
+        activeRoomCode = message.code
+        const targetDuel = activeDuel ?? duel
+        if (targetDuel) {
+          targetDuel.roomCode = message.code
+          targetDuel.localPlayer.clientId = message.clientId
+          targetDuel.localPlayer.slotIndex = message.slotIndex
+          targetDuel.localPlayer.color = message.color
+          if (targetDuel.phase === 'waiting') {
             const spawn = getDuelSpawnForSlot(message.slotIndex)
-            duel.localPlayer.x = spawn.x
-            duel.localPlayer.y = spawn.y
-            duel.localPlayer.lastValidX = spawn.x
-            duel.localPlayer.lastValidY = spawn.y
-            duel.localPlayer.facingX = spawn.facingX
-            duel.localPlayer.facingAngle = spawn.facingX === 1 ? 0 : Math.PI
+            targetDuel.localPlayer.x = spawn.x
+            targetDuel.localPlayer.y = spawn.y
+            targetDuel.localPlayer.lastValidX = spawn.x
+            targetDuel.localPlayer.lastValidY = spawn.y
+            targetDuel.localPlayer.facingX = spawn.facingX
+            targetDuel.localPlayer.facingAngle = spawn.facingX === 1 ? 0 : Math.PI
           }
           if (message.duel) {
-            applyDuelSnapshot(duel, message.duel)
+            applyDuelSnapshot(targetDuel, message.duel)
           }
+        } else if (activeSim && message.duel && message.duel.phase !== 'waiting') {
+          const inlineDuel = enterInlineDuel(payload, message.code)
+          applyDuelSnapshot(inlineDuel, message.duel)
         }
         remotePlayers.applySnapshot(message.players, message.clientId)
       },
@@ -522,7 +604,7 @@ function bootArcade(
     duel: DuelSimulation | null,
     seq: number
   ): void {
-    if (!payload.session || !payload.player || payload.isFreePlay) return
+    if (!payload.session || !payload.player || payload.isFreePlay || payload.isPublicGuest) return
     const session = payload.session
     const player = payload.player
     void createRoom({
@@ -555,6 +637,7 @@ function bootArcade(
     activeHero = payload.hero
     activeSim = null
     activeDuel = null
+    dueledPlayerIds.clear()
     input.heldCodes.clear()
     input.pointerActive = false
     input.pointerAnchorAngle = null
@@ -574,8 +657,12 @@ function bootArcade(
       payload.session?.worldSeed ??
       Math.floor(Math.random() * 1_000_000)
 
+    const isPublicGuest = payload.isPublicGuest === true
+    const easyMode = isPublicGuest ? false : (payload.player?.easyMode ?? false)
+
     if (payload.mode === 'duel') {
-      const online = Boolean(payload.joinRoom ?? (payload.session && !payload.isFreePlay))
+      const online =
+        !isPublicGuest && Boolean(payload.joinRoom ?? (payload.session && !payload.isFreePlay))
       const duel = createDuelSimulation({
         assets: loadedAssets,
         callbacks: {
@@ -599,7 +686,7 @@ function bootArcade(
         },
         catalog,
         clientId: payload.player?.id ?? 'local-duel',
-        easyMode: payload.player?.easyMode ?? false,
+        easyMode,
         heroAssetId: payload.hero.assetId,
         heroFallbackKey: payload.hero.fallbackKey,
         online,
@@ -609,17 +696,19 @@ function bootArcade(
       })
       activeDuel = duel
 
-      if (payload.joinRoom) {
-        connectMultiplayerRoom(payload.joinRoom.code, payload, duel, seq)
-      } else {
-        hostRoomInBackground('duel', payload, worldSeed, duel, seq)
+      if (!isPublicGuest) {
+        if (payload.joinRoom) {
+          connectMultiplayerRoom(payload.joinRoom.code, payload, duel, seq)
+        } else {
+          hostRoomInBackground('duel', payload, worldSeed, duel, seq)
+        }
       }
     } else {
       const { viewH, viewW } = getWorldViewportSize()
       activeSim = createGameSimulation({
         assets: loadedAssets,
         catalog,
-        easyMode: payload.player?.easyMode ?? false,
+        easyMode,
         heroAssetId: payload.hero.assetId,
         heroFallbackKey: payload.hero.fallbackKey,
         viewH,
@@ -627,21 +716,25 @@ function bootArcade(
         worldSeed
       })
 
-      if (payload.joinRoom) {
-        connectMultiplayerRoom(payload.joinRoom.code, payload, null, seq)
-      } else {
-        hostRoomInBackground('coop', payload, worldSeed, null, seq)
+      if (!isPublicGuest) {
+        if (payload.joinRoom) {
+          connectMultiplayerRoom(payload.joinRoom.code, payload, null, seq)
+        } else {
+          hostRoomInBackground('coop', payload, worldSeed, null, seq)
+        }
       }
     }
 
     // Start the visual timer right as gameplay begins so the 3-second splash never eats play time.
-    activeTimer =
-      payload.isFreePlay || !payload.session
+    const guestDurationMs = PUBLIC_GUEST_SESSION_MINUTES * 60_000
+    activeTimer = isPublicGuest
+      ? createVisualTimer({ durationMs: guestDurationMs, remainingMs: guestDurationMs })
+      : payload.isFreePlay || !payload.session
         ? createFreePlayTimer()
         : createVisualTimer(payload.session)
 
     activeSessionMeta =
-      !payload.isFreePlay && payload.session
+      !isPublicGuest && !payload.isFreePlay && payload.session
         ? {
             heroName: payload.hero.name,
             playerId: payload.session.playerId,
@@ -662,6 +755,7 @@ function bootArcade(
     isPlaying = false
     activeSim = null
     activeDuel = null
+    dueledPlayerIds.clear()
     activeTimer = null
     activeHero = null
     activeSessionMeta = null
@@ -698,11 +792,11 @@ function bootArcade(
       }
     },
     onLaunchGame: (payload) => {
-      // Play the GASPARD -> GASPACHO splash curtain starring Gaspard's chosen hero!
+      // Play the GASPARD -> GASPACHO splash curtain starring the tomato bonker!
       pendingLaunchPayload = payload
       arcadeUi.hide()
       timerHud.hide()
-      startOpeningSplash('opening-launch', payload.hero)
+      startOpeningSplash('opening-launch', null)
     },
     onReturnToArcade: () => {
       returnToArcade()
@@ -1209,6 +1303,31 @@ function bootArcade(
       stepSimulation(activeSim, input, rawDtSec)
       remotePlayers.step(rawDtSec)
 
+      // Trigger the 2D Paper Duel Arena when players meet in the shared overworld!
+      duelMeetCooldownSec = Math.max(0, duelMeetCooldownSec - rawDtSec)
+      if (
+        !finaleTriggered &&
+        activeNetClient &&
+        duelMeetCooldownSec <= 0 &&
+        activeSim.story.location === 'world' &&
+        !activeSim.story.pedestal.bossActive
+      ) {
+        const p = activeSim.player
+        const nearbyOpponent = remotePlayers
+          .getPlayers()
+          .find(
+            (rp) =>
+              rp.location === 'world' &&
+              !dueledPlayerIds.has(rp.playerId) &&
+              Math.hypot(rp.displayX - p.x, rp.displayY - p.y) <= DUEL_MEET_RADIUS_PX
+          )
+        if (nearbyOpponent) {
+          dueledPlayerIds.add(nearbyOpponent.playerId)
+          duelMeetCooldownSec = 5
+          activeNetClient.sendDuelStart()
+        }
+      }
+
       if (!finaleTriggered && activeNetClient) {
         const p = activeSim.player
         activeNetClient.sendState(
@@ -1284,7 +1403,7 @@ function bootArcade(
     window.requestAnimationFrame(loop)
   }
 
-  // Preload Gaspard's static wooden letters + DB assets (capped at 600ms) before dropping the boot splash!
+  // Preload static wooden letters + DB assets (capped at 600ms) then show the arcade home screen.
   overlay.hidden = true
   void Promise.race([
     Promise.all([arcadeUi.openHome({ keepHidden: true }), preloadBuiltinLetterImages()]),
@@ -1292,7 +1411,7 @@ function bootArcade(
       window.setTimeout(resolve, 600)
     })
   ]).then(() => {
-    startOpeningSplash('opening-boot', null)
+    arcadeUi.reveal()
   })
 
   window.requestAnimationFrame(loop)
