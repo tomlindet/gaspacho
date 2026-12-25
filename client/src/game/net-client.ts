@@ -76,12 +76,19 @@ export async function fetchActiveRooms(): Promise<ActiveRoomSummary[]> {
     const response = await fetch('/api/rooms/active', {
       signal: AbortSignal.timeout(ROOMS_FETCH_TIMEOUT_MS)
     })
-    if (!response.ok) return []
+    if (!response.ok) {
+      console.warn('[gaspacho:rooms] Failed to fetch active rooms', { status: response.status })
+      return []
+    }
     const body: unknown = await response.json().catch(() => null)
     const parsed = activeRoomsResponseSchema.safeParse(body)
-    if (!parsed.success) return []
+    if (!parsed.success) {
+      console.warn('[gaspacho:rooms] Unexpected active rooms payload')
+      return []
+    }
     return Array.isArray(parsed.data) ? parsed.data : parsed.data.rooms
-  } catch {
+  } catch (error) {
+    console.warn('[gaspacho:rooms] Error fetching active rooms', error)
     return []
   }
 }
@@ -89,7 +96,10 @@ export async function fetchActiveRooms(): Promise<ActiveRoomSummary[]> {
 /** Creates a new co-op or duel room on the Worker and returns its parsed summary or null. */
 export async function createRoom(input: CreateRoomInput): Promise<ActiveRoomSummary | null> {
   const validatedInput = createRoomInputSchema.safeParse(input)
-  if (!validatedInput.success) return null
+  if (!validatedInput.success) {
+    console.warn('[gaspacho:rooms] Invalid room creation input')
+    return null
+  }
 
   try {
     const response = await fetch('/api/rooms', {
@@ -98,12 +108,19 @@ export async function createRoom(input: CreateRoomInput): Promise<ActiveRoomSumm
       method: 'POST',
       signal: AbortSignal.timeout(ROOMS_FETCH_TIMEOUT_MS)
     })
-    if (!response.ok) return null
+    if (!response.ok) {
+      console.warn('[gaspacho:rooms] Failed to create room', { status: response.status })
+      return null
+    }
     const body: unknown = await response.json().catch(() => null)
     const parsed = createRoomResponseSchema.safeParse(body)
-    if (!parsed.success) return null
+    if (!parsed.success) {
+      console.warn('[gaspacho:rooms] Unexpected create room payload')
+      return null
+    }
     return 'room' in parsed.data ? parsed.data.room : parsed.data
-  } catch {
+  } catch (error) {
+    console.warn('[gaspacho:rooms] Error creating room', error)
     return null
   }
 }

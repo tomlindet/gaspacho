@@ -1,5 +1,6 @@
 // Entry point for the arcade sandbox client (/, opening & closing wooden-letter splashes).
 import {
+  type ActiveRoomSummary,
   type Asset,
   FR,
   partitionAssetCatalog,
@@ -116,6 +117,8 @@ function bootArcade(
   let activeHero: HeroOption | null = null
   let activeSplash: SplashScene | null = null
   let pendingLaunchPayload: ArcadeLaunchPayload | null = null
+  let pendingHostedRoom: { promise: Promise<ActiveRoomSummary | null>; sessionId: string } | null =
+    null
   let isPlaying = false
   let finaleTriggered = false
   let farewellShown = false
@@ -607,15 +610,23 @@ function bootArcade(
     if (!payload.session || !payload.player || payload.isFreePlay || payload.isPublicGuest) return
     const session = payload.session
     const player = payload.player
-    void createRoom({
-      avatarUrl: player.avatarUrl,
-      endsAt: session.endsAt,
-      mode,
-      playerId: player.id,
-      playerName: player.name,
-      sessionId: session.sessionId,
-      worldSeed
-    }).then((room) => {
+    const precreated =
+      pendingHostedRoom?.sessionId === session.sessionId ? pendingHostedRoom.promise : null
+    pendingHostedRoom = null
+
+    const roomPromise =
+      precreated ??
+      createRoom({
+        avatarUrl: player.avatarUrl,
+        endsAt: session.endsAt,
+        mode,
+        playerId: player.id,
+        playerName: player.name,
+        sessionId: session.sessionId,
+        worldSeed
+      })
+
+    void roomPromise.then((room) => {
       if (!room || seq !== netConnectSeq) return
       if (duel) {
         duel.roomCode = room.code
@@ -761,6 +772,7 @@ function bootArcade(
     activeSessionMeta = null
     activeSplash = null
     pendingLaunchPayload = null
+    pendingHostedRoom = null
     finaleTriggered = false
     farewellShown = false
     overtime = createOvertimeState()
@@ -792,6 +804,30 @@ function bootArcade(
       }
     },
     onLaunchGame: (payload) => {
+      // Pre-register the multiplayer room immediately so a second player can see and join it
+      // even while the 3.5 s opening tomato splash is still playing.
+      if (
+        payload.session &&
+        payload.player &&
+        !payload.isFreePlay &&
+        !payload.isPublicGuest &&
+        !payload.joinRoom
+      ) {
+        pendingHostedRoom = {
+          promise: createRoom({
+            avatarUrl: payload.player.avatarUrl,
+            endsAt: payload.session.endsAt,
+            mode: payload.mode,
+            playerId: payload.player.id,
+            playerName: payload.player.name,
+            sessionId: payload.session.sessionId,
+            worldSeed: payload.session.worldSeed
+          }),
+          sessionId: payload.session.sessionId
+        }
+      } else {
+        pendingHostedRoom = null
+      }
       // Play the GASPARD -> GASPACHO splash curtain starring the tomato bonker!
       pendingLaunchPayload = payload
       arcadeUi.hide()

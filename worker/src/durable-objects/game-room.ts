@@ -36,6 +36,7 @@ export const DUEL_PICKUPS_ACTIVE_MAX = 6
 export const DUEL_PICKUPS_LIST_MAX = 24
 
 const LOBBY_ROOMS_MAX = 200
+const LOBBY_ROOMS_STORAGE_KEY = 'rooms'
 const ARENA_PADDING_PX = 100
 const ROOM_META_STORAGE_KEY = 'meta'
 const DUEL_STORAGE_KEY = 'duel'
@@ -569,17 +570,26 @@ function parseClientMessage(raw: ArrayBuffer | string): {
 }
 
 /**
- * In-memory lobby directory tracking active joinable rooms across the Worker.
+ * Persistent lobby directory tracking active joinable rooms across the Worker.
  */
 export class RoomLobbyDO {
+  private readonly ctx: DurableObjectState | undefined
   private readonly rooms = new Map<string, ActiveRoomSummary>()
+  private hydrated = false
+
+  constructor(ctx?: DurableObjectState) {
+    this.ctx = ctx
+  }
 
   async fetch(request: Request): Promise<Response> {
+    await this.ensureHydrated()
     const url = new URL(request.url)
     const nowMs = Date.now()
 
     if (request.method === 'GET' && url.pathname === '/active') {
-      this.pruneExpired(nowMs)
+      if (this.pruneExpired(nowMs)) {
+        await this.persistRooms()
+      }
       const rooms = filterJoinableRooms(this.rooms.values(), nowMs)
       return Response.json({ rooms })
     }
@@ -598,6 +608,7 @@ export class RoomLobbyDO {
         }
       }
       this.rooms.set(parsed.data.code, parsed.data)
+      await this.persistRooms()
       return Response.json({ ok: true })
     }
 
@@ -607,19 +618,51 @@ export class RoomLobbyDO {
       if (!parsed.success) {
         return Response.json({ error: 'Invalid room code' }, { status: 400 })
       }
-      this.rooms.delete(parsed.data.code)
+      if (this.rooms.delete(parsed.data.code)) {
+        await this.persistRooms()
+      }
       return Response.json({ ok: true })
     }
 
     return Response.json({ error: 'Not found' }, { status: 404 })
   }
 
-  private pruneExpired(nowMs: number): void {
+  private async ensureHydrated(): Promise<void> {
+    if (this.hydrated) {
+      return
+    }
+    this.hydrated = true
+    if (!this.ctx?.storage) {
+      return
+    }
+    const stored = await this.ctx.storage.get(LOBBY_ROOMS_STORAGE_KEY)
+    if (!Array.isArray(stored)) {
+      return
+    }
+    for (const entry of stored) {
+      const parsed = activeRoomSummarySchema.safeParse(entry)
+      if (parsed.success) {
+        this.rooms.set(parsed.data.code, parsed.data)
+      }
+    }
+  }
+
+  private async persistRooms(): Promise<void> {
+    if (!this.ctx?.storage) {
+      return
+    }
+    await this.ctx.storage.put(LOBBY_ROOMS_STORAGE_KEY, Array.from(this.rooms.values()))
+  }
+
+  private pruneExpired(nowMs: number): boolean {
+    let changed = false
     for (const [code, room] of this.rooms) {
       if (room.endsAt <= nowMs || room.playerCount <= 0) {
         this.rooms.delete(code)
+        changed = true
       }
     }
+    return changed
   }
 }
 

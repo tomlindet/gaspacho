@@ -352,6 +352,53 @@ describe('showPlayerBadges DB column and API wiring', () => {
 })
 
 describe('Rooms API and RoomLobbyDO', () => {
+  it('persists active rooms across RoomLobbyDO hibernation/eviction via Durable Object storage', async () => {
+    const store = new Map<string, unknown>()
+    const ctx = {
+      storage: {
+        get: (key: string) => Promise.resolve(store.get(key)),
+        put: (key: string, value: unknown) => {
+          store.set(key, structuredClone(value))
+          return Promise.resolve()
+        }
+      }
+    } as unknown as DurableObjectState
+
+    const room = makeRoomSummary({ code: 'WXYZ', hostPlayerId: 'slot-1', hostPlayerName: 'Léo' })
+    const lobbyBeforeEviction = new RoomLobbyDO(ctx)
+    const upsertRes = await lobbyBeforeEviction.fetch(
+      new Request('http://lobby/upsert', {
+        method: 'POST',
+        headers: { 'content-type': 'application/json' },
+        body: JSON.stringify(room)
+      })
+    )
+    expect(upsertRes.status).toBe(200)
+
+    // Simulate Cloudflare evicting the DO and waking a fresh instance with the same storage.
+    const lobbyAfterEviction = new RoomLobbyDO(ctx)
+    const activeRes = await lobbyAfterEviction.fetch(new Request('http://lobby/active'))
+    expect(activeRes.status).toBe(200)
+    const activeBody = await activeRes.json<{ rooms: ActiveRoomSummary[] }>()
+    expect(activeBody.rooms).toHaveLength(1)
+    expect(activeBody.rooms[0]?.code).toBe('WXYZ')
+
+    // Removing the room persists the removal too.
+    const removeRes = await lobbyAfterEviction.fetch(
+      new Request('http://lobby/remove', {
+        method: 'POST',
+        headers: { 'content-type': 'application/json' },
+        body: JSON.stringify({ code: 'WXYZ' })
+      })
+    )
+    expect(removeRes.status).toBe(200)
+
+    const lobbyAfterRemove = new RoomLobbyDO(ctx)
+    const afterRemoveRes = await lobbyAfterRemove.fetch(new Request('http://lobby/active'))
+    const afterRemoveBody = await afterRemoveRes.json<{ rooms: ActiveRoomSummary[] }>()
+    expect(afterRemoveBody.rooms).toEqual([])
+  })
+
   it('generates valid 4-character uppercase alphanumeric room codes', () => {
     for (let i = 0; i < 30; i++) {
       const code = generateRoomCode()
