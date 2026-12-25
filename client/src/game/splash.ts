@@ -11,6 +11,7 @@ import {
   triggerChaos,
   updateChaos
 } from './chaos.ts'
+import { drawRoughCached, roughOpts } from './rough-style.ts'
 import { getHeroSprite, getReadyAssetImage, type HeroOption, type SpriteCache } from './sprites.ts'
 
 export type SplashMode = 'closing' | 'opening-boot' | 'opening-launch'
@@ -626,17 +627,52 @@ export function drawSplashScene(
 
   const letterSize = computeLetterSize(viewW)
 
-  // Draw hanging bunting strings in closing mode
+  // Draw hanging Rough.js bunting strings & cute pennant flags in closing mode
   if (scene.mode === 'closing') {
+    const flagColors = ['#df3b2c', '#f5c423', '#29a3d6', '#4fa444', '#ec88b2'] as const
     ctx.save()
-    ctx.strokeStyle = 'rgba(255, 244, 214, 0.55)'
-    ctx.lineWidth = 2.5
-    for (const slot of scene.letters) {
-      if (!slot.entered) continue
-      ctx.beginPath()
-      ctx.moveTo(slot.targetX, 0)
-      ctx.lineTo(slot.x, slot.y - letterSize * 0.42)
-      ctx.stroke()
+    for (let i = 0; i < scene.letters.length; i++) {
+      const slot = scene.letters[i]
+      if (!slot?.entered) continue
+      const endX = slot.x
+      const endY = slot.y - letterSize * 0.42
+      const dx = endX - slot.targetX
+      const dy = endY
+      const len = Math.max(12, Math.hypot(dx, dy))
+      const angle = Math.atan2(dy, dx)
+      ctx.save()
+      ctx.translate(slot.targetX, 0)
+      ctx.rotate(angle)
+      ctx.scale(len / 100, 1)
+      drawRoughCached(ctx, 'splash:bunting-string', (gen) =>
+        gen.line(
+          0,
+          0,
+          100,
+          0,
+          roughOpts(undefined, {
+            roughness: 1.1,
+            stroke: 'rgba(255, 244, 214, 0.72)',
+            strokeWidth: 2.6
+          })
+        )
+      )
+      ctx.restore()
+
+      const flagColor = flagColors[i % flagColors.length] ?? '#f5c423'
+      ctx.save()
+      ctx.translate(slot.targetX, 4)
+      drawRoughCached(ctx, `splash:bunting-flag:${flagColor}`, (gen) =>
+        gen.polygon(
+          [
+            [-14, 0],
+            [14, 0],
+            [0, 22]
+          ],
+          roughOpts(flagColor, { hachureGap: 3.5, roughness: 1.15, strokeWidth: 2 })
+        )
+      )
+      ctx.restore()
     }
     ctx.restore()
   }
@@ -733,34 +769,56 @@ function drawClosingBackdrop(ctx: CanvasRenderingContext2D, scene: SplashScene):
   ctx.fillStyle = grad
   ctx.fillRect(0, 0, viewW, viewH)
 
-  // Twinkling stars
+  // Twinkling Rough.js stars
   for (const star of scene.stars) {
     const alpha = 0.35 + 0.65 * Math.abs(Math.sin(scene.elapsedSec * star.speed + star.phase))
-    ctx.fillStyle = `rgba(255, 246, 200, ${alpha.toFixed(2)})`
-    ctx.beginPath()
-    ctx.arc(star.xFrac * viewW, star.yFrac * viewH, star.size, 0, Math.PI * 2)
-    ctx.fill()
+    const scale = (star.size * 1.6) / 10
+    ctx.save()
+    ctx.translate(star.xFrac * viewW, star.yFrac * viewH)
+    ctx.scale(scale, scale)
+    ctx.globalAlpha = alpha
+    drawRoughCached(ctx, 'splash:star', (gen) =>
+      gen.polygon(
+        [
+          [0, -10],
+          [3, -3],
+          [10, 0],
+          [3, 3],
+          [0, 10],
+          [-3, 3],
+          [-10, 0],
+          [-3, -3]
+        ],
+        roughOpts('#fff6c8', { fillStyle: 'solid', roughness: 1.05, stroke: 'none' })
+      )
+    )
+    ctx.restore()
   }
 
-  // Sleepy smiling crescent moon in top-right corner
+  // Sleepy smiling Rough.js crescent moon in top-right corner
   const moonX = viewW - Math.min(110, viewW * 0.14)
   const moonY = Math.min(96, viewH * 0.16)
   ctx.save()
   ctx.translate(moonX, moonY)
   ctx.rotate(Math.sin(scene.elapsedSec * 0.9) * 0.08)
-  ctx.fillStyle = '#ffe58f'
-  ctx.strokeStyle = '#221f1a'
-  ctx.lineWidth = 3
-  ctx.beginPath()
-  ctx.arc(0, 0, 34, 0.35, Math.PI * 1.65)
-  ctx.arc(14, -6, 26, Math.PI * 1.5, 0.5, true)
-  ctx.closePath()
-  ctx.fill()
-  ctx.stroke()
-  // Cute closed sleepy eye
-  ctx.beginPath()
-  ctx.arc(-12, 2, 4.5, 0.15 * Math.PI, 0.85 * Math.PI)
-  ctx.stroke()
+  drawRoughCached(ctx, 'splash:moon-body', (gen) =>
+    gen.path(
+      'M32 12 A34 34 0 1 1 16 -30 A26 26 0 1 0 32 12 Z',
+      roughOpts('#ffe58f', { hachureGap: 3.8, roughness: 1.25, strokeWidth: 3 })
+    )
+  )
+  drawRoughCached(ctx, 'splash:moon-eye', (gen) =>
+    gen.arc(
+      -12,
+      2,
+      9,
+      9,
+      0.15 * Math.PI,
+      0.85 * Math.PI,
+      false,
+      roughOpts(undefined, { roughness: 0.9, strokeWidth: 2.6 })
+    )
+  )
   ctx.restore()
 }
 
@@ -775,15 +833,25 @@ function drawBonker(
   ctx.translate(scene.bonker.x, scene.bonker.y)
   ctx.rotate(scene.bonker.rotation)
 
-  // Speed lines trailing behind
-  ctx.strokeStyle = 'rgba(230, 57, 70, 0.55)'
-  ctx.lineWidth = 4
-  ctx.lineCap = 'round'
+  // Rough.js speed lines trailing behind
   for (let i = -1; i <= 1; i++) {
-    ctx.beginPath()
-    ctx.moveTo(size * 0.45, i * 18)
-    ctx.lineTo(size * 0.95, i * 18)
-    ctx.stroke()
+    ctx.save()
+    ctx.translate(size * 0.45, i * 18)
+    ctx.scale((size * 0.5) / 60, 1)
+    drawRoughCached(ctx, 'splash:speed-line', (gen) =>
+      gen.line(
+        0,
+        0,
+        60,
+        0,
+        roughOpts(undefined, {
+          roughness: 1.2,
+          stroke: 'rgba(230, 57, 70, 0.65)',
+          strokeWidth: 4
+        })
+      )
+    )
+    ctx.restore()
   }
 
   if (scene.mode === 'opening-launch' && scene.hero) {
@@ -809,51 +877,65 @@ function drawBonker(
 }
 
 function drawCartoonTomato(ctx: CanvasRenderingContext2D, r: number): void {
+  const scale = r / 50
+  ctx.save()
+  ctx.scale(scale, scale)
+
   // White sticker rim
-  ctx.fillStyle = '#faf5e8'
-  ctx.beginPath()
-  ctx.arc(0, 0, r + 5, 0, Math.PI * 2)
-  ctx.fill()
+  drawRoughCached(ctx, 'splash:tomato-rim', (gen) =>
+    gen.circle(0, 0, 110, roughOpts('#faf5e8', { fillStyle: 'solid', stroke: 'none' }))
+  )
 
   // Plump red tomato body
-  ctx.fillStyle = '#e53935'
-  ctx.strokeStyle = '#221f1a'
-  ctx.lineWidth = 4
-  ctx.beginPath()
-  ctx.ellipse(0, 4, r, r * 0.88, 0, 0, Math.PI * 2)
-  ctx.fill()
-  ctx.stroke()
+  drawRoughCached(ctx, 'splash:tomato-body', (gen) =>
+    gen.ellipse(0, 4, 100, 88, roughOpts('#e53935', { hachureGap: 4, strokeWidth: 4 }))
+  )
 
   // Green leaf crown
-  ctx.fillStyle = '#38a169'
-  ctx.beginPath()
-  ctx.moveTo(0, -r * 0.95)
-  ctx.lineTo(-14, -r * 0.58)
-  ctx.lineTo(-5, -r * 0.65)
-  ctx.lineTo(0, -r * 0.42)
-  ctx.lineTo(5, -r * 0.65)
-  ctx.lineTo(14, -r * 0.58)
-  ctx.closePath()
-  ctx.fill()
-  ctx.stroke()
+  drawRoughCached(ctx, 'splash:tomato-leaf', (gen) =>
+    gen.polygon(
+      [
+        [0, -47.5],
+        [-14, -29],
+        [-5, -32.5],
+        [0, -21],
+        [5, -32.5],
+        [14, -29]
+      ],
+      roughOpts('#38a169', { hachureGap: 3.5, strokeWidth: 3.4 })
+    )
+  )
 
   // Cheeky googly eyes & grin
-  ctx.fillStyle = '#ffffff'
-  ctx.beginPath()
-  ctx.arc(-r * 0.28, -2, r * 0.17, 0, Math.PI * 2)
-  ctx.arc(r * 0.22, -2, r * 0.17, 0, Math.PI * 2)
-  ctx.fill()
-  ctx.stroke()
+  drawRoughCached(ctx, 'splash:tomato-eyes', (gen) =>
+    gen.circle(-14, -2, 17, roughOpts('#ffffff', { fillStyle: 'solid', strokeWidth: 3 }))
+  )
+  ctx.save()
+  ctx.translate(25, 0)
+  drawRoughCached(ctx, 'splash:tomato-eyes', (gen) =>
+    gen.circle(-14, -2, 17, roughOpts('#ffffff', { fillStyle: 'solid', strokeWidth: 3 }))
+  )
+  ctx.restore()
 
   ctx.fillStyle = '#221f1a'
   ctx.beginPath()
-  ctx.arc(-r * 0.32, -2, r * 0.08, 0, Math.PI * 2)
-  ctx.arc(r * 0.18, -2, r * 0.08, 0, Math.PI * 2)
+  ctx.arc(-16, -2, 4, 0, Math.PI * 2)
+  ctx.arc(9, -2, 4, 0, Math.PI * 2)
   ctx.fill()
 
-  ctx.beginPath()
-  ctx.arc(-r * 0.03, r * 0.18, r * 0.24, 0.15 * Math.PI, 0.85 * Math.PI)
-  ctx.stroke()
+  drawRoughCached(ctx, 'splash:tomato-grin', (gen) =>
+    gen.arc(
+      -1.5,
+      9,
+      24,
+      24,
+      0.15 * Math.PI,
+      0.85 * Math.PI,
+      false,
+      roughOpts(undefined, { roughness: 1, strokeWidth: 3.4 })
+    )
+  )
+  ctx.restore()
 }
 
 function resolveLetterSprite(
@@ -892,17 +974,15 @@ function createWoodenLetterFallback(char: string, isGagAccent: boolean): HTMLCan
     : (WOOD_CRAYON_COLORS[code % WOOD_CRAYON_COLORS.length] ?? '#e63946')
 
   // Paper sticker outer silhouette
-  ctx.fillStyle = '#faf5e8'
-  roundRect(ctx, 10, 12, 120, 136, 26)
-  ctx.fill()
+  drawRoughCached(ctx, 'splash:letter-rim', (gen) =>
+    gen.rectangle(10, 12, 120, 136, roughOpts('#faf5e8', { fillStyle: 'solid', stroke: 'none' }))
+  )
 
   // Warm wooden block tile
-  ctx.fillStyle = isGagAccent ? '#ffe0d6' : '#f2d3a2'
-  ctx.strokeStyle = '#221f1a'
-  ctx.lineWidth = 4.5
-  roundRect(ctx, 18, 20, 104, 120, 20)
-  ctx.fill()
-  ctx.stroke()
+  const tileFill = isGagAccent ? '#ffe0d6' : '#f2d3a2'
+  drawRoughCached(ctx, `splash:letter-tile:${tileFill}`, (gen) =>
+    gen.rectangle(18, 20, 104, 120, roughOpts(tileFill, { hachureGap: 4.5, strokeWidth: 4 }))
+  )
 
   // Subtle wood grain lines
   ctx.strokeStyle = 'rgba(138, 92, 42, 0.22)'
@@ -926,27 +1006,6 @@ function createWoodenLetterFallback(char: string, isGagAccent: boolean): HTMLCan
   ctx.fillText(char, 70, 84)
 
   return canvas
-}
-
-function roundRect(
-  ctx: CanvasRenderingContext2D,
-  x: number,
-  y: number,
-  w: number,
-  h: number,
-  r: number
-): void {
-  ctx.beginPath()
-  ctx.moveTo(x + r, y)
-  ctx.lineTo(x + w - r, y)
-  ctx.quadraticCurveTo(x + w, y, x + w, y + r)
-  ctx.lineTo(x + w, y + h - r)
-  ctx.quadraticCurveTo(x + w, y + h, x + w - r, y + h)
-  ctx.lineTo(x + r, y + h)
-  ctx.quadraticCurveTo(x, y + h, x, y + h - r)
-  ctx.lineTo(x, y + r)
-  ctx.quadraticCurveTo(x, y, x + r, y)
-  ctx.closePath()
 }
 
 function computeLetterSize(viewW: number): number {

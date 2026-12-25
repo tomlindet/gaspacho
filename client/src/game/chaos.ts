@@ -169,11 +169,19 @@ export function drawFallbackChaosSticker(
   )
 
   RAINBOW_COLORS.forEach((color, idx) => {
-    ctx.beginPath()
-    ctx.arc(0, 4.5, 28 - idx * 4, Math.PI, 0)
-    ctx.strokeStyle = color
-    ctx.lineWidth = 5
-    ctx.stroke()
+    const d = (28 - idx * 4) * 2
+    drawRoughCached(ctx, `chaos:rainbow-arc:${color}`, (gen) =>
+      gen.arc(
+        0,
+        4.5,
+        d,
+        d,
+        Math.PI,
+        0,
+        false,
+        roughOpts(undefined, { roughness: 1.05, stroke: color, strokeWidth: 4.6 })
+      )
+    )
   })
   ctx.restore()
 

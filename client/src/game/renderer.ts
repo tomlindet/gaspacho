@@ -8,6 +8,11 @@ import {
   runChaosGuarded,
   triggerChaos
 } from './chaos.ts'
+import {
+  drawRemotePlayer,
+  drawRemotePlayerWayfinders,
+  type RemotePlayerEntry
+} from './remote-players.ts'
 import { drawRoughCached, roughOpts } from './rough-style.ts'
 import {
   type AnimalEntity,
@@ -88,7 +93,9 @@ export type GameRenderer = {
     sim: GameSimulation,
     sunsetAlpha: number,
     showHud: boolean,
-    touchState?: TouchOverlayState
+    touchState?: TouchOverlayState,
+    remotePlayers?: readonly RemotePlayerEntry[],
+    showPlayerBadges?: boolean
   ) => void
   getSafeAreaInsets: () => SafeAreaInsets
 }
@@ -165,7 +172,9 @@ export function createGameRenderer(canvas: HTMLCanvasElement, sprites: SpriteCac
     sim: GameSimulation,
     sunsetAlpha: number,
     showHud: boolean,
-    touchState?: TouchOverlayState
+    touchState?: TouchOverlayState,
+    remotePlayers: readonly RemotePlayerEntry[] = [],
+    showPlayerBadges = false
   ): void {
     if (!ctx) return
 
@@ -411,6 +420,19 @@ export function createGameRenderer(canvas: HTMLCanvasElement, sprites: SpriteCac
       })
     }
 
+    for (const remote of remotePlayers) {
+      if (remote.location !== sim.story.location) continue
+      drawables.push({
+        draw: () => {
+          drawRemotePlayer(ctx, sprites, remote, sim.elapsedSec)
+        },
+        reason: `draw-remote-player:${remote.clientId}`,
+        sortY: remote.displayY,
+        x: remote.displayX,
+        y: remote.displayY
+      })
+    }
+
     if (sim.player.heroAssetId !== null) {
       drawables.push({
         draw: () => {
@@ -488,7 +510,9 @@ export function createGameRenderer(canvas: HTMLCanvasElement, sprites: SpriteCac
         worldZoom,
         safeAreaInsets,
         isTouchActive,
-        cameraScreenOffsetY
+        cameraScreenOffsetY,
+        remotePlayers,
+        showPlayerBadges
       )
       if (sim.story.location === 'cave' && !isTouchActive) {
         drawCaveArrowKeysHint(ctx, sim, viewW, viewH)
@@ -721,29 +745,42 @@ function drawEnemy(
   const tilt = Math.sin(enemy.wobblePhase) * 0.09
   drawShadow(ctx, enemy.x, enemy.y, w * 0.35 * (1 - hop / 120))
 
-  // Glowing golden spawn-invincibility shield shimmer aura!
+  // Glowing golden Rough.js spawn-invincibility shield shimmer aura!
   if (enemy.spawnInvulnSec > 0) {
     const shieldPulse = 1 + Math.sin(enemy.wobblePhase * 3.2) * 0.08
     const shieldR = Math.max(w, h) * 0.62 * shieldPulse
+    const shieldScale = shieldR / 100
     ctx.save()
     ctx.translate(enemy.x, enemy.y - h * 0.5 - hop)
-    ctx.fillStyle = 'rgba(245, 196, 35, 0.22)'
-    ctx.beginPath()
-    ctx.arc(0, 0, shieldR, 0, Math.PI * 2)
-    ctx.fill()
-    ctx.strokeStyle = '#f5c423'
-    ctx.lineWidth = 5
-    ctx.setLineDash([16, 10])
     ctx.rotate(enemy.spawnInvulnSec * 2.6)
-    ctx.beginPath()
-    ctx.arc(0, 0, shieldR, 0, Math.PI * 2)
-    ctx.stroke()
-    ctx.setLineDash([])
-    ctx.strokeStyle = 'rgba(255, 253, 247, 0.85)'
-    ctx.lineWidth = 2.5
-    ctx.beginPath()
-    ctx.arc(0, 0, shieldR * 0.88, 0, Math.PI * 2)
-    ctx.stroke()
+    ctx.scale(shieldScale, shieldScale)
+    drawRoughCached(ctx, 'fx:spawn-shield-outer', (gen) =>
+      gen.circle(
+        0,
+        0,
+        200,
+        roughOpts('rgba(245, 196, 35, 0.22)', {
+          fillStyle: 'solid',
+          roughness: 1.25,
+          stroke: '#f5c423',
+          strokeLineDash: [18, 12],
+          strokeWidth: 5
+        })
+      )
+    )
+    ctx.scale(0.88, 0.88)
+    drawRoughCached(ctx, 'fx:spawn-shield-inner', (gen) =>
+      gen.circle(
+        0,
+        0,
+        200,
+        roughOpts(undefined, {
+          roughness: 1.05,
+          stroke: 'rgba(255, 253, 247, 0.85)',
+          strokeWidth: 2.8
+        })
+      )
+    )
     ctx.restore()
   }
 
@@ -800,13 +837,22 @@ function drawEnemy(
     // Frosty rim + tiny snowflake aura for the chilled Giga-Boss.
     ctx.save()
     ctx.translate(enemy.x, enemy.y - h * 0.5 - hop)
-    ctx.strokeStyle = 'rgba(78, 197, 241, 0.8)'
-    ctx.lineWidth = 4
-    ctx.setLineDash([12, 8])
-    ctx.beginPath()
-    ctx.ellipse(0, 0, w * 0.58, h * 0.56, 0, 0, Math.PI * 2)
-    ctx.stroke()
-    ctx.setLineDash([])
+    ctx.save()
+    ctx.scale((w * 0.58) / 100, (h * 0.56) / 100)
+    drawRoughCached(ctx, 'fx:chilled-rim', (gen) =>
+      gen.circle(
+        0,
+        0,
+        200,
+        roughOpts(undefined, {
+          roughness: 1.2,
+          stroke: 'rgba(78, 197, 241, 0.85)',
+          strokeLineDash: [16, 10],
+          strokeWidth: 4.5
+        })
+      )
+    )
+    ctx.restore()
     for (let i = 0; i < 3; i++) {
       const a = enemy.wobblePhase * 0.9 + (i * Math.PI * 2) / 3
       drawIcon(ctx, 'snow', Math.cos(a) * w * 0.56, Math.sin(a) * h * 0.42, 16, '#4ec5f1')
@@ -965,31 +1011,43 @@ function drawKeyPromptBubble(
   ctx.scale(pulse, pulse)
 
   // Soft white paper halo behind the keycap so it pops over any background or drawing.
-  ctx.fillStyle = 'rgba(255, 253, 247, 0.92)'
-  ctx.beginPath()
-  ctx.roundRect(-size / 2 - 5, -size - 5, size + 10, size + 15, 16)
-  ctx.fill()
+  drawRoughCached(ctx, 'hud:key-prompt-halo', (gen) =>
+    gen.rectangle(
+      -size / 2 - 5,
+      -size - 5,
+      size + 10,
+      size + 15,
+      roughOpts('rgba(255, 253, 247, 0.92)', { fillStyle: 'solid', stroke: 'none' })
+    )
+  )
 
   // Pointer triangle toward the interactive object.
-  ctx.fillStyle = INK_HEX
-  ctx.beginPath()
-  ctx.moveTo(0, 12)
-  ctx.lineTo(-9, 2)
-  ctx.lineTo(9, 2)
-  ctx.closePath()
-  ctx.fill()
+  drawRoughCached(ctx, 'hud:key-prompt-ptr', (gen) =>
+    gen.polygon(
+      [
+        [0, 12],
+        [-9, 2],
+        [9, 2]
+      ],
+      roughOpts(INK_HEX, { fillStyle: 'solid', strokeWidth: 1.8 })
+    )
+  )
 
   // Chunky 3D keycap base (bottom shadow lip).
-  ctx.fillStyle = INK_HEX
-  ctx.beginPath()
-  ctx.roundRect(-size / 2, -size + 5, size, size, 12)
-  ctx.fill()
+  drawRoughCached(ctx, 'hud:key-prompt-shadow', (gen) =>
+    gen.rectangle(-size / 2, -size + 5, size, size, roughOpts(INK_HEX, { fillStyle: 'solid' }))
+  )
 
   // Light cream-gold keycap backing so the dark 3D shadow lip never bleeds through the hachures.
-  ctx.fillStyle = '#fff4cc'
-  ctx.beginPath()
-  ctx.roundRect(-size / 2, -size, size, size, 10)
-  ctx.fill()
+  drawRoughCached(ctx, 'hud:key-prompt-base', (gen) =>
+    gen.rectangle(
+      -size / 2,
+      -size,
+      size,
+      size,
+      roughOpts('#fff4cc', { fillStyle: 'solid', stroke: 'none' })
+    )
+  )
 
   // Keycap face in bright golden yellow Rough.js hachures.
   drawRoughCached(ctx, 'hud:key-prompt-face', (gen) =>
@@ -1039,22 +1097,29 @@ function drawFallingDrop(
   ctx.translate(drop.x, py)
   ctx.rotate(Math.sin(drop.swayPhase) * 0.22)
 
-  // Cute paper parachute canopy!
-  ctx.strokeStyle = '#221f1a'
-  ctx.lineWidth = 2
-  ctx.beginPath()
-  ctx.moveTo(-18, -56)
-  ctx.lineTo(-4, -30)
-  ctx.moveTo(18, -56)
-  ctx.lineTo(4, -30)
-  ctx.stroke()
+  // Cute paper Rough.js parachute canopy!
+  drawRoughCached(ctx, 'fx:chute-lines', (gen) =>
+    gen.path(
+      'M -18 -56 L -4 -30 M 18 -56 L 4 -30',
+      roughOpts(undefined, { roughness: 1, strokeWidth: 2 })
+    )
+  )
 
-  ctx.fillStyle = drop.kind === 'food' ? '#ff85b3' : '#ffd43b'
-  ctx.beginPath()
-  ctx.arc(0, -56, 22, Math.PI, 0)
-  ctx.closePath()
-  ctx.fill()
-  ctx.stroke()
+  const chuteColor = drop.kind === 'food' ? '#ff85b3' : '#ffd43b'
+  drawRoughCached(ctx, `fx:chute-dome:${drop.kind}`, (gen) =>
+    gen.polygon(
+      [
+        [-23, -56],
+        [-20, -68],
+        [-10, -76],
+        [0, -79],
+        [10, -76],
+        [20, -68],
+        [23, -56]
+      ],
+      roughOpts(chuteColor, { hachureGap: 3.5, strokeWidth: 2.4 })
+    )
+  )
 
   const size = 54
   ctx.drawImage(sprite, -size / 2, -size * 0.78, size, size)
@@ -1097,73 +1162,79 @@ function drawPlayer(
   if (p.foodEffect === 'fire') {
     const flicker = 0.92 + Math.sin(sim.elapsedSec * 16) * 0.08
     ctx.save()
-    ctx.fillStyle = 'rgba(242, 100, 25, 0.24)'
-    ctx.beginPath()
-    ctx.ellipse(
-      p.x,
-      p.y - heroDims.h * 0.35,
-      heroDims.w * 0.62 * flicker,
-      heroDims.h * 0.56 * flicker,
-      0,
-      0,
-      Math.PI * 2
+    ctx.translate(p.x, p.y - heroDims.h * 0.35)
+    ctx.scale((heroDims.w * 0.62 * flicker) / 60, (heroDims.h * 0.56 * flicker) / 60)
+    drawRoughCached(ctx, 'aura:fire-glow', (gen) =>
+      gen.circle(
+        0,
+        0,
+        120,
+        roughOpts('rgba(242, 100, 25, 0.24)', {
+          fillWeight: 2.2,
+          hachureGap: 6,
+          stroke: 'none'
+        })
+      )
     )
-    ctx.fill()
-    ctx.strokeStyle = '#ff922b'
-    ctx.lineWidth = 4
-    ctx.beginPath()
-    ctx.ellipse(
-      p.x,
-      p.y,
-      heroDims.w * 0.48 * flicker,
-      heroDims.w * 0.2 * flicker,
-      0,
-      0,
-      Math.PI * 2
+    ctx.restore()
+    ctx.save()
+    ctx.translate(p.x, p.y)
+    ctx.scale((heroDims.w * 0.48 * flicker) / 50, (heroDims.w * 0.2 * flicker) / 50)
+    drawRoughCached(ctx, 'aura:fire-ring', (gen) =>
+      gen.circle(0, 0, 100, roughOpts(undefined, { stroke: '#ff922b', strokeWidth: 6 }))
     )
-    ctx.stroke()
     ctx.restore()
   } else if (p.foodEffect === 'freeze' && sim.story.location === 'world') {
     const pulse = 1 + Math.sin(sim.elapsedSec * 4.5) * 0.03
+    const ringRadius = FREEZE_AURA_RADIUS_PX * pulse
     ctx.save()
     ctx.translate(p.x, p.y - 12)
-    ctx.fillStyle = 'rgba(78, 197, 241, 0.1)'
-    ctx.beginPath()
-    ctx.arc(0, 0, FREEZE_AURA_RADIUS_PX * pulse, 0, Math.PI * 2)
-    ctx.fill()
-    ctx.strokeStyle = 'rgba(78, 197, 241, 0.65)'
-    ctx.lineWidth = 3.5
-    ctx.setLineDash([14, 10])
+    ctx.save()
     ctx.rotate(sim.elapsedSec * 0.4)
-    ctx.beginPath()
-    ctx.arc(0, 0, FREEZE_AURA_RADIUS_PX * pulse, 0, Math.PI * 2)
-    ctx.stroke()
-    ctx.setLineDash([])
+    ctx.scale(ringRadius / 100, ringRadius / 100)
+    drawRoughCached(ctx, 'aura:freeze-ring', (gen) =>
+      gen.circle(
+        0,
+        0,
+        200,
+        roughOpts('rgba(78, 197, 241, 0.1)', {
+          fillStyle: 'solid',
+          roughness: 1.05,
+          stroke: 'rgba(78, 197, 241, 0.7)',
+          strokeLineDash: [14, 10],
+          strokeWidth: 3.4
+        })
+      )
+    )
+    ctx.restore()
     for (let i = 0; i < 6; i++) {
       const a = (i * Math.PI * 2) / 6
-      drawIcon(
-        ctx,
-        'snow',
-        Math.cos(a) * FREEZE_AURA_RADIUS_PX * pulse,
-        Math.sin(a) * FREEZE_AURA_RADIUS_PX * pulse,
-        18,
-        '#4ec5f1'
-      )
+      drawIcon(ctx, 'snow', Math.cos(a) * ringRadius, Math.sin(a) * ringRadius, 18, '#4ec5f1')
     }
     ctx.restore()
   } else if (p.foodEffect === 'rainbow') {
     const color =
       RAINBOW_AURA_COLORS[Math.floor(sim.elapsedSec * 10) % RAINBOW_AURA_COLORS.length] ?? '#ffca3a'
     ctx.save()
-    ctx.strokeStyle = color
-    ctx.lineWidth = 5
-    ctx.beginPath()
-    ctx.ellipse(p.x, p.y, heroDims.w * 0.5, heroDims.w * 0.21, 0, 0, Math.PI * 2)
-    ctx.stroke()
-    ctx.fillStyle = 'rgba(255, 253, 247, 0.18)'
-    ctx.beginPath()
-    ctx.arc(p.x, p.y - heroDims.h * 0.48 - p.hopHeight, heroDims.w * 0.58, 0, Math.PI * 2)
-    ctx.fill()
+    ctx.save()
+    ctx.translate(p.x, p.y)
+    ctx.scale((heroDims.w * 0.5) / 50, (heroDims.w * 0.21) / 50)
+    drawRoughCached(ctx, `aura:rainbow-ring:${color}`, (gen) =>
+      gen.circle(0, 0, 100, roughOpts(undefined, { stroke: color, strokeWidth: 7 }))
+    )
+    ctx.restore()
+    ctx.save()
+    ctx.translate(p.x, p.y - heroDims.h * 0.48 - p.hopHeight)
+    ctx.scale((heroDims.w * 0.58) / 60, (heroDims.w * 0.58) / 60)
+    drawRoughCached(ctx, 'aura:rainbow-glow', (gen) =>
+      gen.circle(
+        0,
+        0,
+        120,
+        roughOpts('rgba(255, 253, 247, 0.2)', { fillStyle: 'solid', stroke: 'none' })
+      )
+    )
+    ctx.restore()
     for (let i = 0; i < 4; i++) {
       const a = sim.elapsedSec * 5.2 + (i * Math.PI * 2) / 4
       const sx = p.x + Math.cos(a) * heroDims.w * 0.58
@@ -1191,22 +1262,32 @@ function drawPlayer(
   const ghostBob = p.foodEffect === 'ghost' ? 8 + Math.sin(sim.elapsedSec * 4.5) * 6 : 0
   const heroAlpha = p.foodEffect === 'ghost' ? 0.55 : 1
 
-  // Fantasy wind-swirl chevrons behind moving Turbo hero!
+  // Fantasy wind-swirl Rough.js chevrons behind moving Turbo hero!
   if (p.foodEffect === 'turbo' && speed > 45) {
     const moveAngle = Math.atan2(p.vy, p.vx)
     ctx.save()
     ctx.translate(p.x, p.y - heroDims.h * 0.42 - p.hopHeight)
     ctx.rotate(moveAngle)
-    ctx.strokeStyle = 'rgba(245, 196, 35, 0.8)'
-    ctx.lineWidth = 3.5
-    ctx.lineCap = 'round'
     for (let i = 0; i < 3; i++) {
       const offset = -24 - i * 16 - ((sim.elapsedSec * 90) % 14)
-      ctx.beginPath()
-      ctx.moveTo(offset, -16 + i * 3)
-      ctx.lineTo(offset + 12, 0)
-      ctx.lineTo(offset, 16 - i * 3)
-      ctx.stroke()
+      ctx.save()
+      ctx.translate(offset, 0)
+      ctx.scale(1, Math.max(0.5, (16 - i * 3) / 16))
+      drawRoughCached(ctx, 'aura:turbo-chevron', (gen) =>
+        gen.linearPath(
+          [
+            [0, -16],
+            [12, 0],
+            [0, 16]
+          ],
+          roughOpts(undefined, {
+            roughness: 1.1,
+            stroke: 'rgba(245, 196, 35, 0.85)',
+            strokeWidth: 3.4
+          })
+        )
+      )
+      ctx.restore()
     }
     ctx.restore()
   }
@@ -1250,26 +1331,37 @@ function drawPlayer(
       const drawAngle = p.swingAngle + sweepOffset
       const dist = 34 * scale
 
-      // Cartoon swoosh arc!
+      // Cartoon sketchy Rough.js swoosh arc!
+      const swingR =
+        p.weapon.reachPx *
+        0.82 *
+        (p.foodEffect === 'giant' ? 1.2 : 1) *
+        (p.hasMagicianBoon ? 1.2 : 1)
+      const swingKey = p.hasMagicianBoon ? 'fx:swing-arc:boon' : 'fx:swing-arc:plain'
+      const swingColor = p.hasMagicianBoon
+        ? 'rgba(186, 148, 255, 0.88)'
+        : 'rgba(255, 253, 240, 0.88)'
       ctx.save()
       ctx.translate(p.x, p.y - 26 * scale - p.hopHeight)
-      ctx.strokeStyle = p.hasMagicianBoon
-        ? 'rgba(186, 148, 255, 0.88)'
-        : 'rgba(255, 253, 240, 0.85)'
-      ctx.lineWidth = 14 * (1 - progress * 0.5)
-      ctx.lineCap = 'round'
-      ctx.beginPath()
-      ctx.arc(
-        0,
-        0,
-        p.weapon.reachPx *
-          0.82 *
-          (p.foodEffect === 'giant' ? 1.2 : 1) *
-          (p.hasMagicianBoon ? 1.2 : 1),
-        p.swingAngle - 1.1,
-        drawAngle
+      ctx.rotate(drawAngle - 0.35)
+      ctx.scale(swingR / 100, swingR / 100)
+      ctx.globalAlpha = Math.max(0.25, 1 - progress * 0.55)
+      drawRoughCached(ctx, swingKey, (gen) =>
+        gen.arc(
+          0,
+          0,
+          200,
+          200,
+          -1.05,
+          0.35,
+          false,
+          roughOpts(undefined, {
+            roughness: 1.25,
+            stroke: swingColor,
+            strokeWidth: 11
+          })
+        )
       )
-      ctx.stroke()
       ctx.restore()
 
       ctx.save()
@@ -1308,13 +1400,9 @@ function drawPlayer(
   if (p.honkTimerSec > 0) {
     ctx.save()
     ctx.translate(p.x + p.facingX * 36, p.y - size - 16 - (0.45 - p.honkTimerSec) * 40)
-    ctx.fillStyle = '#fffdf7'
-    ctx.strokeStyle = '#221f1a'
-    ctx.lineWidth = 3
-    ctx.beginPath()
-    ctx.arc(0, 0, 14, 0, Math.PI * 2)
-    ctx.fill()
-    ctx.stroke()
+    drawRoughCached(ctx, 'fx:honk-bubble', (gen) =>
+      gen.circle(0, 0, 28, roughOpts('#fffdf7', { fillStyle: 'solid', strokeWidth: 2.8 }))
+    )
     drawIcon(ctx, 'note', 0, 0, 18, INK_HEX)
     ctx.restore()
   }
@@ -1404,13 +1492,30 @@ function drawScreenHud(
   worldZoom: number,
   insets: SafeAreaInsets,
   isTouchActive: boolean,
-  cameraScreenOffsetY: number
+  cameraScreenOffsetY: number,
+  remotePlayers: readonly RemotePlayerEntry[],
+  showPlayerBadges: boolean
 ): void {
   const p = sim.player
 
   // Off-screen story compass beacons so kids can always spot where the Fairy, Magician, and Cave are!
   if (sim.story.location === 'world') {
     drawStoryWayfinders(ctx, sim, viewW, viewH, worldZoom, insets, cameraScreenOffsetY)
+  }
+
+  if (showPlayerBadges && remotePlayers.length > 0) {
+    drawRemotePlayerWayfinders(
+      ctx,
+      remotePlayers,
+      sim.story.location,
+      sim.cameraX,
+      sim.cameraY,
+      viewW,
+      viewH,
+      worldZoom,
+      insets,
+      cameraScreenOffsetY
+    )
   }
 
   // Active food power badge + permanent Fairy / Magician / Crystal boon icons (top-left).
@@ -1989,20 +2094,24 @@ function drawCaveEntryArrow(
   ctx.translate(x, y)
   ctx.rotate(angleRad)
 
-  // Paper-cut white halo so the arrow pops cleanly on any floor color.
-  ctx.strokeStyle = 'rgba(255, 253, 247, 0.92)'
-  ctx.lineWidth = 8
-  ctx.lineJoin = 'round'
-  ctx.beginPath()
-  ctx.moveTo(18, 0)
-  ctx.lineTo(0, -13)
-  ctx.lineTo(0, -6)
-  ctx.lineTo(-16, -6)
-  ctx.lineTo(-16, 6)
-  ctx.lineTo(0, 6)
-  ctx.lineTo(0, 13)
-  ctx.closePath()
-  ctx.stroke()
+  // Paper-cut white Rough.js halo so the arrow pops cleanly on any floor color.
+  ctx.save()
+  ctx.scale(1.22, 1.22)
+  drawRoughCached(ctx, 'world:cave-arrow-halo', (gen) =>
+    gen.polygon(
+      [
+        [18, 0],
+        [0, -13],
+        [0, -6],
+        [-16, -6],
+        [-16, 6],
+        [0, 6],
+        [0, 13]
+      ],
+      roughOpts('rgba(255, 253, 247, 0.92)', { fillStyle: 'solid', stroke: 'none' })
+    )
+  )
+  ctx.restore()
 
   drawRoughCached(ctx, 'world:cave-arrow', (gen) =>
     gen.polygon(
@@ -2033,6 +2142,17 @@ function traceGeodeOutline(ctx: CanvasRenderingContext2D, scale: number): void {
   ctx.closePath()
 }
 
+function buildGeodeOutlinePoints(scale: number): [number, number][] {
+  const steps = 64
+  const pts: [number, number][] = []
+  for (let i = 0; i < steps; i++) {
+    const angle = (Math.PI * 2 * i) / steps
+    const pt = getGeodeWallPoint(angle, scale)
+    pts.push([pt.x, pt.y])
+  }
+  return pts
+}
+
 function drawCrystalCaveInterior(
   ctx: CanvasRenderingContext2D,
   sim: GameSimulation,
@@ -2058,13 +2178,19 @@ function drawCrystalCaveInterior(
 
   // Sketchy marker rock shell.
   ctx.fillStyle = '#c8b8d9'
-  ctx.strokeStyle = INK_HEX
-  ctx.lineWidth = 4.5
-  ctx.setLineDash([18, 6, 10, 5])
   traceGeodeOutline(ctx, 1.05)
   ctx.fill()
-  ctx.stroke()
-  ctx.setLineDash([])
+  drawRoughCached(ctx, 'cave:geode-shell', (gen) =>
+    gen.polygon(
+      buildGeodeOutlinePoints(1.05),
+      roughOpts(undefined, {
+        roughness: 1.4,
+        stroke: INK_HEX,
+        strokeLineDash: [18, 6, 10, 5],
+        strokeWidth: 4.2
+      })
+    )
+  )
   ctx.restore()
 
   // Hand-painted watercolor purple goo filling the potato geode (matching Gaspard's plum marker!).
@@ -2074,11 +2200,14 @@ function drawCrystalCaveInterior(
   gooGrad.addColorStop(0.58, '#a66ec7')
   gooGrad.addColorStop(1, '#7e3b8c')
   ctx.fillStyle = gooGrad
-  ctx.strokeStyle = INK_HEX
-  ctx.lineWidth = 4
   traceGeodeOutline(ctx, 1)
   ctx.fill()
-  ctx.stroke()
+  drawRoughCached(ctx, 'cave:geode-wall', (gen) =>
+    gen.polygon(
+      buildGeodeOutlinePoints(1),
+      roughOpts(undefined, { roughness: 1.35, stroke: INK_HEX, strokeWidth: 3.8 })
+    )
+  )
 
   // Soft felt-tip Rough.js marker goo bubbles!
   for (let i = 0; i < 28; i++) {
@@ -2119,13 +2248,20 @@ function drawCrystalCaveInterior(
     floorGrad.addColorStop(0.65, '#d6ece7')
     floorGrad.addColorStop(1, '#dce0f5')
     ctx.fillStyle = floorGrad
-    ctx.strokeStyle = '#1f8a7b'
-    ctx.lineWidth = 4.5
-    ctx.setLineDash([12, 6])
     traceGeodeOutline(ctx, ease)
     ctx.fill()
-    ctx.stroke()
-    ctx.setLineDash([])
+    ctx.scale(ease, ease)
+    drawRoughCached(ctx, 'cave:floor-rim', (gen) =>
+      gen.polygon(
+        buildGeodeOutlinePoints(1),
+        roughOpts(undefined, {
+          roughness: 1.3,
+          stroke: '#1f8a7b',
+          strokeLineDash: [12, 6],
+          strokeWidth: 4.2
+        })
+      )
+    )
     ctx.restore()
   }
 
@@ -2287,13 +2423,24 @@ function drawCrystalCaveInterior(
   // Exit threshold at bottom + 3 chunky golden arrows pointing DOWN (out of the cave)!
   ctx.save()
   const exitPulse = 0.75 + 0.25 * Math.sin(sim.elapsedSec * 4)
-  ctx.fillStyle = `rgba(245, 196, 35, ${(0.34 * exitPulse).toFixed(3)})`
-  ctx.strokeStyle = '#f5c423'
-  ctx.lineWidth = 4
-  ctx.beginPath()
-  ctx.ellipse(CAVE_EXIT_X, CAVE_EXIT_Y + 6, 56, 22, 0, 0, Math.PI * 2)
-  ctx.fill()
-  ctx.stroke()
+  ctx.save()
+  ctx.translate(CAVE_EXIT_X, CAVE_EXIT_Y + 6)
+  ctx.globalAlpha = exitPulse
+  drawRoughCached(ctx, 'cave:exit-oval', (gen) =>
+    gen.ellipse(
+      0,
+      0,
+      112,
+      44,
+      roughOpts('rgba(245, 196, 35, 0.34)', {
+        fillStyle: 'solid',
+        roughness: 1.15,
+        stroke: '#f5c423',
+        strokeWidth: 3.8
+      })
+    )
+  )
+  ctx.restore()
 
   ctx.fillStyle = INK_HEX
   ctx.font = `16px ${HAND_FONT}`
@@ -2455,15 +2602,26 @@ function drawBossArenaFrame(
   ctx.roundRect(left, top, w, h, 28)
   ctx.stroke()
 
-  // Crisp hand-drawn dashed golden arena border
-  ctx.strokeStyle = `rgba(245, 196, 35, ${(0.88 * pulse).toFixed(3)})`
-  ctx.lineWidth = 4
-  ctx.setLineDash([20, 12])
-  ctx.lineDashOffset = -elapsedSec * 24
-  ctx.beginPath()
-  ctx.roundRect(left, top, w, h, 28)
-  ctx.stroke()
-  ctx.setLineDash([])
+  // Crisp hand-drawn Rough.js dashed golden arena border (bucketed to 40px steps to keep cache tiny).
+  const rw = Math.max(80, Math.round(w / 40) * 40)
+  const rh = Math.max(80, Math.round(h / 40) * 40)
+  ctx.translate(left, top)
+  ctx.scale(w / rw, h / rh)
+  ctx.globalAlpha = 0.88 * pulse
+  drawRoughCached(ctx, `hud:boss-arena:${String(rw)}:${String(rh)}`, (gen) =>
+    gen.rectangle(
+      0,
+      0,
+      rw,
+      rh,
+      roughOpts(undefined, {
+        roughness: 1.25,
+        stroke: '#f5c423',
+        strokeLineDash: [22, 12],
+        strokeWidth: 4.2
+      })
+    )
+  )
   ctx.restore()
 }
 
@@ -2537,11 +2695,26 @@ function drawBossSplashOverlay(
   ctx.scale(popScale, popScale)
   ctx.rotate(Math.sin(sim.elapsedSec * 9) * 0.05)
 
-  // Golden paper glow behind boss
-  ctx.fillStyle = 'rgba(255, 244, 194, 0.35)'
-  ctx.beginPath()
-  ctx.arc(0, -dims.h * 0.48, Math.max(dims.w, dims.h) * 0.58, 0, Math.PI * 2)
-  ctx.fill()
+  // Golden Rough.js paper glow behind boss
+  const glowR = Math.max(dims.w, dims.h) * 0.58
+  ctx.save()
+  ctx.translate(0, -dims.h * 0.48)
+  ctx.scale(glowR / 100, glowR / 100)
+  drawRoughCached(ctx, 'overlay:boss-glow', (gen) =>
+    gen.circle(
+      0,
+      0,
+      200,
+      roughOpts('rgba(255, 244, 194, 0.35)', {
+        fillWeight: 3,
+        hachureGap: 8,
+        roughness: 1.3,
+        stroke: 'rgba(245, 196, 35, 0.65)',
+        strokeWidth: 3
+      })
+    )
+  )
+  ctx.restore()
 
   ctx.drawImage(sprite, -dims.w / 2, -dims.h, dims.w, dims.h)
   drawGoldenCrown(ctx, 0, -dims.h - 14, Math.max(38, dims.w * 0.26))
@@ -2672,18 +2845,18 @@ function drawCaveArrowKeysHint(
 
   ctx.save()
 
-  // Soft paper backing card behind the 4 arrow keys so they stand out clearly against the geode.
+  // Soft Rough.js paper backing card behind the 4 arrow keys so they stand out against the geode.
   const cardX = baseX - keySize - gap - 12
   const cardY = baseY - keySize - gap - 12
   const cardW = keySize * 3 + gap * 2 + 24
   const cardH = keySize * 2 + gap + 24
-  ctx.fillStyle = 'rgba(255, 253, 247, 0.88)'
-  ctx.strokeStyle = INK_HEX
-  ctx.lineWidth = 3
-  ctx.beginPath()
-  ctx.roundRect(cardX, cardY, cardW, cardH, 16)
-  ctx.fill()
-  ctx.stroke()
+  ctx.save()
+  ctx.translate(cardX, cardY)
+  ctx.globalAlpha = 0.9
+  drawRoughCached(ctx, 'hud:cave-card', (gen) =>
+    gen.rectangle(0, 0, cardW, cardH, roughOpts('#fffdf7', { fillStyle: 'solid', strokeWidth: 3 }))
+  )
+  ctx.restore()
 
   for (const key of keys) {
     const half = keySize / 2
@@ -2693,10 +2866,19 @@ function drawCaveArrowKeysHint(
 
     // Keycap base shadow.
     if (!key.active) {
-      ctx.fillStyle = 'rgba(43, 41, 45, 0.22)'
-      ctx.beginPath()
-      ctx.roundRect(x, y + 4, keySize, keySize, 10)
-      ctx.fill()
+      ctx.save()
+      ctx.translate(x, y + 4)
+      ctx.globalAlpha = 0.22
+      drawRoughCached(ctx, 'hud:cave-key-shadow', (gen) =>
+        gen.rectangle(
+          0,
+          0,
+          keySize,
+          keySize,
+          roughOpts(INK_HEX, { fillStyle: 'solid', stroke: 'none' })
+        )
+      )
+      ctx.restore()
     }
 
     // Keycap surface (sunny gold when pressed or gently pulsing while idle).
@@ -2735,22 +2917,38 @@ function drawCapturedPointer(ctx: CanvasRenderingContext2D, sim: GameSimulation)
 
   ctx.save()
 
-  // Subtle outer circular boundary showing the captured cursor leash.
-  ctx.beginPath()
-  ctx.setLineDash([7, 7])
-  ctx.arc(heroCenterX, heroCenterY, POINTER_CAPTURE_RADIUS_PX, 0, Math.PI * 2)
-  ctx.strokeStyle = 'rgba(43, 41, 45, 0.14)'
-  ctx.lineWidth = 2
-  ctx.stroke()
+  // Subtle outer Rough.js circular boundary showing the captured cursor leash.
+  ctx.save()
+  ctx.translate(heroCenterX, heroCenterY)
+  drawRoughCached(ctx, 'hud:ptr-leash', (gen) =>
+    gen.circle(
+      0,
+      0,
+      POINTER_CAPTURE_RADIUS_PX * 2,
+      roughOpts(undefined, {
+        roughness: 1,
+        stroke: 'rgba(43, 41, 45, 0.16)',
+        strokeLineDash: [8, 8],
+        strokeWidth: 2
+      })
+    )
+  )
 
-  // Inner deadzone ring (stop zone).
-  ctx.beginPath()
-  ctx.setLineDash([4, 5])
-  ctx.arc(heroCenterX, heroCenterY, POINTER_DEADZONE_RADIUS_PX, 0, Math.PI * 2)
-  ctx.strokeStyle = inDeadzone ? 'rgba(79, 164, 68, 0.28)' : 'rgba(43, 41, 45, 0.12)'
-  ctx.lineWidth = 1.75
-  ctx.stroke()
-  ctx.setLineDash([])
+  // Inner deadzone Rough.js ring (stop zone).
+  drawRoughCached(ctx, `hud:ptr-deadzone:${inDeadzone ? '1' : '0'}`, (gen) =>
+    gen.circle(
+      0,
+      0,
+      POINTER_DEADZONE_RADIUS_PX * 2,
+      roughOpts(undefined, {
+        roughness: 0.9,
+        stroke: inDeadzone ? 'rgba(79, 164, 68, 0.34)' : 'rgba(43, 41, 45, 0.14)',
+        strokeLineDash: [5, 5],
+        strokeWidth: 1.9
+      })
+    )
+  )
+  ctx.restore()
 
   // Hand-drawn cartoon cursor: soft cream dot inside the stop zone, chunky directional arrowhead outside.
   if (inDeadzone) {
@@ -2792,39 +2990,82 @@ function drawWorldWeatherParticles(ctx: CanvasRenderingContext2D, sim: GameSimul
   ctx.globalAlpha = Math.max(0, Math.min(1, fade))
 
   if (weather.activeKind === 'rain') {
-    ctx.lineCap = 'round'
     for (const part of weather.particles) {
-      ctx.strokeStyle = part.color
-      ctx.lineWidth = 3
-      ctx.beginPath()
-      ctx.moveTo(part.x, part.y)
-      ctx.lineTo(part.x - part.size * 0.28, part.y + part.size)
-      ctx.stroke()
+      const scale = part.size / 30
+      ctx.save()
+      ctx.translate(part.x, part.y)
+      ctx.scale(scale, scale)
+      drawRoughCached(ctx, `weather:rain:${part.color}`, (gen) =>
+        gen.line(
+          0,
+          0,
+          -8.4,
+          30,
+          roughOpts(undefined, { roughness: 1.25, stroke: part.color, strokeWidth: 3 })
+        )
+      )
+      ctx.restore()
     }
   } else if (weather.activeKind === 'leaves') {
     for (const part of weather.particles) {
+      const scale = part.size / 18
       ctx.save()
       ctx.translate(part.x, part.y)
       ctx.rotate(part.rotation)
-      ctx.fillStyle = part.color
-      ctx.strokeStyle = INK_HEX
-      ctx.lineWidth = 1.6
-      ctx.beginPath()
-      ctx.ellipse(0, 0, part.size, part.size * 0.55, 0, 0, Math.PI * 2)
-      ctx.fill()
-      ctx.stroke()
+      ctx.scale(scale, scale)
+      drawRoughCached(ctx, `weather:leaf:${part.color}`, (gen) =>
+        gen.polygon(
+          [
+            [-19, 0],
+            [-10, -9],
+            [0, -11],
+            [11, -8],
+            [19, 0],
+            [11, 8],
+            [0, 11],
+            [-10, 9]
+          ],
+          roughOpts(part.color, {
+            fillWeight: 1.7,
+            hachureGap: 3.8,
+            roughness: 1.2,
+            strokeWidth: 1.9
+          })
+        )
+      )
+      drawRoughCached(ctx, 'weather:leaf-vein', (gen) =>
+        gen.linearPath(
+          [
+            [-23, 0],
+            [-15, 0],
+            [14, 0]
+          ],
+          roughOpts(undefined, { roughness: 0.9, stroke: INK_HEX, strokeWidth: 1.5 })
+        )
+      )
       ctx.restore()
     }
   } else {
     for (const part of weather.particles) {
       const bounce = Math.abs(Math.sin(part.phase)) * 4
-      ctx.fillStyle = part.color
-      ctx.strokeStyle = 'rgba(41, 163, 214, 0.45)'
-      ctx.lineWidth = 1.5
-      ctx.beginPath()
-      ctx.arc(part.x, part.y - bounce, part.size, 0, Math.PI * 2)
-      ctx.fill()
-      ctx.stroke()
+      const scale = part.size / 11
+      ctx.save()
+      ctx.translate(part.x, part.y - bounce)
+      ctx.scale(scale, scale)
+      drawRoughCached(ctx, `weather:snow:${part.color}`, (gen) =>
+        gen.circle(
+          0,
+          0,
+          22,
+          roughOpts(part.color, {
+            fillStyle: 'solid',
+            roughness: 1.1,
+            stroke: 'rgba(41, 163, 214, 0.72)',
+            strokeWidth: 2
+          })
+        )
+      )
+      ctx.restore()
     }
   }
   ctx.restore()
@@ -2859,6 +3100,27 @@ function drawFlashlightWeatherOverlay(
   grad.addColorStop(1, `rgba(14, 11, 34, ${(0.82 * fade).toFixed(3)})`)
   ctx.fillStyle = grad
   ctx.fillRect(0, 0, viewW, viewH)
+
+  // Subtle sketchy Rough.js dashed beam rim around the flashlight cutout.
+  ctx.save()
+  ctx.translate(px, py)
+  ctx.rotate(sim.elapsedSec * 0.12)
+  ctx.scale(innerR / 100, innerR / 100)
+  ctx.globalAlpha = 0.42 * fade
+  drawRoughCached(ctx, 'weather:flashlight-rim', (gen) =>
+    gen.circle(
+      0,
+      0,
+      200,
+      roughOpts(undefined, {
+        roughness: 1.25,
+        stroke: '#fff4cc',
+        strokeLineDash: [16, 12],
+        strokeWidth: 3.2
+      })
+    )
+  )
+  ctx.restore()
 
   // Glowing cartoon eyes twinkling in the dark on off-beam enemies!
   ctx.fillStyle = `rgba(245, 196, 35, ${(0.9 * fade).toFixed(3)})`
@@ -3300,10 +3562,14 @@ function drawCaveTouchDpad(
     const y = btn.y + pressOffset
 
     if (!isActive) {
-      ctx.fillStyle = 'rgba(43, 41, 45, 0.22)'
-      ctx.beginPath()
-      ctx.roundRect(btn.x, y + 4, btn.size, btn.size, 12)
-      ctx.fill()
+      ctx.save()
+      ctx.translate(btn.x, y + 4)
+      ctx.scale(btn.size / 64, btn.size / 64)
+      ctx.globalAlpha = 0.22
+      drawRoughCached(ctx, 'touch:dpad-shadow', (gen) =>
+        gen.rectangle(0, 0, 64, 64, roughOpts(INK_HEX, { fillStyle: 'solid', stroke: 'none' }))
+      )
+      ctx.restore()
     }
 
     const fill = isActive ? '#f5c423' : '#fffdf7'
@@ -3350,10 +3616,14 @@ function drawTouchActionButtons(
     ctx.save()
     ctx.translate(mount.cx, mount.cy + pressOffset)
     if (!touch.mountPressed) {
-      ctx.fillStyle = 'rgba(43, 41, 45, 0.22)'
-      ctx.beginPath()
-      ctx.arc(0, 4, mount.radius, 0, Math.PI * 2)
-      ctx.fill()
+      ctx.save()
+      ctx.translate(0, 4)
+      ctx.scale(mount.radius / 40, mount.radius / 40)
+      ctx.globalAlpha = 0.22
+      drawRoughCached(ctx, 'touch:circle-shadow', (gen) =>
+        gen.circle(0, 0, 80, roughOpts(INK_HEX, { fillStyle: 'solid', stroke: 'none' }))
+      )
+      ctx.restore()
     }
     ctx.globalAlpha = 0.94
     drawRoughCached(ctx, `touch:btn-mount:${fill}`, (gen) =>
@@ -3384,10 +3654,14 @@ function drawTouchActionButtons(
   ctx.save()
   ctx.translate(attack.cx, attack.cy + attackOffset)
   if (!touch.attackPressed) {
-    ctx.fillStyle = 'rgba(43, 41, 45, 0.24)'
-    ctx.beginPath()
-    ctx.arc(0, 4, attack.radius, 0, Math.PI * 2)
-    ctx.fill()
+    ctx.save()
+    ctx.translate(0, 4)
+    ctx.scale(attack.radius / 40, attack.radius / 40)
+    ctx.globalAlpha = 0.24
+    drawRoughCached(ctx, 'touch:circle-shadow', (gen) =>
+      gen.circle(0, 0, 80, roughOpts(INK_HEX, { fillStyle: 'solid', stroke: 'none' }))
+    )
+    ctx.restore()
   }
   ctx.globalAlpha = 0.95
   drawRoughCached(ctx, `touch:btn-attack:${attackFill}`, (gen) =>
@@ -3452,10 +3726,14 @@ function drawKeyHints(
     )
     ctx.restore()
 
-    ctx.fillStyle = pill.highlighted ? '#f5c423' : '#f5e8c8'
-    ctx.beginPath()
-    ctx.roundRect(leftX + 4, topY + 4, keyW, 20, 6)
-    ctx.fill()
+    const capW = Math.round(keyW)
+    const capFill = pill.highlighted ? '#f5c423' : '#f5e8c8'
+    ctx.save()
+    ctx.translate(leftX + 4, topY + 4)
+    drawRoughCached(ctx, `hud:keyhint-cap:${String(capW)}:${capFill}`, (gen) =>
+      gen.rectangle(0, 0, capW, 20, roughOpts(capFill, { fillStyle: 'solid', stroke: 'none' }))
+    )
+    ctx.restore()
 
     ctx.fillStyle = '#221f1a'
     ctx.textAlign = 'center'

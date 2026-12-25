@@ -309,6 +309,7 @@ function toPlayer(row: typeof players.$inferSelect): Player {
     easyMode: row.easyMode === 1,
     id: row.id,
     name: row.name,
-    sessionMinutes: row.sessionMinutes
+    sessionMinutes: row.sessionMinutes,
+    showPlayerBadges: row.showPlayerBadges === 1
   }
 }

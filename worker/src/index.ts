@@ -6,9 +6,12 @@ import type { AppEnv } from './env.ts'
 import { adminAssetRoutes, assetRoutes, mediaRoutes } from './routes/assets.ts'
 import { authRoutes } from './routes/auth.ts'
 import { adminPlayerRoutes, playerRoutes } from './routes/players.ts'
+import { roomRoutes } from './routes/rooms.ts'
 import { sessionRoutes } from './routes/sessions.ts'
 import { adminSourcePhotoRoutes } from './routes/source-photos.ts'
 import { adminStatsRoutes } from './routes/stats.ts'
+
+export { GameRoomDO, RoomLobbyDO } from './durable-objects/game-room.ts'
 
 export const app = new Hono<AppEnv>()
 
@@ -22,6 +25,7 @@ app.route('/api/admin/assets', adminAssetRoutes)
 app.route('/api/admin/source-photos', adminSourcePhotoRoutes)
 app.route('/api/admin/stats', adminStatsRoutes)
 app.route('/api/players', playerRoutes)
+app.route('/api/rooms', roomRoutes)
 app.route('/api/sessions', sessionRoutes)
 app.route('/api/assets', assetRoutes)
 app.route('/media', mediaRoutes)

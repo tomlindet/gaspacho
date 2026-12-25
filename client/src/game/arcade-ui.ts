@@ -1,11 +1,14 @@
 // Non-reader friendly play overlay: 4 fixed player slots with happy DiceBear avatars, coins, hero picker.
 import {
+  type ActiveRoomSummary,
   type ActiveSession,
   type Asset,
   FR,
   type Player,
   PLAYER_SLOT_COLORS,
-  PLAYER_SLOTS_MAX
+  PLAYER_SLOTS_MAX,
+  ROOM_JOIN_MIN_REMAINING_MS,
+  type RoomMode
 } from '@gaspacho/shared'
 
 import {
@@ -16,6 +19,7 @@ import {
 } from '../api/client.ts'
 import { createIcon, setIconLabel } from '../hand-drawn.ts'
 import { isMuted, playSound, toggleMuted, unlockAudio } from './audio.ts'
+import { fetchActiveRooms } from './net-client.ts'
 import { getHeroDataUrl, type HeroOption, type SpriteCache } from './sprites.ts'
 
 export type ArcadeLaunchPayload = {
@@ -23,6 +27,9 @@ export type ArcadeLaunchPayload = {
   hero: HeroOption
   player: Player | null
   isFreePlay: boolean
+  mode: RoomMode
+  joinRoom: ActiveRoomSummary | null
+  showPlayerBadges: boolean
 }
 
 export type ArcadeUiController = {
@@ -49,8 +56,16 @@ type ScreenState =
       player: Player | null
       session: ActiveSession | null
       isFreePlay: boolean
+      selectedMode: RoomMode
       busy: boolean
       errorText: string | null
+    }
+  | {
+      phase: 'room-choice'
+      player: Player
+      session: ActiveSession
+      hero: HeroOption
+      rooms: ActiveRoomSummary[]
     }
   | { phase: 'farewell'; hero: HeroOption }
 
@@ -158,6 +173,7 @@ export function createArcadeUi(options: {
         isFreePlay: false,
         phase: 'hero-pick',
         player: currentPlayer,
+        selectedMode: 'coop',
         session: existing
       })
       render()
@@ -174,6 +190,7 @@ export function createArcadeUi(options: {
       isFreePlay: false,
       phase: 'hero-pick',
       player: currentPlayer,
+      selectedMode: 'coop',
       session: null
     })
     render()
@@ -188,9 +205,16 @@ export function createArcadeUi(options: {
       isFreePlay: true,
       phase: 'hero-pick',
       player: null,
+      selectedMode: 'coop',
       session: null
     })
     render()
+  }
+
+  function launchGame(payload: ArcadeLaunchPayload): void {
+    playSound('powerUp')
+    container.hidden = true
+    options.onLaunchGame(payload)
   }
 
   async function pickHero(hero: HeroOption): Promise<void> {
@@ -200,6 +224,7 @@ export function createArcadeUi(options: {
     let session = screen.session
     let player = screen.player
     const isFreePlay = screen.isFreePlay
+    const selectedMode = screen.selectedMode
 
     if (!isFreePlay && !session && player) {
       const currentHeroPick = screen
@@ -228,15 +253,54 @@ export function createArcadeUi(options: {
       players = players.map((p) => (p.id === player?.id ? player : p))
     }
 
-    playSound('powerUp')
-    const payload: ArcadeLaunchPayload = {
+    if (!isFreePlay && session && player && selectedMode === 'coop') {
+      const currentHeroPick = screen
+      const seq = setScreen({
+        busy: true,
+        errorText: null,
+        isFreePlay: false,
+        phase: 'hero-pick',
+        player,
+        selectedMode,
+        session
+      })
+      render()
+
+      const activeRooms = await fetchActiveRooms()
+      if (seq !== screenSeq) return
+
+      const joinableRooms = activeRooms.filter(
+        (room) =>
+          room.remainingMs > ROOM_JOIN_MIN_REMAINING_MS &&
+          room.hostPlayerId !== player.id &&
+          room.playerCount < room.maxPlayers
+      )
+
+      if (joinableRooms.length > 0) {
+        playSound('powerUp')
+        setScreen({
+          hero,
+          phase: 'room-choice',
+          player,
+          rooms: joinableRooms,
+          session
+        })
+        render()
+        return
+      }
+
+      screen = { ...currentHeroPick, busy: false, player, session }
+    }
+
+    launchGame({
       hero,
       isFreePlay,
+      joinRoom: null,
+      mode: selectedMode,
       player,
-      session
-    }
-    container.hidden = true
-    options.onLaunchGame(payload)
+      session,
+      showPlayerBadges: player?.showPlayerBadges ?? true
+    })
   }
 
   function showFarewell(hero: HeroOption): void {
@@ -570,6 +634,33 @@ export function createArcadeUi(options: {
       title.textContent = FR.arcade.pickHero
       card.append(title)
 
+      const modeGroup = document.createElement('div')
+      modeGroup.className = 'mode-pill-group'
+      modeGroup.setAttribute('role', 'group')
+      const modeChoices: { mode: RoomMode; label: string }[] = [
+        { label: FR.multiplayer.modeCoopLabel, mode: 'coop' },
+        { label: FR.multiplayer.modeDuelLabel, mode: 'duel' }
+      ]
+      for (const choice of modeChoices) {
+        const pill = document.createElement('button')
+        pill.type = 'button'
+        const isActive = screen.selectedMode === choice.mode
+        pill.className = isActive ? 'mode-pill is-active' : 'mode-pill'
+        pill.setAttribute('aria-pressed', String(isActive))
+        pill.disabled = screen.busy
+        pill.textContent = choice.label
+        pill.addEventListener('click', () => {
+          if (screen.phase !== 'hero-pick' || screen.busy || screen.selectedMode === choice.mode) {
+            return
+          }
+          playSound('stepHop')
+          screen = { ...screen, selectedMode: choice.mode }
+          render()
+        })
+        modeGroup.append(pill)
+      }
+      card.append(modeGroup)
+
       if (screen.errorText) {
         const errP = document.createElement('p')
         errP.className = 'arcade-notice'
@@ -625,6 +716,92 @@ export function createArcadeUi(options: {
       hint.textContent = isCoarsePointer ? FR.arcade.controlsHintTouch : FR.arcade.controlsHint
       card.append(hint)
 
+      container.append(card)
+      return
+    }
+
+    if (screen.phase === 'room-choice') {
+      const { hero, player, rooms, session } = screen
+
+      const title = document.createElement('h2')
+      title.className = 'arcade-title is-medium'
+      title.textContent = FR.multiplayer.joinChoiceTitle
+      card.append(title)
+
+      const subtitle = document.createElement('p')
+      subtitle.className = 'arcade-subtitle'
+      subtitle.textContent = FR.multiplayer.joinChoiceSubtitle
+      card.append(subtitle)
+
+      const list = document.createElement('div')
+      list.className = 'room-choice-list'
+      for (const room of rooms) {
+        const joinBtn = document.createElement('button')
+        joinBtn.type = 'button'
+        joinBtn.className = 'big-arcade-btn is-gold room-join-btn'
+
+        const mainLine = document.createElement('span')
+        mainLine.className = 'room-join-title'
+        mainLine.textContent = FR.multiplayer.joinRoomButton(room.hostPlayerName, room.mode)
+
+        const subLine = document.createElement('span')
+        subLine.className = 'room-join-meta'
+        const minutesLeft = Math.max(1, Math.ceil(room.remainingMs / 60_000))
+        subLine.textContent = FR.multiplayer.roomSubtitle(room.playerCount, minutesLeft)
+
+        joinBtn.append(mainLine, subLine)
+        joinBtn.addEventListener('click', () => {
+          launchGame({
+            hero,
+            isFreePlay: false,
+            joinRoom: room,
+            mode: room.mode,
+            player,
+            session,
+            showPlayerBadges: player.showPlayerBadges
+          })
+        })
+        list.append(joinBtn)
+      }
+      card.append(list)
+
+      const altRow = document.createElement('div')
+      altRow.className = 'room-choice-actions'
+
+      const soloBtn = document.createElement('button')
+      soloBtn.type = 'button'
+      soloBtn.className = 'big-arcade-btn is-green'
+      setIconLabel(soloBtn, 'play', FR.multiplayer.playAloneButton)
+      soloBtn.addEventListener('click', () => {
+        launchGame({
+          hero,
+          isFreePlay: false,
+          joinRoom: null,
+          mode: 'coop',
+          player,
+          session,
+          showPlayerBadges: player.showPlayerBadges
+        })
+      })
+
+      const duelBtn = document.createElement('button')
+      duelBtn.type = 'button'
+      duelBtn.className = 'big-arcade-btn'
+      duelBtn.textContent = FR.multiplayer.duelButton
+      duelBtn.addEventListener('click', () => {
+        launchGame({
+          hero,
+          isFreePlay: false,
+          joinRoom: null,
+          mode: 'duel',
+          player,
+          session,
+          showPlayerBadges: player.showPlayerBadges
+        })
+      })
+
+      altRow.append(soloBtn, duelBtn)
+      card.append(altRow)
       container.append(card)
       return
     }

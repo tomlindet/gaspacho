@@ -24,6 +24,18 @@ export const TILE_SIZE_PX = 64
 export const CHUNK_SIZE_PX = CHUNK_TILES * TILE_SIZE_PX
 export const PLAYERS_PER_ROOM_MAX = 4
 export const PLAYER_SLOTS_MAX = 4
+export const ROOM_CODE_LEN = 4
+export const ROOM_JOIN_MIN_REMAINING_MS = 60_000
+export const NET_TICK_HZ = 20
+export const WS_PAYLOAD_BYTES_MAX = 8_192
+
+export const DUEL_ARENA_W = 1100
+export const DUEL_ARENA_H = 700
+export const DUEL_HEARTS_MAX = 5
+export const DUEL_ROUNDS_TO_WIN = 2
+
+export const ROOM_MODES = ['coop', 'duel'] as const
+export type RoomMode = (typeof ROOM_MODES)[number]
 
 export const PLAYER_SLOT_COLORS = ['#f5c423', '#29a3d6', '#4fa444', '#ec88b2'] as const
 

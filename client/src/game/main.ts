@@ -1,7 +1,10 @@
 // Entry point for the arcade sandbox client (/, opening & closing wooden-letter splashes).
 import {
   type Asset,
+  FR,
   partitionAssetCatalog,
+  type RemotePlayerState,
+  type RoomMode,
   SESSION_STATS_COUNT_DELTA_MAX,
   SESSION_STATS_FLUSH_INTERVAL_MS,
   SESSION_STATS_TIME_DELTA_MS_MAX,
@@ -13,7 +16,21 @@ import './game.css'
 import { type ArcadeLaunchPayload, createArcadeUi } from './arcade-ui.ts'
 import { unlockAudio } from './audio.ts'
 import { triggerChaos } from './chaos.ts'
+import { createDuelRenderer, hitTestDuelRematchButton } from './duel-renderer.ts'
+import {
+  addRemoteDuelProjectile,
+  applyDuelSnapshot,
+  computeDuelArenaZoom,
+  createDuelSimulation,
+  DUEL_SWING_DURATION_SEC,
+  type DuelSimulation,
+  getDuelSpawnForSlot,
+  isMatchActive,
+  stepDuelSimulation
+} from './duel-simulation.ts'
 import { createMusicController } from './music.ts'
+import { createMultiplayerClient, createRoom, type MultiplayerClient } from './net-client.ts'
+import { createRemotePlayerStore, type RemotePlayerEntry } from './remote-players.ts'
 import { computeWorldZoom, createGameRenderer } from './renderer.ts'
 import {
   clampPointerToCircle,
@@ -40,9 +57,11 @@ import {
 } from './sprites.ts'
 import {
   createFreePlayTimer,
+  createOvertimeState,
   createTimerHud,
   createVisualTimer,
   getTimerSnapshot,
+  stepOvertimeState,
   type VisualTimerState
 } from './timer.ts'
 import {
@@ -86,6 +105,12 @@ function bootArcade(
 ): void {
   let loadedAssets: Asset[] = []
   let activeSim: GameSimulation | null = null
+  let activeDuel: DuelSimulation | null = null
+  let activeNetClient: MultiplayerClient | null = null
+  let netConnectSeq = 0
+  let showPlayerBadges = true
+  let rematchHovered = false
+  let overtime = createOvertimeState()
   let activeTimer: VisualTimerState | null = null
   let activeHero: HeroOption | null = null
   let activeSplash: SplashScene | null = null
@@ -93,6 +118,7 @@ function bootArcade(
   let isPlaying = false
   let finaleTriggered = false
   let farewellShown = false
+  const remotePlayers = createRemotePlayerStore()
   let activeSessionMeta: { sessionId: string; playerId: string; heroName: string } | null = null
   let lastReportedStats = {
     boonsCollected: 0,
@@ -281,6 +307,7 @@ function bootArcade(
   })
 
   const renderer = createGameRenderer(canvas, sprites)
+  const duelRenderer = createDuelRenderer(canvas, sprites)
 
   const hasCoarsePointer =
     typeof window.matchMedia === 'function' && window.matchMedia('(pointer: coarse)').matches
@@ -372,11 +399,162 @@ function bootArcade(
     }
   }
 
+  function disconnectMultiplayer(): void {
+    netConnectSeq += 1
+    if (activeNetClient) {
+      activeNetClient.disconnect()
+      activeNetClient = null
+    }
+    remotePlayers.clear()
+  }
+
+  function showClosingFarewell(hero: HeroOption): void {
+    farewellShown = true
+    timerHud.hide()
+    const { viewH, viewW } = getViewportSize()
+    activeSplash = createSplashScene({
+      assets: loadedAssets,
+      hero,
+      mode: 'closing',
+      viewH,
+      viewW
+    })
+    arcadeUi.showFarewell(hero, sprites)
+  }
+
+  function buildInterpolatedRemoteStates(
+    entries: readonly RemotePlayerEntry[]
+  ): RemotePlayerState[] {
+    return entries.map((entry) => ({
+      clientId: entry.clientId,
+      color: entry.color,
+      facingX: entry.facingX,
+      foodEffect: entry.foodEffect,
+      hasCrown: entry.hasCrown,
+      heroAssetId: entry.heroAssetId,
+      hopHeight: entry.displayHopHeight,
+      location: entry.location,
+      mountAssetId: entry.mountAssetId,
+      playerId: entry.playerId,
+      playerName: entry.playerName,
+      slotIndex: entry.slotIndex,
+      swingPhase: entry.swingPhase,
+      vx: entry.vx,
+      vy: entry.vy,
+      weaponAssetId: entry.weaponAssetId,
+      x: entry.displayX,
+      y: entry.displayY
+    }))
+  }
+
+  function connectMultiplayerRoom(
+    code: string,
+    payload: ArcadeLaunchPayload,
+    duel: DuelSimulation | null,
+    seq: number
+  ): void {
+    if (seq !== netConnectSeq || !payload.session || !payload.player) return
+    const session = payload.session
+    const player = payload.player
+    const client = createMultiplayerClient({
+      code,
+      endsAt: session.endsAt,
+      heroAssetId: payload.hero.assetId,
+      onDuelSnapshot: (message) => {
+        if (seq !== netConnectSeq || !duel) return
+        applyDuelSnapshot(duel, message.duel, message.lastHit)
+      },
+      onEvent: (message) => {
+        if (seq !== netConnectSeq || !duel) return
+        if (message.event.kind === 'projectile') {
+          addRemoteDuelProjectile(
+            duel,
+            message.fromClientId,
+            message.event.x,
+            message.event.y,
+            message.event.vx,
+            message.event.vy,
+            message.event.projectileKind,
+            message.event.assetId
+          )
+        }
+      },
+      onPlayerLeft: (message) => {
+        if (seq !== netConnectSeq) return
+        remotePlayers.removePlayer(message.clientId)
+      },
+      onRoomSnapshot: (message) => {
+        if (seq !== netConnectSeq) return
+        remotePlayers.applySnapshot(message.players, client.getClientId())
+      },
+      onWelcome: (message) => {
+        if (seq !== netConnectSeq) return
+        if (duel) {
+          duel.roomCode = message.code
+          duel.localPlayer.clientId = message.clientId
+          duel.localPlayer.slotIndex = message.slotIndex
+          duel.localPlayer.color = message.color
+          if (duel.phase === 'waiting') {
+            const spawn = getDuelSpawnForSlot(message.slotIndex)
+            duel.localPlayer.x = spawn.x
+            duel.localPlayer.y = spawn.y
+            duel.localPlayer.lastValidX = spawn.x
+            duel.localPlayer.lastValidY = spawn.y
+            duel.localPlayer.facingX = spawn.facingX
+            duel.localPlayer.facingAngle = spawn.facingX === 1 ? 0 : Math.PI
+          }
+          if (message.duel) {
+            applyDuelSnapshot(duel, message.duel)
+          }
+        }
+        remotePlayers.applySnapshot(message.players, message.clientId)
+      },
+      playerId: player.id,
+      playerName: player.name
+    })
+    activeNetClient = client
+  }
+
+  function hostRoomInBackground(
+    mode: RoomMode,
+    payload: ArcadeLaunchPayload,
+    worldSeed: number,
+    duel: DuelSimulation | null,
+    seq: number
+  ): void {
+    if (!payload.session || !payload.player || payload.isFreePlay) return
+    const session = payload.session
+    const player = payload.player
+    void createRoom({
+      avatarUrl: player.avatarUrl,
+      endsAt: session.endsAt,
+      mode,
+      playerId: player.id,
+      playerName: player.name,
+      sessionId: session.sessionId,
+      worldSeed
+    }).then((room) => {
+      if (!room || seq !== netConnectSeq) return
+      if (duel) {
+        duel.roomCode = room.code
+      }
+      connectMultiplayerRoom(room.code, payload, duel, seq)
+    })
+  }
+
   function beginActivePlay(payload: ArcadeLaunchPayload): void {
+    disconnectMultiplayer()
+    const seq = netConnectSeq
+
     isPlaying = true
     finaleTriggered = false
     farewellShown = false
+    overtime = createOvertimeState()
+    rematchHovered = false
+    showPlayerBadges = payload.showPlayerBadges
     activeHero = payload.hero
+    activeSim = null
+    activeDuel = null
     input.heldCodes.clear()
     input.pointerActive = false
     input.pointerAnchorAngle = null
@@ -390,18 +568,71 @@ function bootArcade(
     resetTouchInputs()
     lastLocation = 'world'
 
-    const { viewH, viewW } = getWorldViewportSize()
-    const worldSeed = payload.session?.worldSeed ?? Math.floor(Math.random() * 1_000_000)
-    activeSim = createGameSimulation({
-      assets: loadedAssets,
-      catalog: partitionAssetCatalog(loadedAssets),
-      easyMode: payload.player?.easyMode ?? false,
-      heroAssetId: payload.hero.assetId,
-      heroFallbackKey: payload.hero.fallbackKey,
-      viewH,
-      viewW,
-      worldSeed
-    })
+    const catalog = partitionAssetCatalog(loadedAssets)
+    const worldSeed =
+      payload.joinRoom?.worldSeed ??
+      payload.session?.worldSeed ??
+      Math.floor(Math.random() * 1_000_000)
+
+    if (payload.mode === 'duel') {
+      const online = Boolean(payload.joinRoom ?? (payload.session && !payload.isFreePlay))
+      const duel = createDuelSimulation({
+        assets: loadedAssets,
+        callbacks: {
+          onLocalHit: (targetClientId, damage, knockX, knockY) => {
+            activeNetClient?.sendDuelHit(targetClientId, damage, knockX, knockY)
+          },
+          onLocalPickup: (pickupId) => {
+            activeNetClient?.sendDuelPickup(pickupId)
+          },
+          onLocalProjectile: (x, y, vx, vy, projectileKind, assetId) => {
+            activeNetClient?.sendEvent({
+              assetId,
+              kind: 'projectile',
+              projectileKind,
+              vx,
+              vy,
+              x,
+              y
+            })
+          }
+        },
+        catalog,
+        clientId: payload.player?.id ?? 'local-duel',
+        easyMode: payload.player?.easyMode ?? false,
+        heroAssetId: payload.hero.assetId,
+        heroFallbackKey: payload.hero.fallbackKey,
+        online,
+        playerName: payload.player?.name ?? payload.hero.name,
+        roomCode: payload.joinRoom?.code ?? '',
+        slotIndex: 0
+      })
+      activeDuel = duel
+
+      if (payload.joinRoom) {
+        connectMultiplayerRoom(payload.joinRoom.code, payload, duel, seq)
+      } else {
+        hostRoomInBackground('duel', payload, worldSeed, duel, seq)
+      }
+    } else {
+      const { viewH, viewW } = getWorldViewportSize()
+      activeSim = createGameSimulation({
+        assets: loadedAssets,
+        catalog,
+        easyMode: payload.player?.easyMode ?? false,
+        heroAssetId: payload.hero.assetId,
+        heroFallbackKey: payload.hero.fallbackKey,
+        viewH,
+        viewW,
+        worldSeed
+      })
+
+      if (payload.joinRoom) {
+        connectMultiplayerRoom(payload.joinRoom.code, payload, null, seq)
+      } else {
+        hostRoomInBackground('coop', payload, worldSeed, null, seq)
+      }
+    }
 
     // Start the visual timer right as gameplay begins so the 3-second splash never eats play time.
     activeTimer =
@@ -426,9 +657,11 @@ function bootArcade(
 
   function returnToArcade(): void {
     flushSessionStats({ keepalive: true })
+    disconnectMultiplayer()
     releaseCursorCapture()
     isPlaying = false
     activeSim = null
+    activeDuel = null
     activeTimer = null
     activeHero = null
     activeSessionMeta = null
@@ -436,6 +669,8 @@ function bootArcade(
     pendingLaunchPayload = null
     finaleTriggered = false
     farewellShown = false
+    overtime = createOvertimeState()
+    rematchHovered = false
     input.heldCodes.clear()
     input.pointerActive = false
     input.pointerLocked = false
@@ -474,8 +709,31 @@ function bootArcade(
     }
   })
 
+  const screenToDuelCoords = (screenX: number, screenY: number): { x: number; y: number } => {
+    const rect = canvas.getBoundingClientRect()
+    const viewW = rect.width || window.innerWidth
+    const viewH = rect.height || window.innerHeight
+    const isCompactLandscape = viewH < 520
+    const isCompactPortrait = viewW < 600
+    const zoom = computeDuelArenaZoom(viewW, viewH)
+    const padTop = isCompactLandscape ? 70 : isCompactPortrait ? 96 : 104
+    const padBottom = isCompactLandscape ? 26 : isCompactPortrait ? 64 : 52
+    const centerScreenY = padTop + (viewH - padTop - padBottom) / 2
+    return {
+      x: (screenX - viewW / 2) / zoom,
+      y: (screenY - centerScreenY) / zoom
+    }
+  }
+
   const updatePointerFromEvent = (event: PointerEvent): void => {
     const rect = canvas.getBoundingClientRect()
+    if (activeDuel) {
+      const worldPt = screenToDuelCoords(event.clientX - rect.left, event.clientY - rect.top)
+      input.pointerOffsetX = worldPt.x
+      input.pointerOffsetY = worldPt.y
+      input.pointerActive = true
+      return
+    }
     const zoom = computeWorldZoom(
       rect.width || window.innerWidth,
       rect.height || window.innerHeight
@@ -558,7 +816,55 @@ function bootArcade(
         }
         return
       }
-      if (!isPlaying || finaleTriggered || !activeSim || event.target !== canvas) return
+      if (!isPlaying || finaleTriggered || event.target !== canvas) return
+
+      if (activeDuel) {
+        const pt = getCanvasPoint(event)
+        const { viewH, viewW } = getViewportSize()
+        if (
+          activeDuel.phase === 'match_over' &&
+          hitTestDuelRematchButton(pt.x, pt.y, viewW, viewH)
+        ) {
+          activeNetClient?.sendDuelRematch()
+          return
+        }
+
+        if (event.pointerType !== 'touch') {
+          updatePointerFromEvent(event)
+          if (event.button === 0) {
+            input.swingQueued = true
+          }
+          return
+        }
+
+        const layout = computeTouchControlsLayout(
+          viewW,
+          viewH,
+          duelRenderer.getSafeAreaInsets(),
+          false
+        )
+        input.pointerActive = false
+
+        if (attackPointerId === null && hitTestCircle(pt.x, pt.y, layout.attack)) {
+          attackPointerId = event.pointerId
+          touchOverlay.attackPressed = true
+          input.swingQueued = true
+          captureCanvasPointer(event.pointerId)
+          return
+        }
+
+        if (joystickPointerId === null) {
+          joystickPointerId = event.pointerId
+          touchOverlay.joystickActive = true
+          touchOverlay.joystickAnchorX = pt.x
+          touchOverlay.joystickAnchorY = pt.y
+          syncTouchJoystick(pt.x, pt.y)
+          captureCanvasPointer(event.pointerId)
+        }
+        return
+      }
+
+      if (!activeSim) return
       const inCave = activeSim.story.location === 'cave'
 
       if (event.pointerType !== 'touch') {
@@ -622,7 +928,22 @@ function bootArcade(
   window.addEventListener(
     'pointermove',
     (event) => {
-      if (!isPlaying || activeSplash || finaleTriggered || !activeSim) return
+      if (!isPlaying || activeSplash || finaleTriggered) return
+      if (activeDuel) {
+        const pt = getCanvasPoint(event)
+        if (event.pointerType === 'touch') {
+          if (event.pointerId === joystickPointerId) {
+            syncTouchJoystick(pt.x, pt.y)
+          }
+          return
+        }
+        const { viewH, viewW } = getViewportSize()
+        rematchHovered =
+          activeDuel.phase === 'match_over' && hitTestDuelRematchButton(pt.x, pt.y, viewW, viewH)
+        updatePointerFromEvent(event)
+        return
+      }
+      if (!activeSim) return
       if (event.pointerType === 'touch') {
         const pt = getCanvasPoint(event)
         if (event.pointerId === joystickPointerId && activeSim.story.location === 'world') {
@@ -698,6 +1019,7 @@ function bootArcade(
 
   window.addEventListener('resize', () => {
     renderer.resize()
+    duelRenderer.resize()
     const { viewH, viewW } = getViewportSize()
     if (activeSim) {
       const worldSize = getWorldViewportSize()
@@ -768,6 +1090,7 @@ function bootArcade(
 
   window.addEventListener('pagehide', () => {
     flushSessionStats({ keepalive: true })
+    disconnectMultiplayer()
   })
 
   let lastFrameMs = performance.now()
@@ -775,12 +1098,99 @@ function bootArcade(
     const rawDtSec = (nowMs - lastFrameMs) / 1000
     lastFrameMs = nowMs
 
-    if (isPlaying && activeSim && activeTimer) {
+    if (isPlaying && activeDuel && activeTimer) {
       const snapshot = getTimerSnapshot(activeTimer, nowMs)
       timerHud.update(activeTimer, snapshot)
 
-      if (snapshot.phase === 'ended' && !finaleTriggered) {
+      const inDuelOvertime = isMatchActive(activeDuel)
+      const overtimeResult = stepOvertimeState(overtime, {
+        dtSec: rawDtSec,
+        inBossOvertime: false,
+        inDuelOvertime,
+        timerEnded: snapshot.phase === 'ended'
+      })
+      overtime = overtimeResult.state
+
+      if (overtimeResult.shouldTriggerFinale && !finaleTriggered) {
         finaleTriggered = true
+        disconnectMultiplayer()
+        music.setMode('silent')
+        if (activeHero && !farewellShown) {
+          showClosingFarewell(activeHero)
+        }
+      }
+
+      remotePlayers.step(rawDtSec)
+      const interpolatedRemotes = buildInterpolatedRemoteStates(remotePlayers.getPlayers())
+      stepDuelSimulation(activeDuel, input, interpolatedRemotes, rawDtSec)
+
+      if (!finaleTriggered && activeNetClient) {
+        const p = activeDuel.localPlayer
+        activeNetClient.sendState(
+          {
+            facingX: p.facingX,
+            foodEffect: p.foodEffect,
+            hasCrown: p.hasCrown,
+            heroAssetId: p.heroAssetId,
+            hopHeight: Math.max(0, Math.min(200, p.hopHeight)),
+            location: 'world',
+            mountAssetId: null,
+            swingPhase:
+              p.swingTimerSec > 0
+                ? Math.min(1, Math.max(0, 1 - p.swingTimerSec / DUEL_SWING_DURATION_SEC))
+                : 0,
+            vx: p.vx,
+            vy: p.vy,
+            weaponAssetId: p.weapon?.assetId ?? null,
+            x: p.x,
+            y: p.y
+          },
+          nowMs
+        )
+      }
+
+      if (!finaleTriggered) {
+        music.setMode(activeDuel.phase === 'fighting' ? 'boss' : 'world')
+      }
+
+      duelRenderer.render(
+        activeDuel,
+        interpolatedRemotes,
+        snapshot.sunsetAlpha,
+        touchOverlay,
+        rematchHovered
+      )
+
+      if (activeSplash && ctx) {
+        stepSplashScene(activeSplash, rawDtSec)
+        drawSplashScene(ctx, activeSplash, sprites)
+      }
+    } else if (isPlaying && activeSim && activeTimer) {
+      const snapshot = getTimerSnapshot(activeTimer, nowMs)
+      timerHud.update(activeTimer, snapshot)
+
+      const inBossOvertime = activeSim.story.pedestal.bossActive
+      const overtimeResult = stepOvertimeState(overtime, {
+        dtSec: rawDtSec,
+        inBossOvertime,
+        inDuelOvertime: false,
+        timerEnded: snapshot.phase === 'ended'
+      })
+      overtime = overtimeResult.state
+
+      if (overtime.active && inBossOvertime && !activeSim.activeEvent) {
+        activeSim.activeEvent = {
+          icon: 'bolt',
+          kind: 'story',
+          label: FR.multiplayer.overtimeBoss,
+          remainingSec: 2,
+          totalSec: 2
+        }
+      }
+
+      if (overtimeResult.shouldTriggerFinale && !finaleTriggered) {
+        finaleTriggered = true
+        disconnectMultiplayer()
         releaseCursorCapture()
         music.setMode('silent')
         triggerFinale(activeSim)
@@ -797,6 +1207,31 @@ function bootArcade(
       }
 
       stepSimulation(activeSim, input, rawDtSec)
+      remotePlayers.step(rawDtSec)
+
+      if (!finaleTriggered && activeNetClient) {
+        const p = activeSim.player
+        activeNetClient.sendState(
+          {
+            facingX: p.facingX,
+            foodEffect: p.foodEffect,
+            hasCrown: p.hasBossCrown,
+            heroAssetId: p.heroAssetId,
+            hopHeight: Math.max(0, Math.min(200, p.hopHeight)),
+            location: activeSim.story.location,
+            mountAssetId: p.mount?.assetId ?? null,
+            swingPhase:
+              p.swingTimerSec > 0 ? Math.min(1, Math.max(0, 1 - p.swingTimerSec / 0.24)) : 0,
+            vx: p.vx,
+            vy: p.vy,
+            weaponAssetId: p.weapon?.assetId ?? null,
+            x: p.x,
+            y: p.y
+          },
+          nowMs
+        )
+      }
+
       if (activeSim.story.location === 'cave' && input.pointerLocked) {
         releaseCursorCapture()
       }
@@ -812,20 +1247,17 @@ function bootArcade(
               : 'world'
         )
       }
-      renderer.render(activeSim, snapshot.sunsetAlpha, !finaleTriggered, touchOverlay)
+      renderer.render(
+        activeSim,
+        snapshot.sunsetAlpha,
+        !finaleTriggered,
+        touchOverlay,
+        remotePlayers.getPlayers(),
+        showPlayerBadges
+      )
 
       if (finaleTriggered && activeSim.finaleElapsedSec >= 2.2 && !farewellShown && activeHero) {
-        farewellShown = true
-        timerHud.hide()
-        const { viewH, viewW } = getViewportSize()
-        activeSplash = createSplashScene({
-          assets: loadedAssets,
-          hero: activeHero,
-          mode: 'closing',
-          viewH,
-          viewW
-        })
-        arcadeUi.showFarewell(activeHero, sprites)
+        showClosingFarewell(activeHero)
       }
 
       if (activeSplash && ctx) {

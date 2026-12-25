@@ -36,6 +36,13 @@
       "when": 1798036476439,
       "tag": "0004_add_player_easy_mode",
       "breakpoints": true
+    },
+    {
+      "idx": 5,
+      "version": "6",
+      "when": 1798209838181,
+      "tag": "0005_add_player_badges_toggle",
+      "breakpoints": true
     }
   ]
 }

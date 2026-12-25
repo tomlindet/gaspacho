@@ -245,6 +245,21 @@
   color: var(--ink-muted);
 }
 
+.stats-pagination {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+  margin-top: 12px;
+  flex-wrap: wrap;
+}
+
+.stats-pagination-label {
+  font-size: 0.92rem;
+  color: var(--ink-muted);
+  font-variant-numeric: tabular-nums;
+}
+
 @media (max-width: 600px) {
   .stats-kpi-grid {
     grid-template-columns: repeat(2, minmax(0, 1fr));

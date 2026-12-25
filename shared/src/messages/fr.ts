@@ -11,6 +11,7 @@ import {
   WEAPON_KIND_LABELS
 } from './common.ts'
 import { LAB_MESSAGES } from './lab.ts'
+import { MULTIPLAYER_MESSAGES } from './multiplayer.ts'
 import { SCAN_MESSAGES } from './scan.ts'
 
 export const FR = {
@@ -26,6 +27,7 @@ export const FR = {
     storyRole: STORY_ROLE_LABELS,
     weaponKind: WEAPON_KIND_LABELS
   },
+  multiplayer: MULTIPLAYER_MESSAGES,
   scan: SCAN_MESSAGES
 } as const
 

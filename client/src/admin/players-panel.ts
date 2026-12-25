@@ -52,7 +52,12 @@ function savePlayerPatch(
   callbacks: PlayersPanelCallbacks,
   rerender: () => void,
   playerId: string,
-  patch: { name?: string; sessionMinutes?: number; easyMode?: boolean }
+  patch: {
+    easyMode?: boolean
+    name?: string
+    sessionMinutes?: number
+    showPlayerBadges?: boolean
+  }
 ): void {
   state.busyPlayerId = playerId
   rerender()
@@ -279,7 +284,20 @@ export function renderPlayersPanel(
     })
     easyLabel.append(easyInput, el('span', undefined, FR.admin.easyModeBadge))
 
-    inlineControls.append(durationField, easyLabel)
+    const badgesLabel = el('label', 'admin-checkbox-label admin-inline-easy-toggle')
+    badgesLabel.title = FR.admin.playerBadgesHint
+    const badgesInput = el('input')
+    badgesInput.type = 'checkbox'
+    badgesInput.checked = player.showPlayerBadges
+    badgesInput.disabled = isBusy
+    badgesInput.addEventListener('change', () => {
+      savePlayerPatch(state, callbacks, rerender, player.id, {
+        showPlayerBadges: badgesInput.checked
+      })
+    })
+    badgesLabel.append(badgesInput, el('span', undefined, FR.admin.playerBadgesLabel))
+
+    inlineControls.append(durationField, easyLabel, badgesLabel)
     card.append(inlineControls)
 
     // Golden coin jar & tactile buttons.

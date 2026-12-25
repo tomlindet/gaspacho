@@ -1,0 +1,1 @@
+ALTER TABLE `players` ADD `show_player_badges` integer DEFAULT 1 NOT NULL;

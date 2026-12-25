@@ -364,6 +364,73 @@
   color: var(--ink-muted);
 }
 
+.mode-pill-group {
+  display: inline-flex;
+  align-items: center;
+  gap: 8px;
+  padding: 5px;
+  border: 2.5px solid var(--ink);
+  border-radius: 999px;
+  background: var(--paper-bg);
+}
+
+.mode-pill {
+  padding: 7px 20px;
+  border: 2px solid transparent;
+  border-radius: 999px;
+  background: transparent;
+  color: var(--ink-muted);
+  font-size: 1.15rem;
+  cursor: pointer;
+  transition: transform 100ms ease, background 120ms ease;
+}
+
+.mode-pill:hover:not(:disabled) {
+  color: var(--ink);
+}
+
+.mode-pill.is-active {
+  border-color: var(--ink);
+  background: var(--accent-gold);
+  color: var(--ink);
+}
+
+.mode-pill:disabled {
+  opacity: 0.65;
+  cursor: wait;
+}
+
+.room-choice-list {
+  width: 100%;
+  display: flex;
+  flex-direction: column;
+  gap: 12px;
+}
+
+.room-join-btn {
+  width: 100%;
+  flex-direction: column;
+  gap: 4px;
+  padding: 16px 24px;
+}
+
+.room-join-title {
+  font-size: clamp(1.35rem, 3vw, 1.75rem);
+}
+
+.room-join-meta {
+  font-size: 1rem;
+  color: var(--ink-muted);
+}
+
+.room-choice-actions {
+  width: 100%;
+  display: flex;
+  flex-wrap: wrap;
+  justify-content: center;
+  gap: 12px;
+}
+
 /* Visual non-reader session timer bar */
 .timer-hud {
   --timer-urgency: 0;

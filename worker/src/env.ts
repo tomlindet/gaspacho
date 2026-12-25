@@ -5,6 +5,8 @@ export type WorkerBindings = {
   MEDIA: R2Bucket
   ADMIN_PASSCODE?: string
   LOGIN_RATE_LIMITER?: RateLimit
+  GAME_ROOMS?: DurableObjectNamespace
+  ROOM_LOBBY?: DurableObjectNamespace
 }
 
 export type AppEnv = {

@@ -27,6 +27,7 @@ type PlayerRowRaw = {
   coins: number
   session_minutes: number
   easy_mode: number
+  show_player_badges: number
   created_at: number
   archived_at: number | null
 }
@@ -70,6 +71,7 @@ adminPlayerRoutes.post('/', async (c) => {
     coins: parsed.data.coins,
     sessionMinutes: parsed.data.sessionMinutes,
     easyMode: parsed.data.easyMode ? 1 : 0,
+    showPlayerBadges: parsed.data.showPlayerBadges ? 1 : 0,
     createdAt: nowMs,
     archivedAt: null
   })
@@ -95,6 +97,7 @@ adminPlayerRoutes.post('/', async (c) => {
     coins: parsed.data.coins,
     sessionMinutes: parsed.data.sessionMinutes,
     easyMode: parsed.data.easyMode,
+    showPlayerBadges: parsed.data.showPlayerBadges,
     createdAt: nowMs,
     archivedAt: null
   }
@@ -128,6 +131,9 @@ adminPlayerRoutes.patch('/:id', async (c) => {
   }
   if (parsed.data.easyMode !== undefined) {
     updates.easyMode = parsed.data.easyMode ? 1 : 0
+  }
+  if (parsed.data.showPlayerBadges !== undefined) {
+    updates.showPlayerBadges = parsed.data.showPlayerBadges ? 1 : 0
   }
   if (parsed.data.archived !== undefined) {
     updates.archivedAt = parsed.data.archived ? Date.now() : null
@@ -177,7 +183,7 @@ adminPlayerRoutes.post('/:id/coins', async (c) => {
     `UPDATE players
      SET coins = MAX(0, coins + ?)
      WHERE id = ?
-     RETURNING id, name, avatar_asset_id, avatar_r2_key, coins, session_minutes, easy_mode, created_at, archived_at`
+     RETURNING id, name, avatar_asset_id, avatar_r2_key, coins, session_minutes, easy_mode, show_player_badges, created_at, archived_at`
   ).bind(delta, playerId)
 
   const [, updateResult] = await c.env.DB.batch([insertEventStatement, updatePlayerStatement])
@@ -357,6 +363,7 @@ function toPlayer(row: typeof players.$inferSelect): Player {
     coins: row.coins,
     sessionMinutes: row.sessionMinutes,
     easyMode: row.easyMode === 1,
+    showPlayerBadges: row.showPlayerBadges === 1,
     createdAt: row.createdAt,
     archivedAt: row.archivedAt
   }
@@ -371,6 +378,7 @@ function rawRowToPlayer(row: PlayerRowRaw): Player {
     coins: row.coins,
     sessionMinutes: row.session_minutes,
     easyMode: row.easy_mode === 1,
+    showPlayerBadges: row.show_player_badges === 1,
     createdAt: row.created_at,
     archivedAt: row.archived_at
   }

@@ -29,6 +29,50 @@ const WARM_THRESHOLD_RATIO = 0.25
 const URGENT_THRESHOLD_MS = 60 * 1000
 const WARNING_MARKS_SEC = [60, 45, 30, 15, 10, 5, 4, 3, 2, 1] as const
 
+export const OVERTIME_GRACE_SEC = 2.8
+
+export type OvertimeState = {
+  active: boolean
+  graceRemainingSec: number
+}
+
+export function createOvertimeState(): OvertimeState {
+  return { active: false, graceRemainingSec: OVERTIME_GRACE_SEC }
+}
+
+/**
+ * Decides whether an expired session timer holds in overtime (active Giga-Boss or Duel match),
+ * counts down the victory celebration grace window, or triggers the farewell finale now.
+ */
+export function stepOvertimeState(
+  state: OvertimeState,
+  input: {
+    timerEnded: boolean
+    inBossOvertime: boolean
+    inDuelOvertime: boolean
+    dtSec: number
+  }
+): { state: OvertimeState; shouldTriggerFinale: boolean } {
+  if (!input.timerEnded) {
+    return { shouldTriggerFinale: false, state }
+  }
+  if (input.inBossOvertime || input.inDuelOvertime) {
+    return {
+      shouldTriggerFinale: false,
+      state: { active: true, graceRemainingSec: OVERTIME_GRACE_SEC }
+    }
+  }
+  if (!state.active) {
+    return { shouldTriggerFinale: true, state }
+  }
+  const dt = Math.max(0, Number.isFinite(input.dtSec) ? input.dtSec : 0)
+  const nextGrace = Math.max(0, state.graceRemainingSec - dt)
+  return {
+    shouldTriggerFinale: nextGrace <= 0,
+    state: { active: true, graceRemainingSec: nextGrace }
+  }
+}
+
 export function createVisualTimer(session: {
   remainingMs: number
   durationMs: number

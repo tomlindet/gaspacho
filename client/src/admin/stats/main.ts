@@ -27,7 +27,11 @@ type StatsAppState = {
   data: AdminStatsResponse | null
   selectedPlayerId: string | null
   coinFilter: CoinFilter
+  gamesPage: number
+  coinsPage: number
 }
+
+const STATS_PAGE_SIZE = 25
 
 const DATE_TIME_FORMATTER = new Intl.DateTimeFormat('fr-FR', {
   day: '2-digit',
@@ -92,7 +96,9 @@ async function startStatsApp(root: HTMLElement): Promise<void> {
     authStatus: 'checking',
     banner: null,
     coinFilter: 'all',
+    coinsPage: 1,
     data: null,
+    gamesPage: 1,
     selectedPlayerId: null
   }
 
@@ -205,6 +211,8 @@ async function startStatsApp(root: HTMLElement): Promise<void> {
     allPill.type = 'button'
     allPill.addEventListener('click', () => {
       state.selectedPlayerId = null
+      state.gamesPage = 1
+      state.coinsPage = 1
       renderContent()
     })
     filterBar.append(allPill)
@@ -222,6 +230,8 @@ async function startStatsApp(root: HTMLElement): Promise<void> {
       pill.append(dot, el('span', undefined, labelText))
       pill.addEventListener('click', () => {
         state.selectedPlayerId = isActive ? null : entry.player.id
+        state.gamesPage = 1
+        state.coinsPage = 1
         renderContent()
       })
       filterBar.append(pill)
@@ -275,6 +285,8 @@ async function startStatsApp(root: HTMLElement): Promise<void> {
         card.type = 'button'
         card.addEventListener('click', () => {
           state.selectedPlayerId = isSelected ? null : entry.player.id
+          state.gamesPage = 1
+          state.coinsPage = 1
           renderContent()
         })
 
@@ -339,10 +351,56 @@ async function startStatsApp(root: HTMLElement): Promise<void> {
       overviewSection.append(playersGrid)
     }
 
+    const buildPaginationBar = (
+      currentPage: number,
+      totalItems: number,
+      onChange: (nextPage: number) => void
+    ): HTMLElement | null => {
+      const totalPages = Math.ceil(totalItems / STATS_PAGE_SIZE)
+      if (totalPages <= 1) return null
+      const nav = el('nav', 'stats-pagination')
+      const prevBtn = el(
+        'button',
+        'admin-btn admin-btn-ghost admin-btn-sm',
+        FR.admin.stats.pagePrev
+      )
+      prevBtn.type = 'button'
+      prevBtn.disabled = currentPage <= 1
+      prevBtn.addEventListener('click', () => {
+        onChange(Math.max(1, currentPage - 1))
+      })
+
+      const label = el(
+        'span',
+        'stats-pagination-label',
+        FR.admin.stats.pageIndicator(currentPage, totalPages)
+      )
+
+      const nextBtn = el(
+        'button',
+        'admin-btn admin-btn-ghost admin-btn-sm',
+        FR.admin.stats.pageNext
+      )
+      nextBtn.type = 'button'
+      nextBtn.disabled = currentPage >= totalPages
+      nextBtn.addEventListener('click', () => {
+        onChange(Math.min(totalPages, currentPage + 1))
+      })
+
+      nav.append(prevBtn, label, nextBtn)
+      return nav
+    }
+
     // Section 2: Per-game history table.
     const filteredSessions: SessionStats[] = state.selectedPlayerId
       ? data.sessions.filter((s) => s.playerId === state.selectedPlayerId)
       : data.sessions
+    const totalGamesPages = Math.max(1, Math.ceil(filteredSessions.length / STATS_PAGE_SIZE))
+    state.gamesPage = Math.min(Math.max(1, state.gamesPage), totalGamesPages)
+    const pagedSessions = filteredSessions.slice(
+      (state.gamesPage - 1) * STATS_PAGE_SIZE,
+      state.gamesPage * STATS_PAGE_SIZE
+    )
 
     const gamesSection = el('section', 'admin-section')
     const gamesHeader = el('div', 'admin-section-header')
@@ -386,7 +444,7 @@ async function startStatsApp(root: HTMLElement): Promise<void> {
       table.append(thead)
 
       const tbody = el('tbody')
-      for (const session of filteredSessions) {
+      for (const session of pagedSessions) {
         const row = el('tr')
         row.append(el('td', undefined, formatDateTime(session.startsAt)))
 
@@ -429,6 +487,11 @@ async function startStatsApp(root: HTMLElement): Promise<void> {
       table.append(tbody)
       wrap.append(table)
       gamesSection.append(wrap)
+      const gamesNav = buildPaginationBar(state.gamesPage, filteredSessions.length, (nextPage) => {
+        state.gamesPage = nextPage
+        renderContent()
+      })
+      if (gamesNav) gamesSection.append(gamesNav)
     }
 
     // Section 3: Coin history ledger.
@@ -438,6 +501,12 @@ async function startStatsApp(root: HTMLElement): Promise<void> {
       if (state.coinFilter === 'spent') return event.delta < 0
       return true
     })
+    const totalCoinsPages = Math.max(1, Math.ceil(filteredCoins.length / STATS_PAGE_SIZE))
+    state.coinsPage = Math.min(Math.max(1, state.coinsPage), totalCoinsPages)
+    const pagedCoins = filteredCoins.slice(
+      (state.coinsPage - 1) * STATS_PAGE_SIZE,
+      state.coinsPage * STATS_PAGE_SIZE
+    )
 
     const coinsSection = el('section', 'admin-section')
     const coinsHeader = el('div', 'admin-section-header')
@@ -460,6 +529,7 @@ async function startStatsApp(root: HTMLElement): Promise<void> {
       btn.type = 'button'
       btn.addEventListener('click', () => {
         state.coinFilter = def.key
+        state.coinsPage = 1
         renderContent()
       })
       coinTabs.append(btn)
@@ -484,7 +554,7 @@ async function startStatsApp(root: HTMLElement): Promise<void> {
       table.append(thead)
 
       const tbody = el('tbody')
-      for (const event of filteredCoins) {
+      for (const event of pagedCoins) {
         const row = el('tr')
         row.append(el('td', undefined, formatDateTime(event.createdAt)))
 
@@ -515,6 +585,11 @@ async function startStatsApp(root: HTMLElement): Promise<void> {
       table.append(tbody)
       wrap.append(table)
       coinsSection.append(wrap)
+      const coinsNav = buildPaginationBar(state.coinsPage, filteredCoins.length, (nextPage) => {
+        state.coinsPage = nextPage
+        renderContent()
+      })
+      if (coinsNav) coinsSection.append(coinsNav)
     }
 
     clearAndAppend(contentHost, overviewSection, gamesSection, coinsSection)
