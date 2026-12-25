@@ -28,6 +28,11 @@ import {
   updateChaos
 } from './chaos.ts'
 import { type BuiltinHeroKey, isDecorFallbackSolid } from './sprites.ts'
+import {
+  type CaveDpadDirection,
+  computeEaseThrottle,
+  STEER_SPEED_SCALE_MAX
+} from './touch-controls.ts'
 
 export type SandboxEventKind = 'critterStampede' | 'foodRain' | 'megaMonster' | 'weaponPile'
 
@@ -369,6 +374,10 @@ export type InputState = {
   pointerOffsetY: number
   pointerIdleSec: number
   pointerAnchorAngle: number | null
+  touchJoystickActive: boolean
+  touchMoveX: number
+  touchMoveY: number
+  touchDpadDir: CaveDpadDirection | null
   swingQueued: boolean
   swapQueued: boolean
   honkQueued: boolean
@@ -443,7 +452,7 @@ const PLAYER_RADIUS_H = 32
 export const POINTER_DEADZONE_RADIUS_PX = 48
 export const POINTER_FULL_SPEED_RADIUS_PX = 155
 export const POINTER_CAPTURE_RADIUS_PX = 160
-export const POINTER_SPEED_SCALE_MAX = 0.78
+export const POINTER_SPEED_SCALE_MAX = STEER_SPEED_SCALE_MAX
 export const POINTER_AUTO_STOP_SEC = 4
 export const POINTER_AUTO_STOP_ARC_RAD = (5 * Math.PI) / 180
 const EASY_MODE_SHOOT_RANGE_PX = 360
@@ -524,7 +533,11 @@ export function createInputState(): InputState {
     pointerOffsetX: 0,
     pointerOffsetY: 0,
     swapQueued: false,
-    swingQueued: false
+    swingQueued: false,
+    touchDpadDir: null,
+    touchJoystickActive: false,
+    touchMoveX: 0,
+    touchMoveY: 0
   }
 }
 
@@ -908,6 +921,13 @@ function updatePlayer(sim: GameSimulation, input: InputState, dt: number): void 
     if (input.heldCodes.has('ArrowUp') || input.heldCodes.has('KeyW')) moveY -= 1
     if (input.heldCodes.has('ArrowDown') || input.heldCodes.has('KeyS')) moveY += 1
 
+    if (moveX === 0 && moveY === 0 && sim.story.location === 'cave' && input.touchDpadDir) {
+      if (input.touchDpadDir === 'ArrowLeft') moveX -= 1
+      else if (input.touchDpadDir === 'ArrowRight') moveX += 1
+      else if (input.touchDpadDir === 'ArrowUp') moveY -= 1
+      else moveY += 1
+    }
+
     const playerScale = getPlayerScale(p, sim.story.location === 'cave')
     const heroCenterX = p.x
     const heroCenterY = p.y - 28 * playerScale
@@ -918,6 +938,17 @@ function updatePlayer(sim: GameSimulation, input: InputState, dt: number): void 
       p.facingAngle = Math.atan2(moveY, moveX)
       if (moveX < -0.1) p.facingX = -1
       else if (moveX > 0.1) p.facingX = 1
+    } else if (input.touchJoystickActive && sim.story.location !== 'cave') {
+      // Floating ghost joystick feeds pre-damped velocity directly with no 4-second auto-stop.
+      const touchLen = Math.hypot(input.touchMoveX, input.touchMoveY)
+      if (touchLen > 0.001) {
+        moveX = input.touchMoveX
+        moveY = input.touchMoveY
+        moveLen = touchLen
+        p.facingAngle = Math.atan2(moveY, moveX)
+        if (moveX < -0.02) p.facingX = -1
+        else if (moveX > 0.02) p.facingX = 1
+      }
     } else if (input.pointerActive && sim.story.location !== 'cave') {
       // Steer toward the cursor once it leaves the cozy deadzone around the hero.
       let dx: number
@@ -963,13 +994,11 @@ function updatePlayer(sim: GameSimulation, input: InputState, dt: number): void 
             input.pointerActive = false
           }
         } else {
-          const rawThrottle = Math.min(
-            1,
+          const rawThrottle =
             (dist - POINTER_DEADZONE_RADIUS_PX) /
-              (POINTER_FULL_SPEED_RADIUS_PX - POINTER_DEADZONE_RADIUS_PX)
-          )
+            (POINTER_FULL_SPEED_RADIUS_PX - POINTER_DEADZONE_RADIUS_PX)
           // Gently eased & dampened curve so hitting the outer ring never feels runaway.
-          const throttle = Math.pow(rawThrottle, 1.35) * POINTER_SPEED_SCALE_MAX
+          const throttle = computeEaseThrottle(rawThrottle)
           moveX = (dx / dist) * throttle
           moveY = (dy / dist) * throttle
           moveLen = throttle

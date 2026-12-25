@@ -10,6 +10,8 @@ export const ARCADE_MESSAGES = {
   coinSingular: 'pièce',
   controlsHint:
     'Souris / trackpad ou flèches pour bouger · Clic / Espace pour taper · E pour monture',
+  controlsHintTouch:
+    'Glisse pour bouger · Bouton à droite pour taper ou monter · Flèches dans la grotte',
   defaultHeroes: {
     chaton: 'Chaton Fusée',
     patate: 'Patate Rigolo',
@@ -42,6 +44,8 @@ export const ARCADE_MESSAGES = {
   pickHero: 'Choisis ton personnage',
   pickPlayer: 'Qui joue ?',
   playAgainLater: 'C’est fini pour cette partie ! À bientôt !',
+  portraitNudge: 'Tourne ton écran pour mieux voir !',
+  portraitNudgeDismiss: 'Fermer',
   resumeSession: 'Reprendre la partie',
   scanLink: 'Scan / Ajout',
   sessionActiveBadge: 'Partie en cours',

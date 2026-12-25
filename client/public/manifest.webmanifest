@@ -1,0 +1,17 @@
+{
+  "name": "Le monde de Gaspacho",
+  "short_name": "Gaspacho",
+  "start_url": "/",
+  "display": "standalone",
+  "orientation": "any",
+  "background_color": "#faf5e8",
+  "theme_color": "#faf5e8",
+  "icons": [
+    {
+      "src": "/favicon.svg",
+      "sizes": "any",
+      "type": "image/svg+xml",
+      "purpose": "any"
+    }
+  ]
+}

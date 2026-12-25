@@ -1444,7 +1444,12 @@ function buildCutoutCard(root: HTMLElement): HTMLElement {
     if (!cropped || !point) return
 
     event.preventDefault()
-    syncBrushCursor(event.clientX, event.clientY)
+    if (event.pointerType === 'touch') {
+      lastPointerClient = null
+      hideBrushCursor()
+    } else {
+      syncBrushCursor(event.clientX, event.clientY)
+    }
 
     if (state.activeTool === 'magic-erase') {
       state.editHistory.push({
@@ -1485,7 +1490,12 @@ function buildCutoutCard(root: HTMLElement): HTMLElement {
   })
 
   canvas.addEventListener('pointermove', (event) => {
-    syncBrushCursor(event.clientX, event.clientY)
+    if (event.pointerType === 'touch') {
+      lastPointerClient = null
+      hideBrushCursor()
+    } else {
+      syncBrushCursor(event.clientX, event.clientY)
+    }
     if (!activeStroke || !liveStrokeRgba || activePointerId !== event.pointerId) return
     const cropped = state.cropped
     const point = getCanvasPoint(event)

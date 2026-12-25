@@ -156,6 +156,7 @@
 .stats-table-wrap {
   width: 100%;
   overflow-x: auto;
+  -webkit-overflow-scrolling: touch;
   border: 2px solid var(--border);
   border-radius: 14px;
   background: var(--paper-bg);
@@ -251,5 +252,9 @@
 
   .stats-players-grid {
     grid-template-columns: 1fr;
+  }
+
+  .stats-player-pill {
+    min-height: 40px;
   }
 }

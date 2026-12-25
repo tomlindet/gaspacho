@@ -7,7 +7,7 @@
 .arcade-overlay.is-farewell-mode {
   background: transparent;
   align-items: flex-end;
-  padding-bottom: 28px;
+  padding-bottom: max(28px, env(safe-area-inset-bottom));
   pointer-events: none;
 }
 
@@ -18,8 +18,8 @@
 
 .arcade-corner-tools {
   position: fixed;
-  top: 14px;
-  right: 16px;
+  top: max(14px, env(safe-area-inset-top));
+  right: max(16px, env(safe-area-inset-right));
   display: flex;
   gap: 8px;
   z-index: 40;
@@ -48,6 +48,7 @@
   position: relative;
   width: min(860px, 100%);
   max-height: calc(100vh - 76px);
+  max-height: calc(100dvh - 76px - env(safe-area-inset-top) - env(safe-area-inset-bottom));
   overflow-y: auto;
   display: flex;
   flex-direction: column;
@@ -367,10 +368,10 @@
 .timer-hud {
   --timer-urgency: 0;
   position: fixed;
-  top: 14px;
+  top: max(14px, env(safe-area-inset-top));
   left: 50%;
   transform: translateX(-50%);
-  width: min(520px, calc(100vw - 140px));
+  width: min(520px, calc(100vw - 140px - env(safe-area-inset-left) - env(safe-area-inset-right)));
   height: 36px;
   z-index: 25;
   pointer-events: none;
@@ -491,5 +492,176 @@
   }
   to {
     filter: brightness(1.3);
+  }
+}
+
+@keyframes timerShakeLeft {
+  0%,
+  100% {
+    transform: rotate(0deg);
+  }
+  25% {
+    transform: translateX(calc(-2px - var(--timer-urgency) * 5px)) rotate(-1deg);
+  }
+  75% {
+    transform: translateX(calc(2px + var(--timer-urgency) * 5px)) rotate(1deg);
+  }
+}
+
+/* Gentle non-blocking portrait rotation nudge pill */
+.portrait-nudge {
+  position: fixed;
+  bottom: max(14px, env(safe-area-inset-bottom));
+  left: 50%;
+  transform: translateX(-50%);
+  z-index: 45;
+  display: inline-flex;
+  align-items: center;
+  gap: 8px;
+  max-width: calc(100vw - 24px - env(safe-area-inset-left) - env(safe-area-inset-right));
+  padding: 8px 10px 8px 14px;
+  border: 2px solid var(--ink);
+  border-radius: var(--radius-hand);
+  background: rgba(255, 253, 247, 0.96);
+  color: var(--ink);
+  font-size: 0.95rem;
+  box-shadow: 0 3px 0 rgba(43, 41, 45, 0.16);
+}
+
+.portrait-nudge-text {
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+.portrait-nudge-close {
+  flex-shrink: 0;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  width: 28px;
+  height: 28px;
+  padding: 0;
+  border: 2px solid var(--ink);
+  border-radius: 50%;
+  background: var(--accent-gold);
+  color: var(--ink);
+  font-size: 1.15rem;
+  line-height: 1;
+  cursor: pointer;
+}
+
+@media (max-width: 640px) {
+  .arcade-overlay {
+    padding: max(12px, env(safe-area-inset-top)) max(12px, env(safe-area-inset-right))
+      max(12px, env(safe-area-inset-bottom)) max(12px, env(safe-area-inset-left));
+  }
+
+  .arcade-corner-tools {
+    top: max(10px, env(safe-area-inset-top));
+    right: max(10px, env(safe-area-inset-right));
+    gap: 6px;
+  }
+
+  .arcade-chip-btn {
+    padding: 6px 9px;
+    min-width: 36px;
+    min-height: 36px;
+    justify-content: center;
+    font-size: 0.92rem;
+  }
+
+  .arcade-chip-btn > span {
+    display: none;
+  }
+
+  .arcade-card {
+    padding: 18px 14px 22px;
+    gap: 12px;
+    max-height: calc(100dvh - 64px - env(safe-area-inset-top) - env(safe-area-inset-bottom));
+  }
+
+  .timer-hud {
+    top: max(10px, env(safe-area-inset-top));
+    left: max(10px, env(safe-area-inset-left));
+    transform: none;
+    width: calc(100vw - 152px - env(safe-area-inset-left) - env(safe-area-inset-right));
+    max-width: 360px;
+    height: 32px;
+  }
+
+  .timer-hud.is-urgent {
+    animation-name: timerShakeLeft;
+  }
+}
+
+@media (max-width: 560px) {
+  .player-grid,
+  .hero-grid {
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+    gap: 10px;
+  }
+
+  .player-tile,
+  .hero-tile {
+    padding: 12px 8px;
+    gap: 6px;
+  }
+
+  .player-avatar.is-slot-avatar,
+  .player-avatar-initial {
+    width: clamp(78px, 22vw, 110px);
+    height: clamp(78px, 22vw, 110px);
+  }
+
+  .player-avatar-initial {
+    font-size: 2.8rem;
+  }
+
+  .hero-portrait {
+    width: clamp(68px, 20vw, 96px);
+    height: clamp(68px, 20vw, 96px);
+  }
+
+  .player-name,
+  .hero-name {
+    font-size: 1.2rem;
+  }
+
+  .gold-coin {
+    width: 24px;
+    height: 24px;
+  }
+
+  .gold-coin-sprite {
+    width: 28px;
+    height: 28px;
+  }
+}
+
+@media (max-height: 520px) {
+  .arcade-overlay {
+    align-items: flex-start;
+    padding-top: max(54px, calc(env(safe-area-inset-top) + 46px));
+    padding-bottom: max(12px, env(safe-area-inset-bottom));
+  }
+
+  .arcade-card {
+    max-height: calc(100dvh - 68px - env(safe-area-inset-top) - env(safe-area-inset-bottom));
+    padding: 14px 18px 16px;
+    gap: 10px;
+  }
+
+  .player-avatar.is-slot-avatar,
+  .player-avatar-initial {
+    width: clamp(64px, 14vh, 100px);
+    height: clamp(64px, 14vh, 100px);
+  }
+
+  .player-avatar.is-large,
+  .player-avatar.is-slot-avatar.is-large,
+  .player-avatar-initial.is-large {
+    width: clamp(92px, 24vh, 140px);
+    height: clamp(92px, 24vh, 140px);
   }
 }

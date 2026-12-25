@@ -704,4 +704,22 @@
   .admin-assets-grid {
     grid-template-columns: 1fr;
   }
+
+  .admin-player-inline-controls {
+    flex-direction: column;
+    align-items: stretch;
+  }
+
+  .admin-inline-duration {
+    justify-content: space-between;
+  }
+
+  .admin-btn,
+  .admin-link-btn,
+  .admin-coin-btn,
+  .admin-inline-select,
+  .admin-tab,
+  .admin-checkbox-label {
+    min-height: 40px;
+  }
 }

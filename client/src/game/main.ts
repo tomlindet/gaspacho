@@ -1,6 +1,7 @@
 // Entry point for the arcade sandbox client (/, opening & closing wooden-letter splashes).
 import {
   type Asset,
+  FR,
   partitionAssetCatalog,
   SESSION_STATS_COUNT_DELTA_MAX,
   SESSION_STATS_FLUSH_INTERVAL_MS,
@@ -14,7 +15,7 @@ import { type ArcadeLaunchPayload, createArcadeUi } from './arcade-ui.ts'
 import { unlockAudio } from './audio.ts'
 import { triggerChaos } from './chaos.ts'
 import { createMusicController } from './music.ts'
-import { createGameRenderer } from './renderer.ts'
+import { computeWorldZoom, createGameRenderer } from './renderer.ts'
 import {
   clampPointerToCircle,
   createGameSimulation,
@@ -45,6 +46,18 @@ import {
   getTimerSnapshot,
   type VisualTimerState
 } from './timer.ts'
+import {
+  clearCaveDpad,
+  computeJoystickVector,
+  computeTouchControlsLayout,
+  createCaveDpadState,
+  createTouchOverlayState,
+  hitTestCircle,
+  hitTestDpad,
+  pressDpadPointer,
+  releaseDpadPointer,
+  stepCaveDpad
+} from './touch-controls.ts'
 
 const POINTER_LOCK_SENSITIVITY = 0.55
 
@@ -270,10 +283,72 @@ function bootArcade(
 
   const renderer = createGameRenderer(canvas, sprites)
 
+  const hasCoarsePointer =
+    typeof window.matchMedia === 'function' && window.matchMedia('(pointer: coarse)').matches
+  const touchOverlay = createTouchOverlayState(hasCoarsePointer)
+  const caveDpad = createCaveDpadState()
+  let joystickPointerId: number | null = null
+  let attackPointerId: number | null = null
+  let mountPointerId: number | null = null
+  let lastLocation: 'cave' | 'world' = 'world'
+
+  const resetTouchInputs = (): void => {
+    joystickPointerId = null
+    attackPointerId = null
+    mountPointerId = null
+    touchOverlay.joystickActive = false
+    touchOverlay.attackPressed = false
+    touchOverlay.mountPressed = false
+    touchOverlay.activeDpadDir = null
+    clearCaveDpad(caveDpad)
+    input.touchJoystickActive = false
+    input.touchMoveX = 0
+    input.touchMoveY = 0
+    input.touchDpadDir = null
+  }
+
+  // Gentle, non-blocking, dismissible portrait nudge on narrow coarse-pointer phones.
+  const portraitMedia =
+    typeof window.matchMedia === 'function'
+      ? window.matchMedia('(pointer: coarse) and (orientation: portrait) and (max-width: 560px)')
+      : null
+  let portraitNudgeDismissed = false
+  const portraitNudge = document.createElement('div')
+  portraitNudge.className = 'portrait-nudge'
+  portraitNudge.setAttribute('role', 'status')
+  const portraitNudgeText = document.createElement('span')
+  portraitNudgeText.className = 'portrait-nudge-text'
+  portraitNudgeText.textContent = FR.arcade.portraitNudge
+  const portraitNudgeClose = document.createElement('button')
+  portraitNudgeClose.type = 'button'
+  portraitNudgeClose.className = 'portrait-nudge-close'
+  portraitNudgeClose.setAttribute('aria-label', FR.arcade.portraitNudgeDismiss)
+  portraitNudgeClose.textContent = '×'
+  portraitNudgeClose.addEventListener('click', () => {
+    portraitNudgeDismissed = true
+    portraitNudge.hidden = true
+  })
+  portraitNudge.append(portraitNudgeText, portraitNudgeClose)
+  const syncPortraitNudge = (): void => {
+    portraitNudge.hidden = portraitNudgeDismissed || !(portraitMedia?.matches ?? false)
+  }
+  syncPortraitNudge()
+  portraitMedia?.addEventListener('change', syncPortraitNudge)
+  canvas.parentElement?.append(portraitNudge)
+
   const getViewportSize = (): { viewW: number; viewH: number } => ({
     viewH: Math.max(240, window.innerHeight),
     viewW: Math.max(320, window.innerWidth)
   })
+
+  const getWorldViewportSize = (): { viewW: number; viewH: number } => {
+    const raw = getViewportSize()
+    const zoom = computeWorldZoom(raw.viewW, raw.viewH)
+    return {
+      viewH: raw.viewH / zoom,
+      viewW: raw.viewW / zoom
+    }
+  }
 
   function startOpeningSplash(
     mode: 'opening-boot' | 'opening-launch',
@@ -342,8 +417,10 @@ function bootArcade(
     input.swapQueued = false
     input.honkQueued = false
     input.chaosQueued = false
+    resetTouchInputs()
+    lastLocation = 'world'
 
-    const { viewH, viewW } = getViewportSize()
+    const { viewH, viewW } = getWorldViewportSize()
     const worldSeed = payload.session?.worldSeed ?? Math.floor(Math.random() * 1_000_000)
     activeSim = createGameSimulation({
       assets: loadedAssets,
@@ -392,6 +469,7 @@ function bootArcade(
     input.heldCodes.clear()
     input.pointerActive = false
     input.pointerLocked = false
+    resetTouchInputs()
     timerHud.hide()
     music.setMode('silent')
     void arcadeUi.openHome()
@@ -428,9 +506,43 @@ function bootArcade(
 
   const updatePointerFromEvent = (event: PointerEvent): void => {
     const rect = canvas.getBoundingClientRect()
-    input.pointerOffsetX = event.clientX - rect.left - rect.width / 2
-    input.pointerOffsetY = event.clientY - rect.top - rect.height / 2
+    const zoom = computeWorldZoom(
+      rect.width || window.innerWidth,
+      rect.height || window.innerHeight
+    )
+    input.pointerOffsetX = (event.clientX - rect.left - rect.width / 2) / zoom
+    input.pointerOffsetY = (event.clientY - rect.top - rect.height / 2) / zoom
     input.pointerActive = true
+  }
+
+  const getCanvasPoint = (event: PointerEvent): { x: number; y: number } => {
+    const rect = canvas.getBoundingClientRect()
+    return {
+      x: event.clientX - rect.left,
+      y: event.clientY - rect.top
+    }
+  }
+
+  const captureCanvasPointer = (pointerId: number): void => {
+    try {
+      canvas.setPointerCapture(pointerId)
+    } catch {
+      // Ignore synthetic events or browsers that reject capture.
+    }
+  }
+
+  const syncTouchJoystick = (x: number, y: number): void => {
+    touchOverlay.joystickCurrentX = x
+    touchOverlay.joystickCurrentY = y
+    const vec = computeJoystickVector(
+      touchOverlay.joystickAnchorX,
+      touchOverlay.joystickAnchorY,
+      x,
+      y
+    )
+    input.touchJoystickActive = true
+    input.touchMoveX = vec.moveX
+    input.touchMoveY = vec.moveY
   }
 
   document.addEventListener('pointerlockchange', () => {
@@ -448,25 +560,37 @@ function bootArcade(
     }
   })
 
-  // Unlock Web Audio cleanly on any first user gesture, handle splash taps, and click-to-swing.
+  // Reliable iOS Safari Web Audio unlock on touchend in addition to pointerdown/keydown.
+  window.addEventListener(
+    'touchend',
+    () => {
+      unlockAudio()
+      music.unlock()
+    },
+    { passive: true }
+  )
+
+  // Unlock Web Audio cleanly on any first user gesture, handle splash taps, and route multi-touch controls.
   window.addEventListener(
     'pointerdown',
     (event) => {
       unlockAudio()
       music.unlock()
+      if (event.pointerType === 'touch') {
+        touchOverlay.active = true
+      }
       if (activeSplash) {
-        const rect = canvas.getBoundingClientRect()
-        const x = event.clientX - rect.left
-        const y = event.clientY - rect.top
-        const hitLetter = tapSplashAt(activeSplash, x, y)
+        const pt = getCanvasPoint(event)
+        const hitLetter = tapSplashAt(activeSplash, pt.x, pt.y)
         // Tapping empty space during an opening splash skips right ahead; letters just boing!
         if (!hitLetter && activeSplash.mode !== 'closing' && activeSplash.elapsedSec > 0.25) {
           finishOpeningSplash()
         }
         return
       }
-      if (!isPlaying || finaleTriggered || event.target !== canvas) return
-      const inCave = activeSim?.story.location === 'cave'
+      if (!isPlaying || finaleTriggered || !activeSim || event.target !== canvas) return
+      const inCave = activeSim.story.location === 'cave'
+
       if (event.pointerType !== 'touch') {
         if (!inCave && !input.pointerLocked) {
           updatePointerFromEvent(event)
@@ -475,8 +599,51 @@ function bootArcade(
         if (event.button === 0) {
           input.swingQueued = true
         }
-      } else if (!inCave) {
-        updatePointerFromEvent(event)
+        return
+      }
+
+      // Multi-touch controls tracked independently by pointerId.
+      const pt = getCanvasPoint(event)
+      const { viewH, viewW } = getViewportSize()
+      const layout = computeTouchControlsLayout(viewW, viewH, renderer.getSafeAreaInsets(), inCave)
+      const canShowMount =
+        activeSim.player.mount !== null || activeSim.mounts.some((m) => m.isNearby)
+
+      input.pointerActive = false
+
+      if (canShowMount && mountPointerId === null && hitTestCircle(pt.x, pt.y, layout.mount)) {
+        mountPointerId = event.pointerId
+        touchOverlay.mountPressed = true
+        input.swapQueued = true
+        captureCanvasPointer(event.pointerId)
+        return
+      }
+
+      if (attackPointerId === null && hitTestCircle(pt.x, pt.y, layout.attack)) {
+        attackPointerId = event.pointerId
+        touchOverlay.attackPressed = true
+        input.swingQueued = true
+        captureCanvasPointer(event.pointerId)
+        return
+      }
+
+      if (inCave) {
+        const dir = hitTestDpad(pt.x, pt.y, layout.dpad)
+        if (dir) {
+          touchOverlay.activeDpadDir = pressDpadPointer(caveDpad, event.pointerId, dir)
+          input.touchDpadDir = touchOverlay.activeDpadDir
+          captureCanvasPointer(event.pointerId)
+        }
+        return
+      }
+
+      if (joystickPointerId === null) {
+        joystickPointerId = event.pointerId
+        touchOverlay.joystickActive = true
+        touchOverlay.joystickAnchorX = pt.x
+        touchOverlay.joystickAnchorY = pt.y
+        syncTouchJoystick(pt.x, pt.y)
+        captureCanvasPointer(event.pointerId)
       }
     },
     { passive: true }
@@ -485,7 +652,29 @@ function bootArcade(
   window.addEventListener(
     'pointermove',
     (event) => {
-      if (!isPlaying || activeSplash || finaleTriggered) return
+      if (!isPlaying || activeSplash || finaleTriggered || !activeSim) return
+      if (event.pointerType === 'touch') {
+        const pt = getCanvasPoint(event)
+        if (event.pointerId === joystickPointerId && activeSim.story.location === 'world') {
+          syncTouchJoystick(pt.x, pt.y)
+          return
+        }
+        if (caveDpad.heldPointers.has(event.pointerId) && activeSim.story.location === 'cave') {
+          const { viewH, viewW } = getViewportSize()
+          const layout = computeTouchControlsLayout(
+            viewW,
+            viewH,
+            renderer.getSafeAreaInsets(),
+            true
+          )
+          const dir = hitTestDpad(pt.x, pt.y, layout.dpad, 10)
+          if (dir && dir !== caveDpad.heldPointers.get(event.pointerId)) {
+            touchOverlay.activeDpadDir = pressDpadPointer(caveDpad, event.pointerId, dir)
+            input.touchDpadDir = touchOverlay.activeDpadDir
+          }
+        }
+        return
+      }
       if (input.pointerLocked) {
         const clamped = clampPointerToCircle(
           input.pointerOffsetX + event.movementX * POINTER_LOCK_SENSITIVITY,
@@ -496,22 +685,36 @@ function bootArcade(
         input.pointerActive = true
         return
       }
-      // On touchscreens, only steer while a finger is actively pressed.
-      if (event.pointerType === 'touch' && event.buttons === 0) return
       updatePointerFromEvent(event)
     },
     { passive: true }
   )
 
-  window.addEventListener(
-    'pointerup',
-    (event) => {
-      if (event.pointerType === 'touch') {
-        input.pointerActive = false
-      }
-    },
-    { passive: true }
-  )
+  const handlePointerRelease = (event: PointerEvent): void => {
+    if (event.pointerType !== 'touch') return
+    if (event.pointerId === joystickPointerId) {
+      joystickPointerId = null
+      touchOverlay.joystickActive = false
+      input.touchJoystickActive = false
+      input.touchMoveX = 0
+      input.touchMoveY = 0
+    }
+    if (event.pointerId === attackPointerId) {
+      attackPointerId = null
+      touchOverlay.attackPressed = false
+    }
+    if (event.pointerId === mountPointerId) {
+      mountPointerId = null
+      touchOverlay.mountPressed = false
+    }
+    if (caveDpad.heldPointers.has(event.pointerId)) {
+      touchOverlay.activeDpadDir = releaseDpadPointer(caveDpad, event.pointerId)
+      input.touchDpadDir = touchOverlay.activeDpadDir
+    }
+  }
+
+  window.addEventListener('pointerup', handlePointerRelease, { passive: true })
+  window.addEventListener('pointercancel', handlePointerRelease, { passive: true })
 
   document.documentElement.addEventListener('pointerleave', () => {
     input.pointerActive = false
@@ -520,14 +723,17 @@ function bootArcade(
   window.addEventListener('blur', () => {
     input.heldCodes.clear()
     input.pointerActive = false
+    resetTouchInputs()
   })
 
   window.addEventListener('resize', () => {
     renderer.resize()
+    syncPortraitNudge()
     const { viewH, viewW } = getViewportSize()
     if (activeSim) {
-      activeSim.viewW = viewW
-      activeSim.viewH = viewH
+      const worldSize = getWorldViewportSize()
+      activeSim.viewW = worldSize.viewW
+      activeSim.viewH = worldSize.viewH
     }
     if (activeSplash) {
       resizeSplashScene(activeSplash, viewW, viewH)
@@ -586,6 +792,7 @@ function bootArcade(
     if (document.hidden) {
       input.heldCodes.clear()
       input.pointerActive = false
+      resetTouchInputs()
       flushSessionStats({ keepalive: true })
     }
   })
@@ -611,6 +818,15 @@ function bootArcade(
         flushSessionStats({ ended: true, keepalive: true })
       }
 
+      if (activeSim.story.location !== lastLocation) {
+        lastLocation = activeSim.story.location
+        resetTouchInputs()
+      }
+      if (activeSim.story.location === 'cave') {
+        touchOverlay.activeDpadDir = stepCaveDpad(caveDpad, rawDtSec)
+        input.touchDpadDir = touchOverlay.activeDpadDir
+      }
+
       stepSimulation(activeSim, input, rawDtSec)
       if (activeSim.story.location === 'cave' && input.pointerLocked) {
         releaseCursorCapture()
@@ -627,7 +843,7 @@ function bootArcade(
               : 'world'
         )
       }
-      renderer.render(activeSim, snapshot.sunsetAlpha, !finaleTriggered)
+      renderer.render(activeSim, snapshot.sunsetAlpha, !finaleTriggered, touchOverlay)
 
       if (finaleTriggered && activeSim.finaleElapsedSec >= 2.2 && !farewellShown && activeHero) {
         farewellShown = true

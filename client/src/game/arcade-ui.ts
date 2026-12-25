@@ -310,8 +310,9 @@ export function createArcadeUi(options: {
     muteBtn.type = 'button'
     muteBtn.className = 'arcade-chip-btn'
     const syncMuteLabel = (): void => {
-      if (isMuted()) setIconLabel(muteBtn, 'soundOff', FR.arcade.soundMuted)
-      else setIconLabel(muteBtn, 'soundOn', FR.arcade.soundToggle)
+      const label = isMuted() ? FR.arcade.soundMuted : FR.arcade.soundToggle
+      setIconLabel(muteBtn, isMuted() ? 'soundOff' : 'soundOn', label)
+      muteBtn.setAttribute('aria-label', label)
     }
     syncMuteLabel()
     muteBtn.addEventListener('click', () => {
@@ -322,11 +323,13 @@ export function createArcadeUi(options: {
     const scanLink = document.createElement('a')
     scanLink.href = '/scan/'
     scanLink.className = 'arcade-chip-btn'
+    scanLink.setAttribute('aria-label', FR.arcade.scanLink)
     setIconLabel(scanLink, 'camera', FR.arcade.scanLink)
 
     const adminLink = document.createElement('a')
     adminLink.href = '/admin/'
     adminLink.className = 'arcade-chip-btn'
+    adminLink.setAttribute('aria-label', FR.arcade.adminLink)
     setIconLabel(adminLink, 'key', FR.arcade.adminLink)
 
     bar.append(muteBtn, scanLink, adminLink)
@@ -615,7 +618,11 @@ export function createArcadeUi(options: {
 
       const hint = document.createElement('p')
       hint.className = 'arcade-controls-hint'
-      hint.textContent = FR.arcade.controlsHint
+      const isCoarsePointer =
+        typeof window !== 'undefined' &&
+        typeof window.matchMedia === 'function' &&
+        window.matchMedia('(pointer: coarse)').matches
+      hint.textContent = isCoarsePointer ? FR.arcade.controlsHintTouch : FR.arcade.controlsHint
       card.append(hint)
 
       container.append(card)

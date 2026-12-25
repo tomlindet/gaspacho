@@ -37,7 +37,8 @@ const REQUIRED_ASSET_FILES = [
   'admin/stats/index.html',
   'lab/index.html',
   'splash/index.html',
-  'favicon.svg'
+  'favicon.svg',
+  'manifest.webmanifest'
 ] as const
 
 const PLACEHOLDER_DB_IDS = new Set(['', 'local-dev-only', '00000000-0000-0000-0000-000000000000'])
