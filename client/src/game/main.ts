@@ -1,7 +1,6 @@
 // Entry point for the arcade sandbox client (/, opening & closing wooden-letter splashes).
 import {
   type Asset,
-  FR,
   partitionAssetCatalog,
   SESSION_STATS_COUNT_DELTA_MAX,
   SESSION_STATS_FLUSH_INTERVAL_MS,
@@ -306,35 +305,6 @@ function bootArcade(
     input.touchMoveY = 0
     input.touchDpadDir = null
   }
-
-  // Gentle, non-blocking, dismissible portrait nudge on narrow coarse-pointer phones.
-  const portraitMedia =
-    typeof window.matchMedia === 'function'
-      ? window.matchMedia('(pointer: coarse) and (orientation: portrait) and (max-width: 560px)')
-      : null
-  let portraitNudgeDismissed = false
-  const portraitNudge = document.createElement('div')
-  portraitNudge.className = 'portrait-nudge'
-  portraitNudge.setAttribute('role', 'status')
-  const portraitNudgeText = document.createElement('span')
-  portraitNudgeText.className = 'portrait-nudge-text'
-  portraitNudgeText.textContent = FR.arcade.portraitNudge
-  const portraitNudgeClose = document.createElement('button')
-  portraitNudgeClose.type = 'button'
-  portraitNudgeClose.className = 'portrait-nudge-close'
-  portraitNudgeClose.setAttribute('aria-label', FR.arcade.portraitNudgeDismiss)
-  portraitNudgeClose.textContent = '×'
-  portraitNudgeClose.addEventListener('click', () => {
-    portraitNudgeDismissed = true
-    portraitNudge.hidden = true
-  })
-  portraitNudge.append(portraitNudgeText, portraitNudgeClose)
-  const syncPortraitNudge = (): void => {
-    portraitNudge.hidden = portraitNudgeDismissed || !(portraitMedia?.matches ?? false)
-  }
-  syncPortraitNudge()
-  portraitMedia?.addEventListener('change', syncPortraitNudge)
-  canvas.parentElement?.append(portraitNudge)
 
   const getViewportSize = (): { viewW: number; viewH: number } => ({
     viewH: Math.max(240, window.innerHeight),
@@ -728,7 +698,6 @@ function bootArcade(
 
   window.addEventListener('resize', () => {
     renderer.resize()
-    syncPortraitNudge()
     const { viewH, viewW } = getViewportSize()
     if (activeSim) {
       const worldSize = getWorldViewportSize()

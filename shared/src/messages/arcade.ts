@@ -44,8 +44,6 @@ export const ARCADE_MESSAGES = {
   pickHero: 'Choisis ton personnage',
   pickPlayer: 'Qui joue ?',
   playAgainLater: 'C’est fini pour cette partie ! À bientôt !',
-  portraitNudge: 'Tourne ton écran pour mieux voir !',
-  portraitNudgeDismiss: 'Fermer',
   resumeSession: 'Reprendre la partie',
   scanLink: 'Scan / Ajout',
   sessionActiveBadge: 'Partie en cours',

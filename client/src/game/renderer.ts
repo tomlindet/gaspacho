@@ -176,8 +176,19 @@ export function createGameRenderer(canvas: HTMLCanvasElement, sprites: SpriteCac
 
     const shakeX = sim.shakeIntensity > 0.2 ? (Math.random() - 0.5) * sim.shakeIntensity * 2 : 0
     const shakeY = sim.shakeIntensity > 0.2 ? (Math.random() - 0.5) * sim.shakeIntensity * 2 : 0
+    // On mobile / compact screens, shift the camera slightly so the hero sits ~55% down in the
+    // overworld (clearing the top HUD), ~57% down in the boss arena (clearing the boss HP bar),
+    // and ~46% down in the Crystal Geode (clearing the bottom-center D-pad).
+    const cameraScreenOffsetY =
+      isTouchActive || worldZoom < 0.99
+        ? sim.story.location === 'cave'
+          ? -Math.round(viewH * 0.04)
+          : sim.story.pedestal.bossActive
+            ? Math.round(viewH * 0.07)
+            : Math.round(viewH * 0.05)
+        : 0
     const camLeft = sim.cameraX - worldViewW / 2 + shakeX
-    const camTop = sim.cameraY - worldViewH / 2 + shakeY
+    const camTop = sim.cameraY - (viewH / 2 + cameraScreenOffsetY) / worldZoom + shakeY
 
     // Base warm sketch paper background (slightly cooler tinted paper inside the Crystal Geode).
     ctx.fillStyle = sim.story.location === 'cave' ? '#ede4f5' : '#faf5e8'
@@ -468,7 +479,17 @@ export function createGameRenderer(canvas: HTMLCanvasElement, sprites: SpriteCac
       if (sim.story.location === 'world' && sim.story.pedestal.bossActive) {
         drawBossArenaFrame(ctx, sim, viewW, viewH, sim.elapsedSec, worldZoom)
       }
-      drawScreenHud(ctx, sim, sprites, viewW, viewH, worldZoom, safeAreaInsets, isTouchActive)
+      drawScreenHud(
+        ctx,
+        sim,
+        sprites,
+        viewW,
+        viewH,
+        worldZoom,
+        safeAreaInsets,
+        isTouchActive,
+        cameraScreenOffsetY
+      )
       if (sim.story.location === 'cave' && !isTouchActive) {
         drawCaveArrowKeysHint(ctx, sim, viewW, viewH)
       }
@@ -731,7 +752,7 @@ function drawEnemy(
   drawTinted(ctx, sprite, w, h, enemy.hitFlashSec > 0)
   ctx.restore()
 
-  // Translucent wobbly blue ice cube encasing frozen regular & mega enemies!
+  // Translucent wobbly Rough.js blue ice cube encasing frozen regular & mega enemies!
   if (enemy.frozenSec > 0) {
     const iceW = w * 1.12
     const iceH = h * 1.08
@@ -739,21 +760,39 @@ function drawEnemy(
     ctx.save()
     ctx.translate(enemy.x, enemy.y - hop + 4)
     ctx.rotate(wobble)
-    ctx.fillStyle = 'rgba(116, 192, 252, 0.42)'
-    ctx.strokeStyle = '#1c7ed6'
-    ctx.lineWidth = 3
-    ctx.beginPath()
-    ctx.roundRect(-iceW / 2, -iceH, iceW, iceH, 12)
-    ctx.fill()
-    ctx.stroke()
-    ctx.strokeStyle = 'rgba(255, 255, 255, 0.75)'
-    ctx.lineWidth = 2.5
-    ctx.beginPath()
-    ctx.moveTo(-iceW * 0.34, -iceH * 0.72)
-    ctx.lineTo(-iceW * 0.14, -iceH * 0.9)
-    ctx.moveTo(-iceW * 0.3, -iceH * 0.5)
-    ctx.lineTo(0, -iceH * 0.8)
-    ctx.stroke()
+    ctx.scale(iceW / 80, iceH / 80)
+    drawRoughCached(ctx, 'fx:frozen-cube', (gen) =>
+      gen.rectangle(
+        -40,
+        -80,
+        80,
+        80,
+        roughOpts('rgba(116, 192, 252, 0.44)', {
+          fillWeight: 2,
+          hachureGap: 5,
+          stroke: '#1c7ed6',
+          strokeWidth: 2.8
+        })
+      )
+    )
+    drawRoughCached(ctx, 'fx:frozen-glint-1', (gen) =>
+      gen.line(
+        -28,
+        -58,
+        -11,
+        -72,
+        roughOpts(undefined, { stroke: 'rgba(255, 255, 255, 0.85)', strokeWidth: 2.4 })
+      )
+    )
+    drawRoughCached(ctx, 'fx:frozen-glint-2', (gen) =>
+      gen.line(
+        -24,
+        -40,
+        0,
+        -64,
+        roughOpts(undefined, { stroke: 'rgba(255, 255, 255, 0.85)', strokeWidth: 2.4 })
+      )
+    )
     ctx.restore()
   } else if (enemy.chilledSec > 0) {
     // Frosty rim + tiny snowflake aura for the chilled Giga-Boss.
@@ -1278,8 +1317,17 @@ function drawFxParticles(ctx: CanvasRenderingContext2D, fx: readonly FxParticle[
     ctx.rotate(p.rotation)
 
     if (p.shape === 'confetti') {
-      ctx.fillStyle = p.color
-      ctx.fillRect(-p.size / 2, -p.size / 3, p.size, p.size * 0.66)
+      const scale = p.size / 18
+      ctx.scale(scale, scale)
+      drawRoughCached(ctx, `fx:confetti:${p.color}`, (gen) =>
+        gen.rectangle(
+          -9,
+          -6,
+          18,
+          12,
+          roughOpts(p.color, { hachureGap: 3, roughness: 1.1, strokeWidth: 1.6 })
+        )
+      )
     } else if (p.shape === 'circle') {
       ctx.fillStyle = p.color
       ctx.beginPath()
@@ -1331,46 +1379,50 @@ function drawScreenHud(
   viewH: number,
   worldZoom: number,
   insets: SafeAreaInsets,
-  isTouchActive: boolean
+  isTouchActive: boolean,
+  cameraScreenOffsetY: number
 ): void {
   const p = sim.player
 
   // Off-screen story compass beacons so kids can always spot where the Fairy, Magician, and Cave are!
   if (sim.story.location === 'world') {
-    drawStoryWayfinders(ctx, sim, viewW, viewH, worldZoom, insets)
+    drawStoryWayfinders(ctx, sim, viewW, viewH, worldZoom, insets, cameraScreenOffsetY)
   }
 
   // Active food power badge + permanent Fairy / Magician / Crystal boon icons (top-left).
-  // Offset downward below the compact timer bar on narrow screens so nothing overlaps.
+  // Offset downward below the compact timer bar on narrow portrait screens; shrink on short landscape.
   const isNarrow = viewW < 640
-  const badgeY = (isNarrow ? 66 : 44) + insets.top
-  let badgeX = 44 + insets.left
+  const isShortLandscape = !isNarrow && viewH < 520
+  const badgeScale = isShortLandscape ? 0.72 : 1
+  const badgeY = (isNarrow ? 66 : isShortLandscape ? 22 : 44) + insets.top
+  const badgeStep = isShortLandscape ? 40 : 56
+  let badgeX = (isShortLandscape ? 26 : 44) + insets.left
   let hasAnyBadge = false
   if (p.foodEffect) {
     const ratio = Math.max(0, p.foodEffectTimerSec / p.foodEffectDurationSec)
     const warnPulse =
       p.foodEffectTimerSec <= FOOD_EFFECT_WARN_SEC ? 1 + Math.sin(sim.elapsedSec * 14) * 0.1 : 1
-    drawPowerBadge(ctx, badgeX, badgeY, p.foodEffect, ratio, warnPulse)
-    badgeX += 64
+    drawPowerBadge(ctx, badgeX, badgeY, p.foodEffect, ratio, warnPulse * badgeScale)
+    badgeX += isShortLandscape ? 44 : 64
     hasAnyBadge = true
   }
   if (p.hasFairyBoon) {
-    drawPermanentBoonBadge(ctx, badgeX, badgeY, 'fairy', '#ff85b3')
-    badgeX += 56
+    drawPermanentBoonBadge(ctx, badgeX, badgeY, 'fairy', '#ff85b3', badgeScale)
+    badgeX += badgeStep
     hasAnyBadge = true
   }
   if (p.hasMagicianBoon) {
-    drawPermanentBoonBadge(ctx, badgeX, badgeY, 'wand', '#9775fa')
-    badgeX += 56
+    drawPermanentBoonBadge(ctx, badgeX, badgeY, 'wand', '#9775fa', badgeScale)
+    badgeX += badgeStep
     hasAnyBadge = true
   }
   if (p.hasCrystal) {
-    drawPermanentBoonBadge(ctx, badgeX, badgeY, 'crystal', '#3bc9db')
-    badgeX += 56
+    drawPermanentBoonBadge(ctx, badgeX, badgeY, 'crystal', '#3bc9db', badgeScale)
+    badgeX += badgeStep
     hasAnyBadge = true
   }
   if (p.hasBossCrown) {
-    drawPermanentBoonBadge(ctx, badgeX, badgeY, 'crown', '#f5c423')
+    drawPermanentBoonBadge(ctx, badgeX, badgeY, 'crown', '#f5c423', badgeScale)
     hasAnyBadge = true
   }
 
@@ -1378,8 +1430,15 @@ function drawScreenHud(
   const gigaBoss = sim.enemies.find((enemy) => enemy.isGigaBoss)
   let bossBarBottomY = 0
   if (gigaBoss) {
-    const bossTopY = (isNarrow ? (hasAnyBadge ? 104 : 62) : 70) + insets.top
-    bossBarBottomY = drawBossHealthBar(ctx, viewW, gigaBoss.hp, gigaBoss.maxHp, bossTopY)
+    const bossTopY = (isNarrow ? (hasAnyBadge ? 104 : 62) : isShortLandscape ? 36 : 70) + insets.top
+    bossBarBottomY = drawBossHealthBar(
+      ctx,
+      viewW,
+      gigaBoss.hp,
+      gigaBoss.maxHp,
+      bossTopY,
+      isShortLandscape
+    )
   }
 
   // Equipped weapon mini-sticker (bottom-left, hidden on touch where the Attack button shows it).
@@ -1425,7 +1484,8 @@ function drawStoryWayfinders(
   viewW: number,
   viewH: number,
   worldZoom: number,
-  insets: SafeAreaInsets
+  insets: SafeAreaInsets,
+  cameraScreenOffsetY: number
 ): void {
   const targets: {
     active: boolean
@@ -1476,10 +1536,11 @@ function drawStoryWayfinders(
     }
   ]
 
-  const isCompact = viewW < 600 || viewH < 480
-  const padX = (isCompact ? 46 : 68) + Math.max(insets.left, insets.right)
-  const padTop = (isCompact ? 86 : 98) + insets.top
-  const padBottom = (isCompact ? 92 : 104) + insets.bottom
+  const isShortLandscape = viewH < 520
+  const isCompact = viewW < 600 || isShortLandscape
+  const padX = (isShortLandscape ? 36 : isCompact ? 46 : 68) + Math.max(insets.left, insets.right)
+  const padTop = (isShortLandscape ? 46 : isCompact ? 86 : 98) + insets.top
+  const padBottom = (isShortLandscape ? 34 : isCompact ? 92 : 104) + insets.bottom
   const halfW = Math.max(60, viewW / 2 - padX)
   const halfH = Math.max(60, viewH / 2 - (padTop + padBottom) / 2)
   const centerX = viewW / 2
@@ -1488,7 +1549,7 @@ function drawStoryWayfinders(
   for (const target of targets) {
     if (!target.active) continue
     const screenX = (target.x - sim.cameraX) * worldZoom + viewW / 2
-    const screenY = (target.y - sim.cameraY) * worldZoom + viewH / 2
+    const screenY = (target.y - sim.cameraY) * worldZoom + viewH / 2 + cameraScreenOffsetY
     const isOnScreen =
       screenX >= 28 && screenX <= viewW - 28 && screenY >= 28 && screenY <= viewH - 28
 
@@ -1500,7 +1561,7 @@ function drawStoryWayfinders(
         68 + insets.top,
         Math.min(
           viewH - 80 - insets.bottom,
-          (target.onScreenArrowY - sim.cameraY) * worldZoom + viewH / 2 + bob
+          (target.onScreenArrowY - sim.cameraY) * worldZoom + viewH / 2 + cameraScreenOffsetY + bob
         )
       )
       const r = isCompact ? (target.prominent ? 22 : 19) : target.prominent ? 28 : 23
@@ -1563,7 +1624,17 @@ function drawStoryWayfinders(
     const t = Math.min(scaleX, scaleY)
     const bx = centerX + cos * t
     const by = centerY + sin * t
-    const radius = isCompact ? (target.prominent ? 28 : 24) : target.prominent ? 36 : 32
+    const radius = isShortLandscape
+      ? target.prominent
+        ? 21
+        : 18
+      : isCompact
+        ? target.prominent
+          ? 28
+          : 24
+        : target.prominent
+          ? 36
+          : 32
     const pulse =
       1 +
       Math.sin(sim.elapsedSec * (target.prominent ? 7.2 : 6.0)) * (target.prominent ? 0.14 : 0.11)
@@ -1618,30 +1689,32 @@ function drawStoryWayfinders(
       INK_HEX
     )
 
-    // Short French pill label underneath the badge
-    ctx.font = `${isCompact ? '14' : '17'}px ${HAND_FONT}`
-    const textW = ctx.measureText(target.label).width
-    const pillW = Math.round(textW + (isCompact ? 14 : 18))
-    const pillH = isCompact ? 20 : 24
-    const pillY = radius + 5
-    const pillFill = target.prominent ? '#fff4cc' : '#fffdf7'
-    ctx.save()
-    ctx.translate(-pillW / 2, pillY)
-    drawRoughCached(ctx, `wf-pill:${String(pillW)}:${String(pillH)}:${pillFill}`, (gen) =>
-      gen.rectangle(
-        0,
-        0,
-        pillW,
-        pillH,
-        roughOpts(pillFill, { fillStyle: 'solid', strokeWidth: 2.2 })
+    // Short French pill label underneath the badge (omitted on short landscape to keep playfield clear)
+    if (!isShortLandscape) {
+      ctx.font = `${isCompact ? '14' : '17'}px ${HAND_FONT}`
+      const textW = ctx.measureText(target.label).width
+      const pillW = Math.round(textW + (isCompact ? 14 : 18))
+      const pillH = isCompact ? 20 : 24
+      const pillY = radius + 5
+      const pillFill = target.prominent ? '#fff4cc' : '#fffdf7'
+      ctx.save()
+      ctx.translate(-pillW / 2, pillY)
+      drawRoughCached(ctx, `wf-pill:${String(pillW)}:${String(pillH)}:${pillFill}`, (gen) =>
+        gen.rectangle(
+          0,
+          0,
+          pillW,
+          pillH,
+          roughOpts(pillFill, { fillStyle: 'solid', strokeWidth: 2.2 })
+        )
       )
-    )
-    ctx.restore()
+      ctx.restore()
 
-    ctx.fillStyle = INK_HEX
-    ctx.textAlign = 'center'
-    ctx.textBaseline = 'middle'
-    ctx.fillText(target.label, 0, pillY + pillH / 2 + 1)
+      ctx.fillStyle = INK_HEX
+      ctx.textAlign = 'center'
+      ctx.textBaseline = 'middle'
+      ctx.fillText(target.label, 0, pillY + pillH / 2 + 1)
+    }
 
     ctx.restore()
   }
@@ -1652,10 +1725,12 @@ function drawPermanentBoonBadge(
   cx: number,
   cy: number,
   icon: IconName,
-  ringColor: string
+  ringColor: string,
+  scale = 1
 ): void {
   ctx.save()
   ctx.translate(cx, cy)
+  ctx.scale(scale, scale)
   drawRoughCached(ctx, 'hud:boon-bg', (gen) =>
     gen.circle(0, 0, 48, roughOpts('#fffdf7', { fillStyle: 'solid', strokeWidth: 2.6 }))
   )
@@ -1682,24 +1757,34 @@ function drawProjectile(
     ctx.beginPath()
     ctx.arc(0, 0, 22, 0, Math.PI * 2)
     ctx.fill()
-    // Teardrop flame body trailing behind velocity vector
-    ctx.fillStyle = '#f26419'
-    ctx.strokeStyle = INK_HEX
-    ctx.lineWidth = 2.5
-    ctx.beginPath()
-    ctx.moveTo(16, 0)
-    ctx.quadraticCurveTo(6, -13, -10, -8)
-    ctx.lineTo(-22, 0)
-    ctx.lineTo(-10, 8)
-    ctx.quadraticCurveTo(6, 13, 16, 0)
-    ctx.closePath()
-    ctx.fill()
-    ctx.stroke()
-    // Bright yellow-white core
-    ctx.fillStyle = '#ffe066'
-    ctx.beginPath()
-    ctx.arc(4, 0, 7, 0, Math.PI * 2)
-    ctx.fill()
+    // Teardrop Rough.js flame body trailing behind velocity vector
+    drawRoughCached(ctx, 'fx:fireball-body', (gen) =>
+      gen.polygon(
+        [
+          [17, 0],
+          [8, -11],
+          [-6, -9],
+          [-22, 0],
+          [-6, 9],
+          [8, 11]
+        ],
+        roughOpts('#f26419', { hachureGap: 3, strokeWidth: 2.4 })
+      )
+    )
+    // Bright yellow-white Rough.js core
+    drawRoughCached(ctx, 'fx:fireball-core', (gen) =>
+      gen.circle(
+        4,
+        0,
+        13,
+        roughOpts('#ffe066', {
+          fillStyle: 'solid',
+          roughness: 0.9,
+          stroke: '#f26419',
+          strokeWidth: 1.6
+        })
+      )
+    )
     ctx.restore()
     return
   }
@@ -2435,34 +2520,36 @@ function drawBossHealthBar(
   viewW: number,
   hp: number,
   maxHp: number,
-  topY = 70
+  topY = 70,
+  compact = false
 ): number {
   const hearts = Math.max(1, maxHp)
   const maxBarW = Math.max(140, viewW - 24)
-  const singleRowFits = hearts * 24 + 56 <= maxBarW
+  const maxSpacing = compact ? 18 : 24
+  const leadPad = compact ? 42 : 56
+  const singleRowFits = hearts * maxSpacing + leadPad <= maxBarW
   const twoRows = !singleRowFits && hearts > 10
   const cols = twoRows ? Math.ceil(hearts / 2) : hearts
-  const rowCount = twoRows ? 2 : 1
-  const availableForPips = Math.max(80, maxBarW - 56)
-  const spacing = Math.min(24, Math.max(14, Math.floor(availableForPips / cols)))
-  const pipDiameter = spacing <= 16 ? 11 : spacing <= 19 ? 13 : 15
-  const barH = twoRows ? 60 : 42
-  const pillW = Math.round(Math.min(maxBarW, cols * spacing + 56))
+  const availableForPips = Math.max(80, maxBarW - leadPad)
+  const spacing = Math.min(maxSpacing, Math.max(12, Math.floor(availableForPips / cols)))
+  const pipDiameter = compact ? 10 : spacing <= 16 ? 11 : spacing <= 19 ? 13 : 15
+  const barH = twoRows ? (compact ? 44 : 60) : compact ? 28 : 42
+  const pillW = Math.round(Math.min(maxBarW, cols * spacing + leadPad))
   const x = Math.round((viewW - pillW) / 2)
 
   ctx.save()
   ctx.translate(x, topY)
   drawRoughCached(ctx, `hud:boss-bar:${String(pillW)}:${String(barH)}`, (gen) =>
-    gen.rectangle(0, 0, pillW, barH, roughOpts('#fffdf7', { fillStyle: 'solid', strokeWidth: 2.8 }))
+    gen.rectangle(0, 0, pillW, barH, roughOpts('#fffdf7', { fillStyle: 'solid', strokeWidth: 2.4 }))
   )
 
-  drawIcon(ctx, 'crown', 24, barH / 2, 24, INK_HEX)
+  drawIcon(ctx, 'crown', compact ? 19 : 24, barH / 2, compact ? 18 : 24, INK_HEX)
 
   for (let i = 0; i < hearts; i++) {
     const row = twoRows ? Math.floor(i / cols) : 0
     const col = twoRows ? i % cols : i
-    const cx = 48 + col * spacing
-    const cy = twoRows ? (row === 0 ? 19 : 41) : 21
+    const cx = (compact ? 38 : 48) + col * spacing
+    const cy = twoRows ? (row === 0 ? barH * 0.32 : barH * 0.68) : barH / 2
     const filled = i < hp
     ctx.save()
     ctx.translate(cx, cy)
@@ -2471,13 +2558,13 @@ function drawBossHealthBar(
         0,
         0,
         pipDiameter,
-        roughOpts(filled ? '#df3b2c' : '#e6dfd0', { hachureGap: 2.6, strokeWidth: 2 })
+        roughOpts(filled ? '#df3b2c' : '#e6dfd0', { hachureGap: 2.6, strokeWidth: 1.8 })
       )
     )
     ctx.restore()
   }
   ctx.restore()
-  return topY + (rowCount > 1 ? 60 : 42)
+  return topY + barH
 }
 
 function drawCaveArrowKeysHint(
