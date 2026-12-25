@@ -156,8 +156,12 @@ export function computeTouchControlsLayout(
 
   const size = DPAD_BTN_SIZE_PX
   const gap = DPAD_BTN_GAP_PX
+  const cardPad = 10
+  const dpadGroupW = size * 3 + gap * 2
   const dpadBottomY = viewH - Math.max(16, insets.bottom + 14)
-  const centerX = viewW / 2
+  // On mobile landscape inside the geode, dock the D-pad at bottom-right so the central path stays clear.
+  const isLandscapeCave = inCave && viewW > viewH && viewH < 520
+  const centerX = isLandscapeCave ? viewW - rightPad - cardPad - dpadGroupW / 2 : viewW / 2
   const rowBottomY = dpadBottomY - size
   const rowTopY = rowBottomY - gap - size
 
@@ -168,11 +172,10 @@ export function computeTouchControlsLayout(
     { angle: 0, dir: 'ArrowRight', size, x: centerX + size / 2 + gap, y: rowBottomY }
   ]
 
-  const cardPad = 10
   const dpadCard = {
     h: size * 2 + gap + cardPad * 2,
-    w: size * 3 + gap * 2 + cardPad * 2,
-    x: centerX - (size * 3 + gap * 2) / 2 - cardPad,
+    w: dpadGroupW + cardPad * 2,
+    x: centerX - dpadGroupW / 2 - cardPad,
     y: rowTopY - cardPad
   }
 

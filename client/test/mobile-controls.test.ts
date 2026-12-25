@@ -178,5 +178,13 @@ describe('cave D-pad and touch hitboxes', () => {
       true
     )
     expect(narrowCave.attack.cy).toBeLessThan(layout.attack.cy)
+
+    const landscapeCave = computeTouchControlsLayout(
+      844,
+      390,
+      { bottom: 0, left: 0, right: 0, top: 0 },
+      true
+    )
+    expect(landscapeCave.dpadCard.x).toBeGreaterThan(844 / 2)
   })
 })

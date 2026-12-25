@@ -501,8 +501,10 @@ export function createGameRenderer(canvas: HTMLCanvasElement, sprites: SpriteCac
         } else if (inCave) {
           drawCaveTouchDpad(ctx, layout, touchState.activeDpadDir)
         }
-        const canShowMount = sim.player.mount !== null || sim.mounts.some((m) => m.isNearby)
-        drawTouchActionButtons(ctx, sim, sprites, layout, touchState, canShowMount)
+        if (!inCave) {
+          const canShowMount = sim.player.mount !== null || sim.mounts.some((m) => m.isNearby)
+          drawTouchActionButtons(ctx, sim, sprites, layout, touchState, canShowMount)
+        }
       }
       if (sim.story.pedestal.bossActive && sim.story.pedestal.bossSplashTimerSec > 0) {
         drawBossSplashOverlay(ctx, sim, sprites, viewW, viewH)
@@ -983,16 +985,26 @@ function drawKeyPromptBubble(
   ctx.roundRect(-size / 2, -size + 5, size, size, 12)
   ctx.fill()
 
-  // Keycap face in bright golden yellow.
+  // Light cream-gold keycap backing so the dark 3D shadow lip never bleeds through the hachures.
+  ctx.fillStyle = '#fff4cc'
+  ctx.beginPath()
+  ctx.roundRect(-size / 2, -size, size, size, 10)
+  ctx.fill()
+
+  // Keycap face in bright golden yellow Rough.js hachures.
   drawRoughCached(ctx, 'hud:key-prompt-face', (gen) =>
     gen.rectangle(-size / 2, -size, size, size, roughOpts('#f5c423'))
   )
 
-  // Large high-contrast letter.
-  ctx.fillStyle = INK_HEX
-  ctx.font = `28px ${HAND_FONT}`
+  // Large high-contrast letter in front of the hachures with a crisp white sticker border.
+  ctx.font = `30px ${HAND_FONT}`
   ctx.textAlign = 'center'
   ctx.textBaseline = 'middle'
+  ctx.lineJoin = 'round'
+  ctx.strokeStyle = '#fffdf7'
+  ctx.lineWidth = 8
+  ctx.strokeText(keyLetter, 0, -size / 2 + 2)
+  ctx.fillStyle = INK_HEX
   ctx.fillText(keyLetter, 0, -size / 2 + 2)
   ctx.restore()
 }
@@ -1329,17 +1341,29 @@ function drawFxParticles(ctx: CanvasRenderingContext2D, fx: readonly FxParticle[
         )
       )
     } else if (p.shape === 'circle') {
-      ctx.fillStyle = p.color
-      ctx.beginPath()
-      ctx.arc(0, 0, p.size * (1.2 - alpha * 0.3), 0, Math.PI * 2)
-      ctx.fill()
+      const r = p.size * (1.2 - alpha * 0.3)
+      const scale = Math.max(0.25, r / 12)
+      ctx.scale(scale, scale)
+      drawRoughCached(ctx, `fx:circle:${p.color}`, (gen) =>
+        gen.circle(
+          0,
+          0,
+          24,
+          roughOpts(p.color, { hachureGap: 3.5, roughness: 1.1, stroke: p.color, strokeWidth: 1.8 })
+        )
+      )
     } else if (p.shape === 'ring') {
       const expand = 1 + (1 - alpha) * 1.4
-      ctx.strokeStyle = p.color
-      ctx.lineWidth = 4 * alpha
-      ctx.beginPath()
-      ctx.arc(0, 0, p.size * expand, 0, Math.PI * 2)
-      ctx.stroke()
+      const scale = Math.max(0.25, (p.size * expand) / 48)
+      ctx.scale(scale, scale)
+      drawRoughCached(ctx, `fx:ring:${p.color}`, (gen) =>
+        gen.circle(
+          0,
+          0,
+          96,
+          roughOpts(undefined, { roughness: 1.2, stroke: p.color, strokeWidth: 3.2 })
+        )
+      )
     } else {
       drawStarShape(ctx, 0, 0, p.size, p.color)
     }
@@ -1390,20 +1414,20 @@ function drawScreenHud(
   }
 
   // Active food power badge + permanent Fairy / Magician / Crystal boon icons (top-left).
-  // Offset downward below the compact timer bar on narrow portrait screens; shrink on short landscape.
+  // Offset downward below the compact timer bar on narrow portrait screens; shrink on compact viewports.
   const isNarrow = viewW < 640
   const isShortLandscape = !isNarrow && viewH < 520
-  const badgeScale = isShortLandscape ? 0.72 : 1
-  const badgeY = (isNarrow ? 66 : isShortLandscape ? 22 : 44) + insets.top
-  const badgeStep = isShortLandscape ? 40 : 56
-  let badgeX = (isShortLandscape ? 26 : 44) + insets.left
+  const badgeScale = isShortLandscape ? 0.72 : isNarrow ? 0.8 : 1
+  const badgeY = (isNarrow ? 78 : isShortLandscape ? 22 : 44) + insets.top
+  const badgeStep = isShortLandscape ? 40 : isNarrow ? 46 : 56
+  let badgeX = (isShortLandscape ? 26 : isNarrow ? 34 : 44) + insets.left
   let hasAnyBadge = false
   if (p.foodEffect) {
     const ratio = Math.max(0, p.foodEffectTimerSec / p.foodEffectDurationSec)
     const warnPulse =
       p.foodEffectTimerSec <= FOOD_EFFECT_WARN_SEC ? 1 + Math.sin(sim.elapsedSec * 14) * 0.1 : 1
     drawPowerBadge(ctx, badgeX, badgeY, p.foodEffect, ratio, warnPulse * badgeScale)
-    badgeX += isShortLandscape ? 44 : 64
+    badgeX += isShortLandscape ? 44 : isNarrow ? 50 : 64
     hasAnyBadge = true
   }
   if (p.hasFairyBoon) {
@@ -2056,7 +2080,7 @@ function drawCrystalCaveInterior(
   ctx.fill()
   ctx.stroke()
 
-  // Soft felt-tip marker goo swirls & popping pastel bubbles!
+  // Soft felt-tip Rough.js marker goo bubbles!
   for (let i = 0; i < 28; i++) {
     const a = i * 2.39996
     const frac = 0.22 + ((i * 0.19) % 0.62)
@@ -2064,13 +2088,25 @@ function drawCrystalCaveInterior(
     const cycle = (sim.elapsedSec * 0.85 + i * 0.37) % 1
     const radius = 5 + cycle * 11
     const alpha = Math.sin(cycle * Math.PI) * 0.55
-    ctx.strokeStyle = `rgba(255, 253, 247, ${alpha.toFixed(3)})`
-    ctx.fillStyle = `rgba(236, 136, 178, ${(alpha * 0.38).toFixed(3)})`
-    ctx.lineWidth = 2.4
-    ctx.beginPath()
-    ctx.arc(pt.x, pt.y, radius, 0, Math.PI * 2)
-    ctx.fill()
-    ctx.stroke()
+    if (alpha <= 0.03) continue
+    ctx.save()
+    ctx.globalAlpha = alpha
+    ctx.translate(pt.x, pt.y)
+    ctx.scale(radius / 16, radius / 16)
+    drawRoughCached(ctx, 'cave:goo-bubble', (gen) =>
+      gen.circle(
+        0,
+        0,
+        32,
+        roughOpts('rgba(236, 136, 178, 0.38)', {
+          fillStyle: 'solid',
+          roughness: 1.4,
+          stroke: '#fffdf7',
+          strokeWidth: 2.6
+        })
+      )
+    )
+    ctx.restore()
   }
   ctx.restore()
 
@@ -2132,50 +2168,66 @@ function drawCrystalCaveInterior(
     ctx.stroke()
 
     // Inner parchment wash + dashed marker center stitch
+    // Inner parchment wash + sketchy Rough.js center guide stitch
     ctx.strokeStyle = '#f3e5c7'
     ctx.lineWidth = CAVE_PATH_HALF_WIDTH * 1.38
     tracePath()
     ctx.stroke()
 
-    ctx.strokeStyle = 'rgba(155, 86, 48, 0.25)'
-    ctx.lineWidth = 3
-    ctx.setLineDash([10, 12])
-    tracePath()
-    ctx.stroke()
-    ctx.setLineDash([])
+    const pathKey = cave.path
+      .map((pt) => `${String(Math.round(pt.x))},${String(Math.round(pt.y))}`)
+      .join(';')
+    drawRoughCached(ctx, `cave:path-stitch:${pathKey}`, (gen) =>
+      gen.linearPath(
+        cave.path.map((pt): [number, number] => [pt.x, pt.y]),
+        roughOpts(undefined, {
+          roughness: 1.5,
+          stroke: 'rgba(155, 86, 48, 0.32)',
+          strokeLineDash: [12, 12],
+          strokeWidth: 3
+        })
+      )
+    )
     ctx.restore()
   }
 
-  // Start / Exit paper-craft pad (bottom)
+  // Start / Exit Rough.js paper-craft pad (bottom)
   ctx.save()
-  ctx.fillStyle = '#faf5e8'
-  ctx.strokeStyle = INK_HEX
-  ctx.lineWidth = 4
-  ctx.beginPath()
-  ctx.arc(CAVE_EXIT_X, CAVE_EXIT_Y, CAVE_START_PAD_RADIUS, 0, Math.PI * 2)
-  ctx.fill()
-  ctx.stroke()
+  ctx.translate(CAVE_EXIT_X, CAVE_EXIT_Y)
+  drawRoughCached(ctx, 'cave:exit-pad', (gen) =>
+    gen.circle(
+      0,
+      0,
+      CAVE_START_PAD_RADIUS * 2,
+      roughOpts('#faf5e8', { fillStyle: 'solid', strokeWidth: 3.4 })
+    )
+  )
   ctx.restore()
 
-  // Crystal Sanctuary paper-craft pad (top)
+  // Crystal Sanctuary Rough.js paper-craft pad (top)
   ctx.save()
-  ctx.fillStyle = '#faf5e8'
-  ctx.strokeStyle = INK_HEX
-  ctx.lineWidth = 4
-  ctx.beginPath()
-  ctx.arc(CAVE_CRYSTAL_X, CAVE_CRYSTAL_Y, CAVE_CRYSTAL_PAD_RADIUS, 0, Math.PI * 2)
-  ctx.fill()
-  ctx.stroke()
-
-  ctx.fillStyle = 'rgba(41, 163, 214, 0.2)'
-  ctx.strokeStyle = '#29a3d6'
-  ctx.lineWidth = 3.5
-  ctx.setLineDash([8, 6])
-  ctx.beginPath()
-  ctx.arc(CAVE_CRYSTAL_X, CAVE_CRYSTAL_Y, CAVE_CRYSTAL_PAD_RADIUS - 13, 0, Math.PI * 2)
-  ctx.fill()
-  ctx.stroke()
-  ctx.setLineDash([])
+  ctx.translate(CAVE_CRYSTAL_X, CAVE_CRYSTAL_Y)
+  drawRoughCached(ctx, 'cave:crystal-pad', (gen) =>
+    gen.circle(
+      0,
+      0,
+      CAVE_CRYSTAL_PAD_RADIUS * 2,
+      roughOpts('#faf5e8', { fillStyle: 'solid', strokeWidth: 3.4 })
+    )
+  )
+  drawRoughCached(ctx, 'cave:crystal-pad-ring', (gen) =>
+    gen.circle(
+      0,
+      0,
+      (CAVE_CRYSTAL_PAD_RADIUS - 13) * 2,
+      roughOpts('rgba(41, 163, 214, 0.22)', {
+        hachureGap: 4.5,
+        stroke: '#29a3d6',
+        strokeLineDash: [9, 6],
+        strokeWidth: 3.2
+      })
+    )
+  )
   ctx.restore()
 
   // Lush Potion-Craft-style dense crystal growth lining the potato geode walls using the uploaded crystal sprite!
@@ -2880,11 +2932,23 @@ function drawPowerBadge(
     gen.circle(0, 0, 56, roughOpts('#fffdf7', { fillStyle: 'solid', strokeWidth: 2.8 }))
   )
 
-  ctx.strokeStyle = FOOD_EFFECT_COLORS[effect]
-  ctx.lineWidth = 6
-  ctx.beginPath()
-  ctx.arc(0, 0, 22, -Math.PI / 2, -Math.PI / 2 + Math.PI * 2 * ratio)
-  ctx.stroke()
+  const steps = Math.max(0, Math.min(24, Math.round(ratio * 24)))
+  if (steps > 0) {
+    const endAngle = -Math.PI / 2 + (Math.PI * 2 * steps) / 24
+    const arcColor = FOOD_EFFECT_COLORS[effect]
+    drawRoughCached(ctx, `hud:power-arc:${arcColor}:${String(steps)}`, (gen) =>
+      gen.arc(
+        0,
+        0,
+        44,
+        44,
+        -Math.PI / 2,
+        endAngle,
+        false,
+        roughOpts(undefined, { roughness: 1.1, stroke: arcColor, strokeWidth: 4.6 })
+      )
+    )
+  }
 
   drawIcon(ctx, icons[effect], 0, 0, 24, INK_HEX)
   ctx.restore()
@@ -2947,19 +3011,27 @@ function drawFoodEffectOverlay(
 
   switch (effect) {
     case 'turbo': {
-      // Animated comic speed lines / wind streaks around all four edges.
-      ctx.strokeStyle = 'rgba(245, 196, 35, 0.72)'
-      ctx.lineWidth = 3.5
-      ctx.lineCap = 'round'
+      // Animated Rough.js comic speed lines / wind streaks around all four edges.
       for (let i = 0; i < 20; i++) {
         const angle = (i * Math.PI * 2) / 20 + Math.sin(t * 3 + i) * 0.03
         const pulse = (t * 2.4 + i * 0.37) % 1
         const rStart = outerR * (0.76 - pulse * 0.1)
         const rEnd = outerR * (0.98 - pulse * 0.05)
-        ctx.beginPath()
-        ctx.moveTo(cx + Math.cos(angle) * rStart, cy + Math.sin(angle) * rStart)
-        ctx.lineTo(cx + Math.cos(angle) * rEnd, cy + Math.sin(angle) * rEnd)
-        ctx.stroke()
+        const len = Math.max(20, rEnd - rStart)
+        ctx.save()
+        ctx.translate(cx + Math.cos(angle) * rStart, cy + Math.sin(angle) * rStart)
+        ctx.rotate(angle)
+        ctx.scale(len / 80, 1)
+        drawRoughCached(ctx, 'overlay:turbo-line', (gen) =>
+          gen.line(
+            0,
+            0,
+            80,
+            0,
+            roughOpts(undefined, { stroke: 'rgba(245, 196, 35, 0.78)', strokeWidth: 3.2 })
+          )
+        )
+        ctx.restore()
       }
       break
     }
@@ -2996,18 +3068,25 @@ function drawFoodEffectOverlay(
       break
     }
     case 'tiny': {
-      // Soft magnifying-glass vignette frame around edges.
+      // Soft magnifying-glass Rough.js vignette frame around edges.
       const grad = ctx.createRadialGradient(cx, cy, innerR * 1.02, cx, cy, outerR)
       grad.addColorStop(0, 'rgba(41, 163, 214, 0)')
       grad.addColorStop(0.8, 'rgba(41, 163, 214, 0.12)')
       grad.addColorStop(1, 'rgba(30, 62, 86, 0.32)')
       ctx.fillStyle = grad
       ctx.fillRect(0, 0, viewW, viewH)
-      ctx.strokeStyle = 'rgba(255, 253, 247, 0.55)'
-      ctx.lineWidth = 4
-      ctx.beginPath()
-      ctx.ellipse(cx, cy, viewW * 0.45, viewH * 0.44, 0, 0, Math.PI * 2)
-      ctx.stroke()
+      ctx.save()
+      ctx.translate(cx, cy)
+      ctx.scale((viewW * 0.9) / 200, (viewH * 0.88) / 200)
+      drawRoughCached(ctx, 'overlay:tiny-lens', (gen) =>
+        gen.circle(
+          0,
+          0,
+          200,
+          roughOpts(undefined, { stroke: 'rgba(255, 253, 247, 0.6)', strokeWidth: 2 })
+        )
+      )
+      ctx.restore()
       break
     }
     case 'fire': {
@@ -3023,10 +3102,25 @@ function drawFoodEffectOverlay(
         const edgeSide = i % 2 === 0 ? 0.04 + ((i * 0.012) % 0.08) : 0.96 - ((i * 0.012) % 0.08)
         const x = viewW * edgeSide + Math.sin(t * 4 + i * 2) * 14
         const y = viewH - ((t * 75 + i * 93) % (viewH * 0.92))
-        ctx.fillStyle = i % 2 === 0 ? '#ffd43b' : '#ff7b00'
-        ctx.beginPath()
-        ctx.arc(x, y, 4 + (i % 3), 0, Math.PI * 2)
-        ctx.fill()
+        const emberColor = i % 2 === 0 ? '#ffd43b' : '#ff7b00'
+        const scale = (4 + (i % 3)) / 8
+        ctx.save()
+        ctx.translate(x, y)
+        ctx.scale(scale, scale)
+        drawRoughCached(ctx, `overlay:ember:${emberColor}`, (gen) =>
+          gen.circle(
+            0,
+            0,
+            16,
+            roughOpts(emberColor, {
+              fillStyle: 'solid',
+              roughness: 1.2,
+              stroke: '#df3b2c',
+              strokeWidth: 1.8
+            })
+          )
+        )
+        ctx.restore()
       }
       break
     }
@@ -3182,14 +3276,23 @@ function drawCaveTouchDpad(
   const { dpad, dpadCard } = layout
   ctx.save()
 
-  // Soft translucent paper backing card so the D-pad stands out cleanly over purple goo.
-  ctx.fillStyle = 'rgba(255, 253, 247, 0.86)'
-  ctx.strokeStyle = INK_HEX
-  ctx.lineWidth = 3
-  ctx.beginPath()
-  ctx.roundRect(dpadCard.x, dpadCard.y, dpadCard.w, dpadCard.h, 18)
-  ctx.fill()
-  ctx.stroke()
+  // Soft translucent Rough.js paper backing card so the D-pad stands out cleanly over purple goo.
+  ctx.save()
+  ctx.translate(dpadCard.x, dpadCard.y)
+  ctx.globalAlpha = 0.88
+  drawRoughCached(
+    ctx,
+    `touch:dpad-card:${String(Math.round(dpadCard.w))}:${String(Math.round(dpadCard.h))}`,
+    (gen) =>
+      gen.rectangle(
+        0,
+        0,
+        Math.round(dpadCard.w),
+        Math.round(dpadCard.h),
+        roughOpts('#fffdf7', { fillStyle: 'solid', strokeWidth: 2.8 })
+      )
+  )
+  ctx.restore()
 
   for (const btn of dpad) {
     const isActive = activeDir === btn.dir

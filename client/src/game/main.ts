@@ -581,6 +581,16 @@ function bootArcade(
 
       input.pointerActive = false
 
+      if (inCave) {
+        const dir = hitTestDpad(pt.x, pt.y, layout.dpad)
+        if (dir) {
+          touchOverlay.activeDpadDir = pressDpadPointer(caveDpad, event.pointerId, dir)
+          input.touchDpadDir = touchOverlay.activeDpadDir
+          captureCanvasPointer(event.pointerId)
+        }
+        return
+      }
+
       if (canShowMount && mountPointerId === null && hitTestCircle(pt.x, pt.y, layout.mount)) {
         mountPointerId = event.pointerId
         touchOverlay.mountPressed = true
@@ -594,16 +604,6 @@ function bootArcade(
         touchOverlay.attackPressed = true
         input.swingQueued = true
         captureCanvasPointer(event.pointerId)
-        return
-      }
-
-      if (inCave) {
-        const dir = hitTestDpad(pt.x, pt.y, layout.dpad)
-        if (dir) {
-          touchOverlay.activeDpadDir = pressDpadPointer(caveDpad, event.pointerId, dir)
-          input.touchDpadDir = touchOverlay.activeDpadDir
-          captureCanvasPointer(event.pointerId)
-        }
         return
       }
 
