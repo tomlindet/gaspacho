@@ -184,7 +184,7 @@ function checkConfiguration(config: WorkerConfig): void {
   const customDomain = getCustomDomainHost(config)
   if (!customDomain) {
     problems.push(
-      'A custom_domain route (e.g. gaspacho.lindet.fr) must be set in worker/wrangler.jsonc'
+      'A custom_domain route (e.g. gaspacho.example.com) must be set in worker/wrangler.jsonc'
     )
   }
   if (config.workers_dev !== false) {

@@ -634,33 +634,6 @@ export function createArcadeUi(options: {
       title.textContent = FR.arcade.pickHero
       card.append(title)
 
-      const modeGroup = document.createElement('div')
-      modeGroup.className = 'mode-pill-group'
-      modeGroup.setAttribute('role', 'group')
-      const modeChoices: { mode: RoomMode; label: string }[] = [
-        { label: FR.multiplayer.modeCoopLabel, mode: 'coop' },
-        { label: FR.multiplayer.modeDuelLabel, mode: 'duel' }
-      ]
-      for (const choice of modeChoices) {
-        const pill = document.createElement('button')
-        pill.type = 'button'
-        const isActive = screen.selectedMode === choice.mode
-        pill.className = isActive ? 'mode-pill is-active' : 'mode-pill'
-        pill.setAttribute('aria-pressed', String(isActive))
-        pill.disabled = screen.busy
-        pill.textContent = choice.label
-        pill.addEventListener('click', () => {
-          if (screen.phase !== 'hero-pick' || screen.busy || screen.selectedMode === choice.mode) {
-            return
-          }
-          playSound('stepHop')
-          screen = { ...screen, selectedMode: choice.mode }
-          render()
-        })
-        modeGroup.append(pill)
-      }
-      card.append(modeGroup)
-
       if (screen.errorText) {
         const errP = document.createElement('p')
         errP.className = 'arcade-notice'
@@ -784,23 +757,7 @@ export function createArcadeUi(options: {
         })
       })
 
-      const duelBtn = document.createElement('button')
-      duelBtn.type = 'button'
-      duelBtn.className = 'big-arcade-btn'
-      duelBtn.textContent = FR.multiplayer.duelButton
-      duelBtn.addEventListener('click', () => {
-        launchGame({
-          hero,
-          isFreePlay: false,
-          joinRoom: null,
-          mode: 'duel',
-          player,
-          session,
-          showPlayerBadges: player.showPlayerBadges
-        })
-      })
-
-      altRow.append(soloBtn, duelBtn)
+      altRow.append(soloBtn)
       card.append(altRow)
       container.append(card)
       return

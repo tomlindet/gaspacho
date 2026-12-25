@@ -36,8 +36,16 @@ pnpm --filter @gaspacho/worker exec wrangler d1 create gaspacho
 pnpm --filter @gaspacho/worker exec wrangler r2 bucket create gaspacho-media
 ```
 
-### 3. Configure `worker/wrangler.jsonc` & `client/cloudflare.config.ts`
-Update these fields with your own values:
+### 3. Configure Cloudflare & optional local copy
+Copy the tracked example configs (your real files are gitignored):
+```bash
+cp worker/wrangler.example.jsonc worker/wrangler.jsonc
+cp client/cloudflare.example.config.ts client/cloudflare.config.ts
+# Optional: customize the guardian name shown in French UI copy (defaults to "un adulte")
+cp .env.local.example .env.local
+```
+
+Then update `worker/wrangler.jsonc` and `client/cloudflare.config.ts` with your own values:
 - `account_id`: your Cloudflare Account ID
 - `routes`: your custom domain (or remove `routes` and set `"workers_dev": true` to serve on `*.workers.dev`)
 - `d1_databases[0].database_id`: the D1 ID printed in step 2
@@ -80,6 +88,8 @@ pnpm deploy
 
 ---
 
-## License
+## Credits & License
 
-[MIT](./LICENSE)
+- **Music**: *Heavy Interlude*, *Lord of the Land*, *Myst on the Moor*, *Pippin the Hunchback*, and *The Britons* by **Kevin MacLeod** ([incompetech.com](https://incompetech.com)), licensed under Creative Commons: By Attribution 4.0 ([CC BY 4.0](https://creativecommons.org/licenses/by/4.0/)).
+- **Font**: Patrick Hand (SIL Open Font License, see `client/public/fonts/patrick-hand-OFL.txt`).
+- **Code**: [MIT](./LICENSE)

@@ -1,6 +1,14 @@
 // French UI copy for the play screen, visual timer, hero picker, and sandbox events.
 import type { FoodEffect } from '../constants.ts'
 
+function readGuardianName(): string {
+  const env = (import.meta as unknown as { env?: Record<string, unknown> }).env
+  const raw = env?.VITE_GUARDIAN_NAME
+  return typeof raw === 'string' && raw.trim().length > 0 ? raw.trim() : 'un adulte'
+}
+
+const GUARDIAN_NAME = readGuardianName()
+
 export const ARCADE_MESSAGES = {
   adminLink: 'Admin',
   backToArcade: 'Retour',
@@ -17,14 +25,14 @@ export const ARCADE_MESSAGES = {
     patate: 'Patate Rigolo',
     robot: 'Robot Carton'
   },
-  emptyJar: 'Plus de pièces ! Demande à oncle Tom.',
+  emptyJar: `Plus de pièces ! Demande à ${GUARDIAN_NAME}.`,
   events: {
     critterStampede: 'Course de mini-bestioles !',
     foodRain: 'Pluie de goûter !',
     megaMonster: 'Attention, méga-monstre !',
     weaponPile: 'Cadeau surprise !'
   },
-  farewellSubtitle: 'Raconte tes aventures à oncle Tom !',
+  farewellSubtitle: `Raconte tes aventures à ${GUARDIAN_NAME} !`,
   foodPopups: {
     bouncy: 'BOING !',
     fire: 'SOUFFLE DE FEU !',
@@ -40,7 +48,7 @@ export const ARCADE_MESSAGES = {
   insertCoin: 'Mettre une pièce',
   loadError: 'Impossible de charger le jeu. Tu peux jouer en essai libre !',
   noHeroes: 'Aucun personnage dessiné pour le moment. Ajoute-en un dans Scan / Ajout !',
-  noPlayers: 'Aucun joueur prêt. Demande à oncle Tom d’ouvrir /admin.',
+  noPlayers: `Aucun joueur prêt. Demande à ${GUARDIAN_NAME} d’ouvrir /admin.`,
   pickHero: 'Choisis ton personnage',
   pickPlayer: 'Qui joue ?',
   playAgainLater: 'C’est fini pour cette partie ! À bientôt !',
