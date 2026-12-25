@@ -2,8 +2,8 @@
 import {
   DUEL_ARENA_H,
   DUEL_ARENA_W,
+  DUEL_BRAWL_DURATION_MS,
   DUEL_HEARTS_MAX,
-  DUEL_ROUNDS_TO_WIN,
   type DuelPickup,
   type DuelPlayerScore,
   type FoodEffect,
@@ -22,22 +22,17 @@ import {
   computeDuelArenaZoom,
   DUEL_ARENA_HALF_H,
   DUEL_ARENA_HALF_W,
-  DUEL_PILLARS,
+  DUEL_FLOOR_Y,
+  type DuelHitWord,
   type DuelLocalPlayer,
-  type DuelPillar,
   type DuelProjectile,
   type DuelSimulation,
-  getDuelPlayerScale
+  getDuelPlayerScale,
+  resolveDuelFoodAsset
 } from './duel-simulation.ts'
 import { drawRoughCached, roughOpts } from './rough-style.ts'
 import { FOOD_EFFECT_COLORS, FREEZE_AURA_RADIUS_PX, type FxParticle } from './simulation.ts'
-import {
-  getAssetSprite,
-  getHeroSprite,
-  getStorySprite,
-  getThrowableSprite,
-  type SpriteCache
-} from './sprites.ts'
+import { getAssetSprite, getHeroSprite, getThrowableSprite, type SpriteCache } from './sprites.ts'
 import {
   computeJoystickVector,
   computeTouchControlsLayout,
@@ -220,32 +215,29 @@ export function renderDuelScene(
   const worldHalfW = viewW / zoom / 2 + 120
   const worldHalfH = viewH / zoom / 2 + 120
   drawGraphPaperGrid(ctx, -worldHalfW, -worldHalfH, worldHalfW * 2, worldHalfH * 2)
-  drawArenaFloorAndBorder(ctx)
+  drawArenaFloorAndBorder(ctx, duel.elapsedSec)
 
   const drawables: DrawableEntry[] = []
 
-  for (const pillar of DUEL_PILLARS) {
-    drawables.push({
-      draw: () => {
-        drawDuelPillar(ctx, pillar, duel.pillarPulseSec[pillar.id] ?? 0, duel.elapsedSec)
-      },
-      reason: `duel-pillar:${pillar.id}`,
-      sortY: pillar.y + pillar.radius * 0.65,
-      x: pillar.x,
-      y: pillar.y
-    })
-  }
-
   for (const pickup of duel.pickups) {
     if (pickup.opened) continue
+    const visualY = duel.pickupVisualY.get(pickup.id) ?? pickup.y
+    const foodAsset = resolveDuelFoodAsset(duel.catalog, pickup)
     drawables.push({
       draw: () => {
-        drawDuelPickup(ctx, sprites, pickup, duel.elapsedSec)
+        drawDuelPickup(
+          ctx,
+          sprites,
+          pickup,
+          foodAsset?.id ?? pickup.assetId,
+          visualY,
+          duel.elapsedSec
+        )
       },
       reason: `duel-pickup:${pickup.id}`,
-      sortY: pickup.y,
+      sortY: visualY,
       x: pickup.x,
-      y: pickup.y
+      y: visualY
     })
   }
 
@@ -301,6 +293,7 @@ export function renderDuelScene(
 
   drawFxParticles(ctx, duel.fx)
   drawChaosParticles(ctx, duel.chaos)
+  drawHitWords(ctx, duel.hitWords)
 
   if (duel.eatPopup) {
     drawEatPopup(ctx, duel.eatPopup)
@@ -358,59 +351,119 @@ function drawGraphPaperGrid(
   ctx.restore()
 }
 
-function drawArenaFloorAndBorder(ctx: CanvasRenderingContext2D): void {
-  // Subtle cream-white cutout sheet for the playable arena.
-  drawRoughCached(ctx, 'duel:arena-floor', (gen) =>
+function drawArenaFloorAndBorder(ctx: CanvasRenderingContext2D, elapsedSec: number): void {
+  const stageLeft = -DUEL_ARENA_HALF_W
+  const stageTop = -DUEL_ARENA_HALF_H
+  const floorHeight = DUEL_ARENA_HALF_H - DUEL_FLOOR_Y
+
+  // Soft pastel paper sky backdrop inside the side-view cardboard theater.
+  drawRoughCached(ctx, 'duel:sf-sky', (gen) =>
     gen.rectangle(
-      -DUEL_ARENA_HALF_W,
-      -DUEL_ARENA_HALF_H,
+      stageLeft,
+      stageTop,
       DUEL_ARENA_W,
-      DUEL_ARENA_H,
-      roughOpts('#fffdf7', {
+      DUEL_ARENA_H - floorHeight,
+      roughOpts('#eaf6ff', {
         fillStyle: 'solid',
-        roughness: 1.2,
+        roughness: 1.1,
         stroke: 'none'
       })
     )
   )
 
-  // Faint center arena dividing line and ring.
+  // Gently drifting paper-cutout clouds in the upper sky.
+  const cloudDrift1 = ((elapsedSec * 12) % (DUEL_ARENA_W - 180)) - (DUEL_ARENA_HALF_W - 90)
+  const cloudDrift2 = ((elapsedSec * 8 + 460) % (DUEL_ARENA_W - 180)) - (DUEL_ARENA_HALF_W - 90)
+  drawPaperCloud(ctx, cloudDrift1, stageTop + 92, 1)
+  drawPaperCloud(ctx, cloudDrift2, stageTop + 148, 0.78)
+
+  // Distant cardboard hills behind the stage floor.
   ctx.save()
-  ctx.globalAlpha = 0.25
-  drawRoughCached(ctx, 'duel:center-line', (gen) =>
-    gen.line(
-      0,
-      -DUEL_ARENA_HALF_H + 18,
-      0,
-      DUEL_ARENA_HALF_H - 18,
-      roughOpts(undefined, {
-        roughness: 1.2,
-        stroke: '#746852',
-        strokeLineDash: [14, 12],
-        strokeWidth: 3
+  ctx.globalAlpha = 0.55
+  drawRoughCached(ctx, 'duel:sf-hill-left', (gen) =>
+    gen.ellipse(
+      -260,
+      DUEL_FLOOR_Y + 20,
+      480,
+      190,
+      roughOpts('#d8f0c8', {
+        fillStyle: 'solid',
+        roughness: 1.25,
+        stroke: '#8ab87c',
+        strokeWidth: 2
       })
     )
   )
-  drawRoughCached(ctx, 'duel:center-ring', (gen) =>
-    gen.circle(
-      0,
-      0,
-      196,
-      roughOpts(undefined, {
-        roughness: 1.2,
-        stroke: '#746852',
-        strokeLineDash: [12, 10],
-        strokeWidth: 3
+  drawRoughCached(ctx, 'duel:sf-hill-right', (gen) =>
+    gen.ellipse(
+      270,
+      DUEL_FLOOR_Y + 30,
+      520,
+      210,
+      roughOpts('#cbe8ba', {
+        fillStyle: 'solid',
+        roughness: 1.25,
+        stroke: '#7da86f',
+        strokeWidth: 2
       })
     )
   )
   ctx.restore()
 
+  // Chunky cardboard fighting stage ground plane.
+  drawRoughCached(ctx, 'duel:sf-floor-dirt', (gen) =>
+    gen.rectangle(
+      stageLeft,
+      DUEL_FLOOR_Y,
+      DUEL_ARENA_W,
+      floorHeight,
+      roughOpts('#f3dfb6', {
+        fillStyle: 'solid',
+        roughness: 1.15,
+        stroke: 'none'
+      })
+    )
+  )
+  drawRoughCached(ctx, 'duel:sf-floor-grass', (gen) =>
+    gen.rectangle(
+      stageLeft,
+      DUEL_FLOOR_Y,
+      DUEL_ARENA_W,
+      26,
+      roughOpts('#8ce99a', {
+        fillWeight: 2.2,
+        hachureGap: 4.5,
+        roughness: 1.25,
+        stroke: INK_HEX,
+        strokeWidth: 3.2
+      })
+    )
+  )
+
+  // Bouncy wrestling-ring bumper posts along the left and right edges.
+  for (const side of [-1, 1] as const) {
+    const postX = side === -1 ? stageLeft + 8 : DUEL_ARENA_HALF_W - 22
+    drawRoughCached(ctx, `duel:sf-post:${String(side)}`, (gen) =>
+      gen.rectangle(
+        postX,
+        DUEL_FLOOR_Y - 120,
+        14,
+        120,
+        roughOpts('#f5c423', {
+          fillStyle: 'solid',
+          roughness: 1.1,
+          stroke: INK_HEX,
+          strokeWidth: 2.6
+        })
+      )
+    )
+  }
+
   // Corner masking-tape strips for sketchbook craft charm!
   const corners: readonly { x: number; y: number; angle: number }[] = [
-    { angle: -0.78, x: -DUEL_ARENA_HALF_W + 6, y: -DUEL_ARENA_HALF_H + 6 },
-    { angle: 0.78, x: DUEL_ARENA_HALF_W - 6, y: -DUEL_ARENA_HALF_H + 6 },
-    { angle: 0.78, x: -DUEL_ARENA_HALF_W + 6, y: DUEL_ARENA_HALF_H - 6 },
+    { angle: -0.78, x: stageLeft + 6, y: stageTop + 6 },
+    { angle: 0.78, x: DUEL_ARENA_HALF_W - 6, y: stageTop + 6 },
+    { angle: 0.78, x: stageLeft + 6, y: DUEL_ARENA_HALF_H - 6 },
     { angle: -0.78, x: DUEL_ARENA_HALF_W - 6, y: DUEL_ARENA_HALF_H - 6 }
   ]
   for (const corner of corners) {
@@ -435,88 +488,42 @@ function drawArenaFloorAndBorder(ctx: CanvasRenderingContext2D): void {
     ctx.restore()
   }
 
-  // Bold dashed Rough.js ink border around the arena bounds.
+  // Bold Rough.js ink border framing the cardboard stage.
   drawRoughCached(ctx, 'duel:arena-border', (gen) =>
     gen.rectangle(
-      -DUEL_ARENA_HALF_W,
-      -DUEL_ARENA_HALF_H,
+      stageLeft,
+      stageTop,
       DUEL_ARENA_W,
       DUEL_ARENA_H,
       roughOpts(undefined, {
         bowing: 1.6,
         roughness: 1.35,
         stroke: INK_HEX,
-        strokeLineDash: [22, 14],
         strokeWidth: 4.8
       })
     )
   )
 }
 
-function drawDuelPillar(
-  ctx: CanvasRenderingContext2D,
-  pillar: DuelPillar,
-  pulseSec: number,
-  elapsedSec: number
-): void {
-  const pulse = pulseSec > 0 ? Math.sin((pulseSec / 0.28) * Math.PI) * 0.18 : 0
-  const idle = Math.sin(elapsedSec * 2.4 + pillar.x * 0.02) * 0.015
-  const scaleX = 1 + pulse + idle
-  const scaleY = 1 - pulse * 0.55 - idle * 0.5
-
-  drawShadow(ctx, pillar.x, pillar.y + 8, pillar.radius * 1.12)
-
+function drawPaperCloud(ctx: CanvasRenderingContext2D, x: number, y: number, scale: number): void {
   ctx.save()
-  ctx.translate(pillar.x, pillar.y)
-  ctx.scale(scaleX, scaleY)
-
-  // Soft outer bouncy ring halo.
-  drawRoughCached(ctx, `duel:pillar-ring:${pillar.id}`, (gen) =>
-    gen.circle(
+  ctx.translate(x, y)
+  ctx.scale(scale, scale)
+  ctx.globalAlpha = 0.82
+  drawRoughCached(ctx, 'duel:sf-cloud', (gen) =>
+    gen.ellipse(
       0,
       0,
-      (pillar.radius + 7) * 2,
-      roughOpts(undefined, {
-        roughness: 1.2,
-        stroke: pillar.fillColor,
-        strokeLineDash: [10, 8],
-        strokeWidth: 4
-      })
-    )
-  )
-
-  // Chunky raised paper bumper base.
-  drawRoughCached(ctx, `duel:pillar-base:${pillar.id}`, (gen) =>
-    gen.circle(
-      0,
-      0,
-      pillar.radius * 2,
-      roughOpts(pillar.fillColor, {
-        fillWeight: 2.2,
-        hachureGap: 4.2,
-        roughness: 1.25,
-        stroke: INK_HEX,
-        strokeWidth: 3.4
-      })
-    )
-  )
-
-  // Inner concentric paper cap giving a pinball-bumper look!
-  drawRoughCached(ctx, `duel:pillar-cap:${pillar.id}`, (gen) =>
-    gen.circle(
-      0,
-      -2,
-      pillar.radius * 1.18,
+      110,
+      44,
       roughOpts('#fffdf7', {
         fillStyle: 'solid',
-        roughness: 1.05,
-        stroke: INK_HEX,
-        strokeWidth: 2.6
+        roughness: 1.3,
+        stroke: 'rgba(116, 104, 82, 0.25)',
+        strokeWidth: 2
       })
     )
   )
-
-  drawIcon(ctx, 'bounce', 0, -2, Math.round(pillar.radius * 0.65), INK_HEX)
   ctx.restore()
 }
 
@@ -524,74 +531,101 @@ function drawDuelPickup(
   ctx: CanvasRenderingContext2D,
   sprites: SpriteCache,
   pickup: DuelPickup,
+  resolvedAssetId: string | null,
+  visualY: number,
   elapsedSec: number
 ): void {
-  if (pickup.kind === 'chest') {
-    const sprite = getStorySprite(sprites, pickup.assetId, 'chest')
-    const bob = Math.sin(elapsedSec * 4.2 + pickup.x * 0.03) * 4.5
-    const { h, w } = computeSpriteDrawSize(sprite, 74)
-    drawShadow(ctx, pickup.x, pickup.y, w * 0.42)
+  const sprite = getAssetSprite(sprites, resolvedAssetId, 'food', 0)
+  const isParachuting = visualY < DUEL_FLOOR_Y - 6
+  const sway = isParachuting ? Math.sin(elapsedSec * 3.8 + pickup.x * 0.05) * 10 : 0
+  const bob = isParachuting ? 0 : Math.sin(elapsedSec * 4.6 + pickup.x * 0.04) * 5
+  const drawX = pickup.x + sway
+  const { h, w } = computeSpriteDrawSize(sprite, 58)
+  const auraColor = pickup.foodEffect ? FOOD_EFFECT_COLORS[pickup.foodEffect] : '#f5c423'
 
-    const pulse = 0.72 + 0.28 * Math.sin(elapsedSec * 4 + pickup.y * 0.02)
+  // Ground shadow anchored on the stage floor so players can see where it will land.
+  const heightAboveFloor = Math.max(0, DUEL_FLOOR_Y - visualY)
+  const shadowScale = Math.max(0.35, 1 - heightAboveFloor / 520)
+  drawShadow(ctx, drawX, DUEL_FLOOR_Y, w * 0.36 * shadowScale)
+
+  if (isParachuting) {
+    // Cute paper parachute canopy & strings!
     ctx.save()
-    ctx.translate(pickup.x, pickup.y)
-    ctx.scale(Math.max(36, w * 0.56) / 48, 1)
-    ctx.globalAlpha = 0.48 * pulse
-    drawRoughCached(ctx, 'glow:chest', (gen) =>
-      gen.ellipse(
+    ctx.translate(drawX, visualY - h - 10)
+    ctx.strokeStyle = INK_HEX
+    ctx.lineWidth = 1.8
+    ctx.beginPath()
+    ctx.moveTo(-22, -16)
+    ctx.lineTo(-6, 12)
+    ctx.moveTo(22, -16)
+    ctx.lineTo(6, 12)
+    ctx.stroke()
+    drawRoughCached(ctx, `duel:parachute:${auraColor}`, (gen) =>
+      gen.arc(
         0,
-        0,
-        96,
-        32,
-        roughOpts('#f5c423', { fillWeight: 1.8, hachureGap: 4.5, stroke: 'none' })
+        -12,
+        52,
+        44,
+        Math.PI,
+        Math.PI * 2,
+        true,
+        roughOpts(auraColor, {
+          fillWeight: 2,
+          hachureGap: 4.5,
+          roughness: 1.15,
+          stroke: INK_HEX,
+          strokeWidth: 2.6
+        })
       )
     )
     ctx.restore()
-
+  } else {
     ctx.save()
-    ctx.translate(pickup.x, pickup.y - 4 + bob)
-    ctx.rotate(Math.sin(elapsedSec * 3.1) * 0.04)
-    ctx.drawImage(sprite, -w / 2, -h, w, h)
+    ctx.translate(drawX, visualY)
+    ctx.globalAlpha = 0.45
+    drawRoughCached(ctx, `duel:food-aura:${auraColor}`, (gen) =>
+      gen.ellipse(
+        0,
+        0,
+        58,
+        22,
+        roughOpts(undefined, {
+          roughness: 1.1,
+          stroke: auraColor,
+          strokeLineDash: [8, 6],
+          strokeWidth: 3
+        })
+      )
+    )
     ctx.restore()
-
-    const twinkle = 0.45 + 0.55 * Math.abs(Math.sin(elapsedSec * 3.8 + pickup.x))
-    ctx.save()
-    ctx.globalAlpha = twinkle
-    drawStarShape(ctx, pickup.x + w * 0.34, pickup.y - h * 0.88 + bob, 10, '#f5c423')
-    ctx.restore()
-    return
   }
 
-  const sprite = getAssetSprite(sprites, pickup.assetId, 'food', 0)
-  const bob = Math.sin(elapsedSec * 4.6 + pickup.x * 0.04) * 6
-  const { h, w } = computeSpriteDrawSize(sprite, 56)
-  const auraColor = pickup.foodEffect ? FOOD_EFFECT_COLORS[pickup.foodEffect] : '#f5c423'
-
-  drawShadow(ctx, pickup.x, pickup.y, w * 0.34)
   ctx.save()
-  ctx.translate(pickup.x, pickup.y)
-  ctx.globalAlpha = 0.45
-  drawRoughCached(ctx, `duel:food-aura:${auraColor}`, (gen) =>
-    gen.ellipse(
-      0,
-      0,
-      58,
-      22,
-      roughOpts(undefined, {
-        roughness: 1.1,
-        stroke: auraColor,
-        strokeLineDash: [8, 6],
-        strokeWidth: 3
-      })
-    )
-  )
-  ctx.restore()
-
-  ctx.save()
-  ctx.translate(pickup.x, pickup.y - 8 + bob)
-  ctx.rotate(Math.sin(elapsedSec * 3.5 + pickup.x) * 0.08)
+  ctx.translate(drawX, visualY - 6 + bob)
+  ctx.rotate(Math.sin(elapsedSec * 3.5 + pickup.x) * (isParachuting ? 0.14 : 0.08))
   ctx.drawImage(sprite, -w / 2, -h, w, h)
   ctx.restore()
+}
+
+function drawHitWords(ctx: CanvasRenderingContext2D, words: readonly DuelHitWord[]): void {
+  for (const word of words) {
+    const t = word.lifeSec / Math.max(0.001, word.maxLifeSec)
+    const pop = t > 0.78 ? 0.8 + ((1 - t) / 0.22) * 0.45 : 1.05
+    ctx.save()
+    ctx.globalAlpha = Math.min(1, t * 1.6)
+    ctx.translate(word.x, word.y)
+    ctx.scale(pop, pop)
+    ctx.font = `36px ${HAND_FONT}`
+    ctx.textAlign = 'center'
+    ctx.textBaseline = 'middle'
+    ctx.lineJoin = 'round'
+    ctx.strokeStyle = INK_HEX
+    ctx.lineWidth = 7
+    ctx.strokeText(word.text, 0, 0)
+    ctx.fillStyle = word.color
+    ctx.fillText(word.text, 0, 0)
+    ctx.restore()
+  }
 }
 
 function drawLocalDuelPlayer(
@@ -604,8 +638,10 @@ function drawLocalDuelPlayer(
   const sprite = getHeroSprite(sprites, player.heroAssetId, player.heroFallbackKey)
   const dims = computeSpriteDrawSize(sprite, BASE_ENTITY_PX * scale)
 
-  drawPlayerSlotRing(ctx, player.x, player.y, player.color, dims.w * 0.48)
-  drawShadow(ctx, player.x, player.y, dims.w * 0.38 * Math.max(0.55, 1 - player.hopHeight / 100))
+  const heightAboveFloor = Math.max(0, DUEL_FLOOR_Y - player.y) + player.hopHeight
+  const shadowScale = Math.max(0.38, 1 - heightAboveFloor / 360)
+  drawPlayerSlotRing(ctx, player.x, DUEL_FLOOR_Y, player.color, dims.w * 0.48 * shadowScale)
+  drawShadow(ctx, player.x, DUEL_FLOOR_Y, dims.w * 0.38 * shadowScale)
   drawFoodAuras(
     ctx,
     player.x,
@@ -716,8 +752,10 @@ function drawRemoteDuelPlayer(
       )
   const dims = computeSpriteDrawSize(sprite, BASE_ENTITY_PX * scale)
 
-  drawPlayerSlotRing(ctx, remote.x, remote.y, remote.color, dims.w * 0.48)
-  drawShadow(ctx, remote.x, remote.y, dims.w * 0.38 * Math.max(0.55, 1 - remote.hopHeight / 100))
+  const heightAboveFloor = Math.max(0, DUEL_FLOOR_Y - remote.y) + remote.hopHeight
+  const shadowScale = Math.max(0.38, 1 - heightAboveFloor / 360)
+  drawPlayerSlotRing(ctx, remote.x, DUEL_FLOOR_Y, remote.color, dims.w * 0.48 * shadowScale)
+  drawShadow(ctx, remote.x, DUEL_FLOOR_Y, dims.w * 0.38 * shadowScale)
   drawFoodAuras(
     ctx,
     remote.x,
@@ -1057,62 +1095,73 @@ function drawScorecardsHud(
   if (cards.length === 0) return
 
   const isNarrow = viewW < 600
-  const maxCardW = isNarrow
-    ? Math.floor((viewW - 24 - (cards.length - 1) * 6) / Math.min(cards.length, 2))
-    : 194
-  const cardW = Math.max(132, Math.min(isNarrow ? 176 : 198, maxCardW))
-  const cardH = isNarrow ? 58 : 66
-  const gap = isNarrow ? 8 : 12
   const topY = Math.max(10, insets.top + 8)
+  const clockRadius = isNarrow ? 26 : 32
+  const clockCx = viewW / 2
+  const clockCy = topY + clockRadius + 2
 
-  // Wrap into two rows on very narrow phones when 3–4 players are connected.
-  const perRow = isNarrow && cards.length > 2 ? 2 : cards.length
-  const rows: DuelPlayerScore[][] = []
-  for (let i = 0; i < cards.length; i += perRow) {
-    rows.push(cards.slice(i, i + perRow))
-  }
+  // Compute remaining seconds for the big Street Fighter top-center clock.
+  const remainingSec =
+    duel.phase === 'fighting' && duel.endsAtMs !== null
+      ? Math.max(0, Math.ceil((duel.endsAtMs - Date.now()) / 1_000))
+      : duel.phase === 'match_over'
+        ? 0
+        : Math.round(DUEL_BRAWL_DURATION_MS / 1_000)
+
+  const urgent = duel.phase === 'fighting' && remainingSec <= 5
+  const clockFill = urgent ? '#ff8787' : '#fff4cc'
+
+  // Draw player name pills flanking the central clock (no hearts, no round stars, no winner).
+  const pillH = isNarrow ? 34 : 40
+  const pillGap = isNarrow ? 8 : 12
+  const leftCards = cards.filter((_, idx) => idx % 2 === 0)
+  const rightCards = cards.filter((_, idx) => idx % 2 === 1)
+  const maxPillW = Math.max(
+    86,
+    Math.min(
+      isNarrow ? 124 : 168,
+      Math.floor((viewW / 2 - clockRadius - 24) / Math.max(1, leftCards.length))
+    )
+  )
 
   ctx.save()
-  rows.forEach((row, rowIdx) => {
-    const rowW = row.length * cardW + (row.length - 1) * gap
-    const startX = viewW / 2 - rowW / 2
-    const y = topY + rowIdx * (cardH + 6)
-
-    row.forEach((score, colIdx) => {
-      const x = startX + colIdx * (cardW + gap)
-      drawSingleScorecard(ctx, score, x, y, cardW, cardH)
-    })
+  leftCards.forEach((score, idx) => {
+    const x = clockCx - clockRadius - 14 - (idx + 1) * maxPillW - idx * pillGap
+    drawBrawlerNamePill(ctx, score, x, clockCy - pillH / 2, maxPillW, pillH)
+  })
+  rightCards.forEach((score, idx) => {
+    const x = clockCx + clockRadius + 14 + idx * (maxPillW + pillGap)
+    drawBrawlerNamePill(ctx, score, x, clockCy - pillH / 2, maxPillW, pillH)
   })
 
-  // Round badge neatly below the scorecards during active rounds.
-  if (duel.phase === 'countdown' || duel.phase === 'fighting' || duel.phase === 'round_over') {
-    const label = FR.multiplayer.duelRoundLabel(duel.roundNumber)
-    const badgeY = topY + rows.length * (cardH + 6) + 12
-    ctx.font = `17px ${HAND_FONT}`
-    const pillW = Math.round(ctx.measureText(label).width + 28)
-    const pillH = 26
-    ctx.save()
-    ctx.translate(viewW / 2 - pillW / 2, badgeY - pillH / 2)
-    drawRoughCached(ctx, `duel:round-pill:${String(pillW)}`, (gen) =>
-      gen.rectangle(
-        0,
-        0,
-        pillW,
-        pillH,
-        roughOpts('#fff4cc', { fillStyle: 'solid', strokeWidth: 2.2 })
-      )
+  // Big central Street Fighter countdown clock!
+  const pulse = urgent ? 1 + Math.sin(duel.elapsedSec * 14) * 0.08 : 1
+  ctx.save()
+  ctx.translate(clockCx, clockCy)
+  ctx.scale(pulse, pulse)
+  drawRoughCached(ctx, `duel:sf-clock:${String(clockRadius)}:${clockFill}`, (gen) =>
+    gen.circle(
+      0,
+      0,
+      clockRadius * 2,
+      roughOpts(clockFill, {
+        fillStyle: 'solid',
+        roughness: 1.15,
+        stroke: INK_HEX,
+        strokeWidth: 3.6
+      })
     )
-    ctx.restore()
-    ctx.fillStyle = INK_HEX
-    ctx.textAlign = 'center'
-    ctx.textBaseline = 'middle'
-    ctx.fillText(label, viewW / 2, badgeY + 1)
-  }
-
+  )
+  ctx.fillStyle = INK_HEX
+  ctx.font = `${isNarrow ? '24' : '30'}px ${HAND_FONT}`
+  ctx.textAlign = 'center'
+  ctx.textBaseline = 'middle'
+  ctx.fillText(String(remainingSec), 0, 2)
+  ctx.restore()
   ctx.restore()
 }
 
-function drawSingleScorecard(
+function drawBrawlerNamePill(
   ctx: CanvasRenderingContext2D,
   score: DuelPlayerScore,
   x: number,
@@ -1121,13 +1170,11 @@ function drawSingleScorecard(
   h: number
 ): void {
   const safeName =
-    score.playerName.length > 11 ? `${score.playerName.slice(0, 10)}…` : score.playerName
+    score.playerName.length > 10 ? `${score.playerName.slice(0, 9)}…` : score.playerName
 
   ctx.save()
   ctx.translate(x, y)
-
-  // Card backing with colored slot border.
-  drawRoughCached(ctx, `duel:scorecard:${String(w)}:${String(h)}:${score.color}`, (gen) =>
+  drawRoughCached(ctx, `duel:name-pill:${String(w)}:${String(h)}:${score.color}`, (gen) =>
     gen.rectangle(
       0,
       0,
@@ -1137,95 +1184,18 @@ function drawSingleScorecard(
         fillStyle: 'solid',
         roughness: 1.05,
         stroke: score.color,
-        strokeWidth: 3.4
+        strokeWidth: 3.2
       })
     )
   )
-
-  // Small colored header dot + player name.
   drawRoughCached(ctx, `duel:score-dot:${score.color}`, (gen) =>
-    gen.circle(15, 19, 12, roughOpts(score.color, { fillStyle: 'solid', strokeWidth: 2 }))
+    gen.circle(15, h / 2, 12, roughOpts(score.color, { fillStyle: 'solid', strokeWidth: 2 }))
   )
-
   ctx.fillStyle = INK_HEX
-  ctx.font = `${h < 62 ? '18' : '20'}px ${HAND_FONT}`
+  ctx.font = `${h < 38 ? '16' : '20'}px ${HAND_FONT}`
   ctx.textAlign = 'left'
   ctx.textBaseline = 'middle'
-  ctx.fillText(safeName, 27, 19)
-
-  // Golden round trophy stars at top-right.
-  const starSize = h < 62 ? 12 : 14
-  for (let i = 0; i < DUEL_ROUNDS_TO_WIN; i++) {
-    const filled = i < score.roundsWon
-    const sx = w - 16 - (DUEL_ROUNDS_TO_WIN - 1 - i) * (starSize * 1.45)
-    drawRoughStarPip(ctx, sx, 19, starSize, filled)
-  }
-
-  // Five red/empty Rough.js heart pips along bottom row.
-  const heartStep = Math.min(26, (w - 28) / DUEL_HEARTS_MAX)
-  const heartStartX = 18
-  const heartY = h - 18
-  for (let i = 0; i < DUEL_HEARTS_MAX; i++) {
-    const filled = i < score.hearts
-    drawRoughHeartPip(ctx, heartStartX + i * heartStep, heartY, 18, filled)
-  }
-
-  ctx.restore()
-}
-
-function drawRoughHeartPip(
-  ctx: CanvasRenderingContext2D,
-  x: number,
-  y: number,
-  size: number,
-  filled: boolean
-): void {
-  const scale = size / 24
-  ctx.save()
-  ctx.translate(x, y)
-  ctx.scale(scale, scale)
-  drawRoughCached(ctx, `duel:heart:${filled ? 'full' : 'empty'}`, (gen) =>
-    gen.path(
-      'M0 8.5C-11 1-11.5-8.5-4.5-9.5C-1.5-9.8 0-7 0-5.5C0-7 1.5-9.8 4.5-9.5C11.5-8.5 11 1 0 8.5Z',
-      roughOpts(filled ? '#df3b2c' : '#f1ede3', {
-        fillStyle: 'solid',
-        roughness: 0.9,
-        stroke: filled ? INK_HEX : 'rgba(43, 41, 45, 0.38)',
-        strokeWidth: 2
-      })
-    )
-  )
-  ctx.restore()
-}
-
-function drawRoughStarPip(
-  ctx: CanvasRenderingContext2D,
-  x: number,
-  y: number,
-  size: number,
-  filled: boolean
-): void {
-  const scale = size / 24
-  ctx.save()
-  ctx.translate(x, y)
-  ctx.scale(scale, scale)
-  drawRoughCached(ctx, `duel:trophy-star:${filled ? 'gold' : 'empty'}`, (gen) => {
-    const pts: [number, number][] = []
-    for (let i = 0; i < 10; i++) {
-      const r = i % 2 === 0 ? 15 : 6.8
-      const angle = (i * Math.PI) / 5 - Math.PI / 2
-      pts.push([Math.cos(angle) * r, Math.sin(angle) * r])
-    }
-    return gen.polygon(
-      pts,
-      roughOpts(filled ? '#f5c423' : '#f1ede3', {
-        fillStyle: 'solid',
-        roughness: 0.95,
-        stroke: filled ? INK_HEX : 'rgba(43, 41, 45, 0.38)',
-        strokeWidth: 2
-      })
-    )
-  })
+  ctx.fillText(safeName, 27, h / 2 + 1)
   ctx.restore()
 }
 
@@ -1319,42 +1289,48 @@ function drawPhaseOverlay(
   }
 
   if (duel.phase === 'match_over') {
-    const winnerName = resolvePlayerName(duel, remotePlayers, duel.matchWinnerId)
-    const text = FR.multiplayer.duelMatchWin(winnerName)
     const isCompact = viewH < 460
     const cx = viewW / 2
-    const cy = viewH * 0.5 - (isCompact ? 16 : 22)
+    const cy = viewH * 0.5 - (isCompact ? 10 : 14)
 
-    // Semi-translucent cream wash behind podium.
+    // Semi-translucent cream wash behind festive finale banner (no winner, no loser!).
     ctx.save()
-    ctx.fillStyle = 'rgba(250, 245, 232, 0.55)'
+    ctx.fillStyle = 'rgba(250, 245, 232, 0.48)'
     ctx.fillRect(0, 0, viewW, viewH)
     ctx.restore()
 
-    drawGoldenCrown(ctx, cx, cy - (isCompact ? 50 : 62), isCompact ? 38 : 48)
-    drawBannerCard(ctx, cx, cy, text, '#f5c423', viewW)
+    drawBannerCard(ctx, cx, cy, FR.multiplayer.duelBrawlOver, '#f5c423', viewW)
 
-    // Clickable/tappable "Revanche !" Rough.js button.
-    const btn = computeDuelRematchButtonRect(viewW, viewH)
-    const fill = rematchHovered ? '#ffe066' : '#f5c423'
-    const yOffset = rematchHovered ? -2 : 0
     ctx.save()
-    ctx.translate(btn.x, btn.y + yOffset)
-    drawRoughCached(ctx, `duel:rematch-btn:${String(btn.w)}:${String(btn.h)}:${fill}`, (gen) =>
-      gen.rectangle(
-        0,
-        0,
-        btn.w,
-        btn.h,
-        roughOpts(fill, { fillStyle: 'solid', roughness: 1.15, strokeWidth: 3.4 })
-      )
-    )
     ctx.fillStyle = INK_HEX
-    ctx.font = `${isCompact ? '24' : '28'}px ${HAND_FONT}`
+    ctx.font = `${isCompact ? '22' : '28'}px ${HAND_FONT}`
     ctx.textAlign = 'center'
     ctx.textBaseline = 'middle'
-    ctx.fillText(FR.multiplayer.duelRematch, btn.w / 2, btn.h / 2 + 1)
+    ctx.fillText(FR.multiplayer.duelBrawlSubtitle, cx, cy + (isCompact ? 48 : 60))
     ctx.restore()
+
+    if (!duel.online) {
+      const btn = computeDuelRematchButtonRect(viewW, viewH)
+      const fill = rematchHovered ? '#ffe066' : '#f5c423'
+      const yOffset = rematchHovered ? -2 : 0
+      ctx.save()
+      ctx.translate(btn.x, btn.y + yOffset)
+      drawRoughCached(ctx, `duel:rematch-btn:${String(btn.w)}:${String(btn.h)}:${fill}`, (gen) =>
+        gen.rectangle(
+          0,
+          0,
+          btn.w,
+          btn.h,
+          roughOpts(fill, { fillStyle: 'solid', roughness: 1.15, strokeWidth: 3.4 })
+        )
+      )
+      ctx.fillStyle = INK_HEX
+      ctx.font = `${isCompact ? '24' : '28'}px ${HAND_FONT}`
+      ctx.textAlign = 'center'
+      ctx.textBaseline = 'middle'
+      ctx.fillText(FR.multiplayer.duelRematch, btn.w / 2, btn.h / 2 + 1)
+      ctx.restore()
+    }
   }
 }
 

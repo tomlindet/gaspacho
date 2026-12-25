@@ -1498,8 +1498,8 @@ function drawScreenHud(
 ): void {
   const p = sim.player
 
-  // Off-screen story compass beacons so kids can always spot where the Fairy, Magician, and Cave are!
-  if (sim.story.location === 'world') {
+  // Off-screen story & player compass beacons (can be disabled per player for exploration mode).
+  if (showPlayerBadges && sim.story.location === 'world') {
     drawStoryWayfinders(ctx, sim, viewW, viewH, worldZoom, insets, cameraScreenOffsetY)
   }
 

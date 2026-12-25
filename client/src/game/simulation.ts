@@ -588,11 +588,13 @@ export function createGameSimulation(options: {
   heroAssetId: string | null
   heroFallbackKey: BuiltinHeroKey
   easyMode?: boolean
+  startX?: number
+  startY?: number
   viewW?: number
   viewH?: number
 }): GameSimulation {
-  const startX = CHUNK_SIZE_PX / 2
-  const startY = CHUNK_SIZE_PX / 2
+  const startX = options.startX ?? CHUNK_SIZE_PX / 2
+  const startY = options.startY ?? CHUNK_SIZE_PX / 2
   const assetsById = new Map<string, Asset>()
   for (const asset of options.assets) {
     if (asset.deletedAt === null) assetsById.set(asset.id, asset)

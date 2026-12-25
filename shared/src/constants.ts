@@ -34,6 +34,8 @@ export const DUEL_ARENA_W = 1100
 export const DUEL_ARENA_H = 700
 export const DUEL_HEARTS_MAX = 5
 export const DUEL_ROUNDS_TO_WIN = 2
+export const DUEL_BRAWL_DURATION_MS = 25_000
+export const DUEL_END_CELEBRATION_MS = 2_800
 
 export const ROOM_MODES = ['coop', 'duel'] as const
 export type RoomMode = (typeof ROOM_MODES)[number]

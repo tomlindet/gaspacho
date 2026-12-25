@@ -144,6 +144,8 @@ export const duelSnapshotSchema = z.object({
   phase: duelPhaseSchema,
   roundNumber: z.number().int().min(1).max(20),
   countdownSec: z.number().min(0).max(10),
+  endsAtMs: z.number().int().nullable().default(null),
+  weaponSeed: z.number().int().default(0),
   roundWinnerId: z.string().min(1).nullable(),
   matchWinnerId: z.string().min(1).nullable(),
   scores: z.array(duelPlayerScoreSchema).max(PLAYERS_PER_ROOM_MAX),

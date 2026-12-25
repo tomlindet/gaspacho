@@ -6,8 +6,9 @@ import {
   clientWsMessageSchema,
   DUEL_ARENA_H,
   DUEL_ARENA_W,
+  DUEL_BRAWL_DURATION_MS,
+  DUEL_END_CELEBRATION_MS,
   DUEL_HEARTS_MAX,
-  DUEL_ROUNDS_TO_WIN,
   type DuelPickup,
   type DuelPlayerScore,
   type DuelSnapshot,
@@ -28,11 +29,11 @@ import { z } from 'zod'
 import type { WorkerBindings } from '../env.ts'
 
 export const ROOM_LOBBY_NAME = 'global'
-export const DUEL_INVULN_MS = 600
+export const DUEL_INVULN_MS = 650
 export const DUEL_COUNTDOWN_MS = 3_000
 export const DUEL_ROUND_OVER_MS = 2_500
-export const DUEL_PICKUP_INTERVAL_MS = 8_000
-export const DUEL_PICKUPS_ACTIVE_MAX = 6
+export const DUEL_PICKUP_INTERVAL_MS = 5_500
+export const DUEL_PICKUPS_ACTIVE_MAX = 4
 export const DUEL_PICKUPS_LIST_MAX = 24
 
 const LOBBY_ROOMS_MAX = 200
@@ -145,11 +146,13 @@ export function allocateLowestSlot(takenSlots: ReadonlySet<number>): number | nu
 /**
  * Builds the initial waiting duel snapshot.
  */
-export function createInitialDuelState(): DuelSnapshot {
+export function createInitialDuelState(weaponSeed = 0): DuelSnapshot {
   return {
     phase: 'waiting',
     roundNumber: 1,
     countdownSec: 0,
+    endsAtMs: null,
+    weaponSeed,
     roundWinnerId: null,
     matchWinnerId: null,
     scores: [],
@@ -211,11 +214,15 @@ export function startDuelCountdown(
   nowMs: number
 ): { duel: DuelSnapshot; countdownEndsAtMs: number; nextAlarmMs: number } {
   const countdownEndsAtMs = nowMs + DUEL_COUNTDOWN_MS
+  const weaponSeed =
+    duel.weaponSeed > 0 ? duel.weaponSeed : Math.max(1, Math.floor(Math.random() * 1_000_000))
   return {
     duel: {
       ...duel,
       phase: 'countdown',
       countdownSec: Math.ceil(DUEL_COUNTDOWN_MS / 1_000),
+      endsAtMs: null,
+      weaponSeed,
       roundWinnerId: null,
       matchWinnerId: null,
       pickups: [],
@@ -231,13 +238,13 @@ export function startDuelCountdown(
 }
 
 /**
- * Applies an authoritative duel hit respecting fighting phase and 600 ms i-frames.
+ * Applies an authoritative brawl knockback hit respecting fighting phase and i-frames (no KO/winner).
  */
 export function applyDuelHit(
   duel: DuelSnapshot,
   attackerClientId: string,
   targetClientId: string,
-  damage: number,
+  _damage: number,
   knockX: number,
   knockY: number,
   nowMs: number
@@ -248,7 +255,7 @@ export function applyDuelHit(
   const attackerExists = duel.scores.some((score) => score.clientId === attackerClientId)
   const targetIndex = duel.scores.findIndex((score) => score.clientId === targetClientId)
   const target = targetIndex >= 0 ? duel.scores[targetIndex] : undefined
-  if (!attackerExists || !target || target.hearts <= 0) {
+  if (!attackerExists || !target) {
     return { accepted: false, duel, lastHit: null, scheduleAlarmMs: null }
   }
   if (nowMs < target.invulnUntilMs) {
@@ -261,67 +268,9 @@ export function applyDuelHit(
     }
     return {
       ...score,
-      hearts: Math.max(0, score.hearts - damage),
       invulnUntilMs: nowMs + DUEL_INVULN_MS
     }
   })
-
-  const lastHit = {
-    attackerId: attackerClientId,
-    targetId: targetClientId,
-    knockX,
-    knockY
-  }
-
-  const survivors = nextScores.filter((score) => score.hearts > 0)
-  if (nextScores.length >= 2 && survivors.length === 1) {
-    const winner = survivors[0]
-    if (winner) {
-      const awardedScores = nextScores.map((score) =>
-        score.clientId === winner.clientId ? { ...score, roundsWon: score.roundsWon + 1 } : score
-      )
-      const winnerRounds = winner.roundsWon + 1
-      if (winnerRounds >= DUEL_ROUNDS_TO_WIN) {
-        return {
-          accepted: true,
-          duel: {
-            ...duel,
-            phase: 'match_over',
-            roundWinnerId: winner.clientId,
-            matchWinnerId: winner.clientId,
-            scores: awardedScores
-          },
-          lastHit,
-          scheduleAlarmMs: null
-        }
-      }
-      return {
-        accepted: true,
-        duel: {
-          ...duel,
-          phase: 'round_over',
-          roundWinnerId: winner.clientId,
-          scores: awardedScores
-        },
-        lastHit,
-        scheduleAlarmMs: nowMs + DUEL_ROUND_OVER_MS
-      }
-    }
-  }
-
-  if (survivors.length === 0) {
-    return {
-      accepted: true,
-      duel: {
-        ...duel,
-        phase: 'round_over',
-        roundWinnerId: null,
-        scores: nextScores
-      },
-      lastHit,
-      scheduleAlarmMs: nowMs + DUEL_ROUND_OVER_MS
-    }
-  }
 
   return {
     accepted: true,
@@ -329,7 +278,12 @@ export function applyDuelHit(
       ...duel,
       scores: nextScores
     },
-    lastHit,
+    lastHit: {
+      attackerId: attackerClientId,
+      targetId: targetClientId,
+      knockX,
+      knockY
+    },
     scheduleAlarmMs: null
   }
 }
@@ -375,6 +329,8 @@ export function applyDuelRematch(
     phase: 'waiting',
     roundNumber: 1,
     countdownSec: 0,
+    endsAtMs: null,
+    weaponSeed: Math.max(1, Math.floor(Math.random() * 1_000_000)),
     roundWinnerId: null,
     matchWinnerId: null,
     scores: duel.scores.map((score) => ({
@@ -393,7 +349,7 @@ export function applyDuelRematch(
 }
 
 /**
- * Advances timed duel state transitions when the Durable Object alarm fires.
+ * Advances timed brawl transitions when the Durable Object alarm fires.
  */
 export function advanceDuelAlarm(
   duel: DuelSnapshot,
@@ -405,12 +361,14 @@ export function advanceDuelAlarm(
     case 'countdown': {
       const targetEndMs = countdownEndsAtMs ?? nowMs
       if (nowMs >= targetEndMs) {
-        const initialPickups = spawnPickups(2).slice(0, DUEL_PICKUPS_LIST_MAX)
+        const endsAtMs = nowMs + DUEL_BRAWL_DURATION_MS
+        const initialPickups = spawnPickups(1).slice(0, DUEL_PICKUPS_LIST_MAX)
         return {
           duel: {
             ...duel,
             phase: 'fighting',
             countdownSec: 0,
+            endsAtMs,
             pickups: initialPickups,
             scores: duel.scores.map((score) => ({
               ...score,
@@ -419,7 +377,7 @@ export function advanceDuelAlarm(
             }))
           },
           countdownEndsAtMs: null,
-          nextAlarmMs: nowMs + DUEL_PICKUP_INTERVAL_MS
+          nextAlarmMs: Math.min(endsAtMs, nowMs + DUEL_PICKUP_INTERVAL_MS)
         }
       }
       const remainingSec = Math.max(1, Math.ceil((targetEndMs - nowMs) / 1_000))
@@ -433,6 +391,7 @@ export function advanceDuelAlarm(
       const nextRoundDuel: DuelSnapshot = {
         ...duel,
         roundNumber: duel.roundNumber + 1,
+        endsAtMs: null,
         roundWinnerId: null,
         pickups: [],
         scores: duel.scores.map((score) => ({
@@ -451,6 +410,18 @@ export function advanceDuelAlarm(
       }
     }
     case 'fighting': {
+      if (duel.endsAtMs !== null && nowMs >= duel.endsAtMs) {
+        return {
+          duel: {
+            ...duel,
+            phase: 'match_over',
+            roundWinnerId: null,
+            matchWinnerId: null
+          },
+          countdownEndsAtMs: null,
+          nextAlarmMs: nowMs + DUEL_END_CELEBRATION_MS
+        }
+      }
       const activeCount = duel.pickups.filter((pickup) => !pickup.opened).length
       let nextPickups = duel.pickups
       if (activeCount < DUEL_PICKUPS_ACTIVE_MAX) {
@@ -466,10 +437,11 @@ export function advanceDuelAlarm(
           }
         }
       }
+      const nextDropMs = nowMs + DUEL_PICKUP_INTERVAL_MS
       return {
         duel: { ...duel, pickups: nextPickups },
         countdownEndsAtMs: null,
-        nextAlarmMs: nowMs + DUEL_PICKUP_INTERVAL_MS
+        nextAlarmMs: duel.endsAtMs !== null ? Math.min(duel.endsAtMs, nextDropMs) : nextDropMs
       }
     }
     case 'waiting':
@@ -479,20 +451,18 @@ export function advanceDuelAlarm(
 }
 
 /**
- * Generates a single chest or food pickup placed safely inside the duel arena bounds.
+ * Generates a sky-dropped random food pickup inside the side-view brawl stage.
  */
 export function generateRandomDuelPickup(id: string): DuelPickup {
-  const isFood = Math.random() < 0.55
-  const x = ARENA_PADDING_PX + Math.random() * (DUEL_ARENA_W - ARENA_PADDING_PX * 2)
-  const y = ARENA_PADDING_PX + Math.random() * (DUEL_ARENA_H - ARENA_PADDING_PX * 2)
-  const foodEffect: FoodEffect | null = isFood
-    ? (FOOD_EFFECTS[Math.floor(Math.random() * FOOD_EFFECTS.length)] ?? 'turbo')
-    : null
+  const halfSpan = DUEL_ARENA_W / 2 - ARENA_PADDING_PX
+  const x = -halfSpan + Math.random() * halfSpan * 2
+  const foodEffect: FoodEffect =
+    FOOD_EFFECTS[Math.floor(Math.random() * FOOD_EFFECTS.length)] ?? 'turbo'
   return {
     id,
-    kind: isFood ? 'food' : 'chest',
+    kind: 'food',
     x: Math.round(x),
-    y: Math.round(y),
+    y: -Math.round(DUEL_ARENA_H / 2 - 48),
     assetId: null,
     foodEffect,
     opened: false
@@ -511,13 +481,13 @@ function defaultSpawnPosition(mode: RoomMode, slotIndex: number): { x: number; y
   if (mode === 'coop') {
     return { x: slotIndex * 48, y: 0 }
   }
-  const corners = [
-    { x: 200, y: DUEL_ARENA_H / 2 },
-    { x: DUEL_ARENA_W - 200, y: DUEL_ARENA_H / 2 },
-    { x: DUEL_ARENA_W / 2, y: 180 },
-    { x: DUEL_ARENA_W / 2, y: DUEL_ARENA_H - 180 }
+  const stageSpawns = [
+    { x: -240, y: 215 },
+    { x: 240, y: 215 },
+    { x: -380, y: 215 },
+    { x: 380, y: 215 }
   ]
-  return corners[slotIndex] ?? { x: DUEL_ARENA_W / 2, y: DUEL_ARENA_H / 2 }
+  return stageSpawns[slotIndex] ?? { x: 0, y: 215 }
 }
 
 function safeSendJson(ws: WebSocket, payload: ServerWsMessage): void {

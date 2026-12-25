@@ -42,13 +42,13 @@ import {
 import { type BuiltinHeroKey } from './sprites.ts'
 import { computeEaseThrottle } from './touch-controls.ts'
 
-export type DuelPillar = {
-  id: string
+export type DuelHitWord = {
+  text: string
+  color: string
   x: number
   y: number
-  radius: number
-  fillColor: string
-  bounceMultiplier: number
+  lifeSec: number
+  maxLifeSec: number
 }
 
 export type DuelLastHit = {
@@ -157,17 +157,20 @@ export type DuelSimulation = {
   phase: DuelPhase
   roundNumber: number
   countdownSec: number
+  endsAtMs: number | null
+  weaponSeed: number
   lastCountdownBeep: number
   roundWinnerId: string | null
   matchWinnerId: string | null
   scores: DuelPlayerScore[]
   pickups: DuelPickup[]
+  pickupVisualY: Map<string, number>
   localPlayer: DuelLocalPlayer
   projectiles: DuelProjectile[]
   fx: FxParticle[]
+  hitWords: DuelHitWord[]
   chaos: ChaosState
   eatPopup: DuelEatPopup | null
-  pillarPulseSec: Record<string, number>
   hitCooldownByTargetMs: Map<string, number>
   callbacks: DuelSimulationCallbacks
   elapsedSec: number
@@ -178,38 +181,36 @@ export type DuelSimulation = {
 
 export const DUEL_ARENA_HALF_W = DUEL_ARENA_W / 2
 export const DUEL_ARENA_HALF_H = DUEL_ARENA_H / 2
-export const DUEL_PLAYER_RADIUS_PX = 26
-export const DUEL_PLAYER_SPEED_PX = 285
-export const DUEL_INVULN_SEC = 0.6
+export const DUEL_FLOOR_Y = 215
+export const DUEL_CEILING_Y = -DUEL_ARENA_HALF_H + 36
+export const DUEL_GRAVITY_PX_PER_SEC2 = 1550
+export const DUEL_JUMP_SPEED_PX = 640
+export const DUEL_FOOD_FALL_SPEED_PX = 95
+export const DUEL_PLAYER_RADIUS_PX = 28
+export const DUEL_PLAYER_SPEED_PX = 310
+export const DUEL_INVULN_SEC = 0.65
 export const DUEL_INVULN_MS = DUEL_INVULN_SEC * 1000
 export const DUEL_SWING_DURATION_SEC = 0.24
-export const DUEL_SWING_COOLDOWN_SEC = 0.28
-export const DUEL_FOOD_EFFECT_DURATION_SEC = 12
-export const DUEL_SHOOT_COOLDOWN_SEC = 0.36
-export const DUEL_PROJECTILE_SPEED_PX = 540
-export const DUEL_FIREBALL_SPEED_PX = 460
+export const DUEL_SWING_COOLDOWN_SEC = 0.3
+export const DUEL_FOOD_EFFECT_DURATION_SEC = 10
+export const DUEL_FIREBALL_SPEED_PX = 500
 export const DUEL_PROJECTILE_RADIUS_PX = 16
 export const DUEL_PROJECTILES_MAX = 40
 export const DUEL_FX_MAX = 220
-export const DUEL_PICKUP_RADIUS_PX = 44
-export const DUEL_KNOCKBACK_SPEED_PX = 440
-export const DUEL_DEFAULT_MELEE_REACH_PX = 82
-export const DUEL_PILLAR_MIN_BOUNCE_PX = 280
-export const DUEL_EASY_SHOOT_RANGE_PX = 380
-
-/** Three symmetrical bouncy paper pillars placed inside the 1100 × 700 Duel Arena. */
-export const DUEL_PILLARS: readonly DuelPillar[] = [
-  { bounceMultiplier: 1.25, fillColor: '#ffe066', id: 'pillar-nw', radius: 40, x: -230, y: -95 },
-  { bounceMultiplier: 1.25, fillColor: '#74c0fc', id: 'pillar-ne', radius: 40, x: 230, y: -95 },
-  { bounceMultiplier: 1.3, fillColor: '#8ce99a', id: 'pillar-s', radius: 44, x: 0, y: 130 }
-]
+export const DUEL_PICKUP_RADIUS_PX = 46
+export const DUEL_KNOCKBACK_SPEED_PX = 560
+export const DUEL_KNOCKBACK_UP_PX = -470
+export const DUEL_DEFAULT_MELEE_REACH_PX = 92
 
 const SPAWN_POSITIONS: readonly { x: number; y: number; facingX: -1 | 1 }[] = [
-  { facingX: 1, x: -410, y: 0 },
-  { facingX: -1, x: 410, y: 0 },
-  { facingX: 1, x: -410, y: 175 },
-  { facingX: -1, x: 410, y: 175 }
+  { facingX: 1, x: -240, y: DUEL_FLOOR_Y },
+  { facingX: -1, x: 240, y: DUEL_FLOOR_Y },
+  { facingX: 1, x: -380, y: DUEL_FLOOR_Y },
+  { facingX: -1, x: 380, y: DUEL_FLOOR_Y }
 ]
+
+const COMIC_HIT_WORDS = ['BONK !', 'PAF !', 'BAM !', 'BOING !', 'POUF !'] as const
+const COMIC_HIT_COLORS = ['#f5c423', '#ff7043', '#df3b2c', '#29a3d6', '#ec88b2'] as const
 
 const RAINBOW_TRAIL_COLORS = [
   '#df3b2c',
@@ -232,8 +233,8 @@ const FOOD_EFFECT_SOUNDS: Record<FoodEffect, SoundName> = {
   turbo: 'foodTurbo'
 }
 
-const MAX_KNOCKBACK_COMPONENT_PX = 720
-const ARENA_WALL_BOUNCE = 0.55
+const MAX_KNOCKBACK_COMPONENT_PX = 860
+const ARENA_WALL_BOUNCE = 0.78
 
 /** True while a Duel match is actively in progress so session overtime never cuts it short. */
 export function isMatchActive(duel: Pick<DuelSimulation, 'phase'>): boolean {
@@ -263,7 +264,7 @@ export function getDuelSpawnForSlot(slotIndex: number): {
   facingX: -1 | 1
 } {
   const idx = Math.abs(slotIndex) % SPAWN_POSITIONS.length
-  return SPAWN_POSITIONS[idx] ?? { facingX: 1, x: -410, y: 0 }
+  return SPAWN_POSITIONS[idx] ?? { facingX: 1, x: -240, y: DUEL_FLOOR_Y }
 }
 
 export function getDuelPlayerScale(player: { foodEffect: FoodEffect | null }): number {
@@ -278,7 +279,56 @@ export function getDuelLocalWeaponReach(player: DuelLocalPlayer): number {
   return base * giantBoost
 }
 
-/** Clamps a circular body inside the Duel arena bounds and bounces velocity gently off walls. */
+/** Deterministically picks the exact same melee hitting weapon for every player in the brawl. */
+export function pickSharedMeleeWeapon(catalog: AssetCatalog, weaponSeed: number): EquippedWeapon {
+  const meleePool = catalog.weapons.filter(
+    (asset) => asset.meta.weaponKind !== 'shooting' && asset.meta.weaponKind !== 'throwable'
+  )
+  const pool = meleePool.length > 0 ? meleePool : catalog.weapons
+  if (pool.length === 0) {
+    return {
+      ammoAssetId: null,
+      assetId: null,
+      kind: 'blunt',
+      reachPx: DUEL_DEFAULT_MELEE_REACH_PX,
+      variantIndex: Math.abs(weaponSeed) % 3
+    }
+  }
+  const index = Math.abs(weaponSeed) % pool.length
+  const chosen = pool[index] ?? pool[0]
+  if (!chosen) {
+    return {
+      ammoAssetId: null,
+      assetId: null,
+      kind: 'blunt',
+      reachPx: DUEL_DEFAULT_MELEE_REACH_PX,
+      variantIndex: 0
+    }
+  }
+  return {
+    ammoAssetId: null,
+    assetId: chosen.id,
+    kind: 'blunt',
+    reachPx: chosen.meta.weaponReachPx ?? DUEL_DEFAULT_MELEE_REACH_PX,
+    variantIndex: index
+  }
+}
+
+/** Deterministically maps a sky-dropped food pickup to a real food asset from the catalog. */
+export function resolveDuelFoodAsset(catalog: AssetCatalog, pickup: DuelPickup): Asset | null {
+  if (pickup.assetId) {
+    const direct = catalog.foods.find((a) => a.id === pickup.assetId)
+    if (direct) return direct
+  }
+  if (catalog.foods.length === 0) return null
+  let hash = 0
+  for (let i = 0; i < pickup.id.length; i++) {
+    hash = (hash * 31 + pickup.id.charCodeAt(i)) | 0
+  }
+  return catalog.foods[Math.abs(hash) % catalog.foods.length] ?? catalog.foods[0] ?? null
+}
+
+/** Clamps a circular body inside the side-view stage (walls, ceiling, and ground floor). */
 export function clampToDuelArena(
   x: number,
   y: number,
@@ -286,17 +336,18 @@ export function clampToDuelArena(
   vx: number,
   vy: number,
   wallBounce = ARENA_WALL_BOUNCE
-): { x: number; y: number; vx: number; vy: number; hitWall: boolean } {
+): { x: number; y: number; vx: number; vy: number; hitWall: boolean; hitFloor: boolean } {
   const minX = -DUEL_ARENA_HALF_W + radius
   const maxX = DUEL_ARENA_HALF_W - radius
-  const minY = -DUEL_ARENA_HALF_H + radius
-  const maxY = DUEL_ARENA_HALF_H - radius
+  const minY = DUEL_CEILING_Y + radius
+  const maxY = DUEL_FLOOR_Y
 
   let nextX = x
   let nextY = y
   let nextVx = vx
   let nextVy = vy
   let hitWall = false
+  let hitFloor = false
 
   if (nextX < minX) {
     nextX = minX
@@ -310,63 +361,19 @@ export function clampToDuelArena(
 
   if (nextY < minY) {
     nextY = minY
-    nextVy = Math.abs(nextVy) * wallBounce
+    nextVy = Math.abs(nextVy) * 0.4
     hitWall = true
-  } else if (nextY > maxY) {
+  } else if (nextY >= maxY) {
     nextY = maxY
-    nextVy = -Math.abs(nextVy) * wallBounce
-    hitWall = true
-  }
-
-  return { hitWall, vx: nextVx, vy: nextVy, x: nextX, y: nextY }
-}
-
-/** Pushes a circle outside any overlapping bouncy Duel pillar and reflects its velocity. */
-export function resolveDuelPillarCollision(
-  x: number,
-  y: number,
-  radius: number,
-  vx: number,
-  vy: number,
-  minBounceSpeed = DUEL_PILLAR_MIN_BOUNCE_PX
-): { x: number; y: number; vx: number; vy: number; hitPillarId: string | null } {
-  let nextX = x
-  let nextY = y
-  let nextVx = vx
-  let nextVy = vy
-  let hitPillarId: string | null = null
-
-  for (const pillar of DUEL_PILLARS) {
-    const dx = nextX - pillar.x
-    const dy = nextY - pillar.y
-    const dist = Math.hypot(dx, dy)
-    const minDist = pillar.radius + radius
-
-    if (dist < minDist) {
-      const nx = dist > 0.001 ? dx / dist : 1
-      const ny = dist > 0.001 ? dy / dist : 0
-      nextX = pillar.x + nx * minDist
-      nextY = pillar.y + ny * minDist
-
-      const dot = nextVx * nx + nextVy * ny
-      const speed = Math.hypot(nextVx, nextVy)
-      const reflectX = dot < 0 ? nextVx - 2 * dot * nx : nextVx
-      const reflectY = dot < 0 ? nextVy - 2 * dot * ny : nextVy
-      const bouncedSpeed = Math.max(minBounceSpeed, speed * pillar.bounceMultiplier)
-      const reflectLen = Math.hypot(reflectX, reflectY)
-
-      if (reflectLen > 0.001 && dot < 0) {
-        nextVx = (reflectX / reflectLen) * bouncedSpeed
-        nextVy = (reflectY / reflectLen) * bouncedSpeed
-      } else {
-        nextVx = nx * bouncedSpeed
-        nextVy = ny * bouncedSpeed
-      }
-      hitPillarId = pillar.id
+    hitFloor = true
+    if (nextVy > 360) {
+      nextVy = -nextVy * 0.34
+    } else if (nextVy > 0) {
+      nextVy = 0
     }
   }
 
-  return { hitPillarId, vx: nextVx, vy: nextVy, x: nextX, y: nextY }
+  return { hitFloor, hitWall, vx: nextVx, vy: nextVy, x: nextX, y: nextY }
 }
 
 export function createDuelSimulation(options: DuelSimulationOptions): DuelSimulation {
@@ -381,8 +388,9 @@ export function createDuelSimulation(options: DuelSimulationOptions): DuelSimula
     PLAYER_SLOT_COLORS[Math.abs(options.slotIndex) % PLAYER_SLOT_COLORS.length] ??
     '#f5c423'
 
-  const starterWeapon = createStarterWeapon(options.catalog)
   const online = options.online ?? false
+  const initialWeaponSeed = online ? 0 : Math.floor(Math.random() * 10_000)
+  const starterWeapon = pickSharedMeleeWeapon(options.catalog, initialWeaponSeed)
 
   const localPlayer: DuelLocalPlayer = {
     clientId: options.clientId,
@@ -420,11 +428,6 @@ export function createDuelSimulation(options: DuelSimulationOptions): DuelSimula
     y: spawn.y
   }
 
-  const pillarPulseSec: Record<string, number> = {}
-  for (const pillar of DUEL_PILLARS) {
-    pillarPulseSec[pillar.id] = 0
-  }
-
   const duel: DuelSimulation = {
     assetsById,
     callbacks: options.callbacks ?? {},
@@ -434,16 +437,18 @@ export function createDuelSimulation(options: DuelSimulationOptions): DuelSimula
     easyMode: options.easyMode ?? false,
     eatPopup: null,
     elapsedSec: 0,
+    endsAtMs: null,
     fx: [],
     goFlashSec: 0,
     hitCooldownByTargetMs: new Map(),
+    hitWords: [],
     lastCountdownBeep: -1,
     localPlayer,
     matchWinnerId: null,
     online,
     phase: online ? 'waiting' : 'fighting',
-    pickups: createPracticePickups(options.catalog),
-    pillarPulseSec,
+    pickups: online ? [] : createPracticePickups(options.catalog),
+    pickupVisualY: new Map(),
     projectileCounter: 0,
     projectiles: [],
     roomCode: options.roomCode ?? '',
@@ -459,7 +464,8 @@ export function createDuelSimulation(options: DuelSimulationOptions): DuelSimula
         roundsWon: 0
       }
     ],
-    shakeIntensity: 0
+    shakeIntensity: 0,
+    weaponSeed: initialWeaponSeed
   }
 
   return duel
@@ -479,19 +485,33 @@ export function applyDuelSnapshot(
   duel.phase = snapshot.phase
   duel.roundNumber = snapshot.roundNumber
   duel.countdownSec = snapshot.countdownSec
+  duel.endsAtMs = snapshot.endsAtMs
   duel.roundWinnerId = snapshot.roundWinnerId
   duel.matchWinnerId = snapshot.matchWinnerId
   duel.scores = snapshot.scores.map((s) => ({ ...s }))
   duel.pickups = snapshot.pickups.map((item) => ({ ...item }))
+
+  // Ensure every player equips the exact same randomly chosen melee hitting weapon.
+  const nextSeed = snapshot.weaponSeed
+  if (nextSeed !== duel.weaponSeed && nextSeed > 0) {
+    duel.weaponSeed = nextSeed
+    p.weapon = pickSharedMeleeWeapon(duel.catalog, nextSeed)
+  }
+
+  for (const item of duel.pickups) {
+    if (!duel.pickupVisualY.has(item.id)) {
+      duel.pickupVisualY.set(item.id, item.y)
+    }
+  }
 
   const localScore = snapshot.scores.find((s) => s.clientId === p.clientId)
   if (localScore) {
     p.hearts = localScore.hearts
     p.roundsWon = localScore.roundsWon
   }
-  p.hasCrown = snapshot.phase === 'match_over' && snapshot.matchWinnerId === p.clientId
+  p.hasCrown = false
 
-  // Reset positions cleanly when a new round countdown begins or rematch starts.
+  // Reset positions cleanly when a new brawl countdown begins.
   if (
     (snapshot.phase === 'countdown' && prevPhase !== 'countdown') ||
     snapshot.roundNumber !== prevRound
@@ -514,21 +534,12 @@ export function applyDuelSnapshot(
   if (prevPhase !== 'fighting' && snapshot.phase === 'fighting') {
     duel.goFlashSec = 0.85
     playSound('eventFanfare')
-    spawnConfettiBurst(duel, 0, -40, 22)
-  }
-
-  if (prevPhase !== 'round_over' && snapshot.phase === 'round_over') {
-    playSound('powerUp')
-    spawnConfettiBurst(duel, 0, -60, 44)
-    if (snapshot.roundWinnerId && snapshot.roundWinnerId !== p.clientId) {
-      triggerChaos(duel.chaos, p.x, p.y - 24, 'duel-round-ko')
-    }
+    spawnConfettiBurst(duel, 0, -40, 26)
   }
 
   if (prevPhase !== 'match_over' && snapshot.phase === 'match_over') {
     playSound('sessionEnd')
-    spawnConfettiBurst(duel, 0, -80, 68)
-    triggerChaos(duel.chaos, 0, -20, 'duel-match-victory')
+    spawnConfettiBurst(duel, 0, -120, 72)
   }
 
   if (lastHit?.targetId === p.clientId) {
@@ -537,16 +548,17 @@ export function applyDuelSnapshot(
       : 0
     const ky = Number.isFinite(lastHit.knockY)
       ? Math.max(-MAX_KNOCKBACK_COMPONENT_PX, Math.min(MAX_KNOCKBACK_COMPONENT_PX, lastHit.knockY))
-      : 0
-    p.vx += kx
-    p.vy += ky
-    p.hitFlashSec = 0.24
+      : DUEL_KNOCKBACK_UP_PX
+    p.vx = kx
+    p.vy = Math.min(ky, DUEL_KNOCKBACK_UP_PX * 0.7)
+    p.hitFlashSec = 0.28
     p.invulnSec = DUEL_INVULN_SEC
-    p.hopHeight = Math.max(p.hopHeight, 22)
-    duel.shakeIntensity = Math.max(duel.shakeIntensity, 9)
+    duel.shakeIntensity = Math.max(duel.shakeIntensity, 10)
     playSound('gagBonk')
-    spawnStars(duel, p.x, p.y - 34, 8)
-    spawnFxRing(duel, p.x, p.y - 24, '#df3b2c', 48)
+    spawnStars(duel, p.x, p.y - 34, 10)
+    spawnConfettiBurst(duel, p.x, p.y - 28, 10)
+    spawnFxRing(duel, p.x, p.y - 24, '#df3b2c', 56)
+    spawnHitWord(duel, p.x, p.y - 68)
   }
 }
 
@@ -599,14 +611,9 @@ export function stepDuelSimulation(
   duel.shakeIntensity = Math.max(0, duel.shakeIntensity - dt * 28)
   duel.goFlashSec = Math.max(0, duel.goFlashSec - dt)
 
-  for (const pillar of DUEL_PILLARS) {
-    const cur = duel.pillarPulseSec[pillar.id] ?? 0
-    if (cur > 0) duel.pillarPulseSec[pillar.id] = Math.max(0, cur - dt)
-  }
-
-  // Celebratory confetti on match_over podium.
-  if (duel.phase === 'match_over' && Math.random() < dt * 10) {
-    spawnConfettiBurst(duel, (Math.random() - 0.5) * 480, -180, 3)
+  // Celebratory confetti shower at the end of the brawl!
+  if (duel.phase === 'match_over' && Math.random() < dt * 14) {
+    spawnConfettiBurst(duel, (Math.random() - 0.5) * 620, -220, 4)
   }
 
   const p = duel.localPlayer
@@ -643,16 +650,18 @@ export function stepDuelSimulation(
   updateProjectiles(duel, remotePlayers, dt, nowMs, canFight)
 
   if (canPickUp) {
-    updatePickups(duel)
+    updatePickups(duel, dt)
   }
 
   updateFx(duel, dt)
+  updateHitWords(duel, dt)
   updateChaos(duel.chaos, dt)
   updateEatPopup(duel, dt)
 
-  // Keep offline solo practice lively: respawn practice pickups when all opened.
+  // Keep offline solo practice lively: respawn practice food drops when all eaten.
   if (!duel.online && duel.pickups.every((item) => item.opened)) {
     duel.pickups = createPracticePickups(duel.catalog)
+    duel.pickupVisualY.clear()
   }
 }
 
@@ -690,32 +699,27 @@ function updateLocalPlayer(
   }
 
   let moveX = 0
-  let moveY = 0
+  let wantJump = false
   if (canMove) {
     if (input.heldCodes.has('ArrowLeft') || input.heldCodes.has('KeyA')) moveX -= 1
     if (input.heldCodes.has('ArrowRight') || input.heldCodes.has('KeyD')) moveX += 1
-    if (input.heldCodes.has('ArrowUp') || input.heldCodes.has('KeyW')) moveY -= 1
-    if (input.heldCodes.has('ArrowDown') || input.heldCodes.has('KeyS')) moveY += 1
+    if (input.heldCodes.has('ArrowUp') || input.heldCodes.has('KeyW')) wantJump = true
 
-    const moveLen = Math.hypot(moveX, moveY)
-    if (moveLen > 0) {
-      moveX /= moveLen
-      moveY /= moveLen
-      p.facingAngle = Math.atan2(moveY, moveX)
-      if (moveX < -0.1) p.facingX = -1
-      else if (moveX > 0.1) p.facingX = 1
+    if (moveX !== 0) {
+      p.facingX = moveX < 0 ? -1 : 1
+      p.facingAngle = p.facingX === 1 ? 0 : Math.PI
     } else if (input.touchJoystickActive) {
-      const touchLen = Math.hypot(input.touchMoveX, input.touchMoveY)
-      if (touchLen > 0.001) {
-        moveX = input.touchMoveX
-        moveY = input.touchMoveY
-        p.facingAngle = Math.atan2(moveY, moveX)
-        if (moveX < -0.02) p.facingX = -1
-        else if (moveX > 0.02) p.facingX = 1
+      if (Math.abs(input.touchMoveX) > 0.05) {
+        moveX = Math.max(-1, Math.min(1, input.touchMoveX))
+        p.facingX = moveX < 0 ? -1 : 1
+        p.facingAngle = p.facingX === 1 ? 0 : Math.PI
+      }
+      if (input.touchMoveY < -0.58) {
+        wantJump = true
       }
     } else if (input.pointerActive) {
       const dxRaw = input.pointerLocked ? input.pointerOffsetX : input.pointerOffsetX - p.x
-      const dyRaw = input.pointerLocked ? input.pointerOffsetY : input.pointerOffsetY - (p.y - 24)
+      const dyRaw = input.pointerLocked ? input.pointerOffsetY : input.pointerOffsetY - (p.y - 36)
       const clamped = input.pointerLocked
         ? clampPointerToCircle(dxRaw, dyRaw)
         : { x: dxRaw, y: dyRaw }
@@ -723,8 +727,8 @@ function updateLocalPlayer(
         input.pointerOffsetX = clamped.x
         input.pointerOffsetY = clamped.y
       }
-      const dist = Math.hypot(clamped.x, clamped.y)
-      if (dist > POINTER_DEADZONE_RADIUS_PX) {
+      const absDx = Math.abs(clamped.x)
+      if (absDx > POINTER_DEADZONE_RADIUS_PX) {
         const angle = Math.atan2(clamped.y, clamped.x)
         if (input.pointerAnchorAngle === null) {
           input.pointerAnchorAngle = angle
@@ -752,25 +756,26 @@ function updateLocalPlayer(
           if (!input.pointerLocked) input.pointerActive = false
         } else {
           const rawThrottle =
-            (dist - POINTER_DEADZONE_RADIUS_PX) /
+            (absDx - POINTER_DEADZONE_RADIUS_PX) /
             (POINTER_FULL_SPEED_RADIUS_PX - POINTER_DEADZONE_RADIUS_PX)
           const throttle = computeEaseThrottle(rawThrottle)
-          moveX = (clamped.x / dist) * throttle
-          moveY = (clamped.y / dist) * throttle
-          p.facingAngle = angle
-          if (clamped.x < -4) p.facingX = -1
-          else if (clamped.x > 4) p.facingX = 1
+          moveX = Math.sign(clamped.x) * throttle
+          p.facingX = clamped.x < 0 ? -1 : 1
+          p.facingAngle = p.facingX === 1 ? 0 : Math.PI
         }
       } else {
         input.pointerIdleSec = 0
         input.pointerAnchorAngle = null
+      }
+      if (clamped.y < -115) {
+        wantJump = true
       }
     }
   }
 
   const speedBoost =
     p.foodEffect === 'turbo'
-      ? 1.62
+      ? 1.58
       : p.foodEffect === 'tiny'
         ? TINY_SPEED_MULTIPLIER
         : p.foodEffect === 'rainbow'
@@ -779,59 +784,68 @@ function updateLocalPlayer(
             ? 0.9
             : 1
   const maxSpeed = DUEL_PLAYER_SPEED_PX * speedBoost
-  const accel = Math.hypot(moveX, moveY) > 0 ? 11 : 7.5
-  p.vx += (moveX * maxSpeed - p.vx) * Math.min(1, accel * dt)
-  p.vy += (moveY * maxSpeed - p.vy) * Math.min(1, accel * dt)
+  const isGrounded = p.y >= DUEL_FLOOR_Y - 2 && Math.abs(p.vy) < 40
+  // Keep strong knockback velocity gliding in the air while letting players steer cleanly on the floor.
+  const horizAccel = isGrounded ? (Math.abs(moveX) > 0 ? 12 : 9.5) : 3.2
+  p.vx += (moveX * maxSpeed - p.vx) * Math.min(1, horizAccel * dt)
 
+  if (wantJump && isGrounded) {
+    const jumpBoost = p.foodEffect === 'bouncy' ? 1.3 : p.foodEffect === 'giant' ? 0.92 : 1
+    p.vy = -DUEL_JUMP_SPEED_PX * jumpBoost
+    playSound(p.foodEffect === 'bouncy' ? 'bouncyHop' : 'stepHop')
+    spawnStars(duel, p.x, DUEL_FLOOR_Y - 4, 3)
+  }
+
+  // Side-view gravity pulls airborne brawlers down onto the stage floor.
+  const gravityScale = p.foodEffect === 'bouncy' ? 0.88 : 1
+  p.vy += DUEL_GRAVITY_PX_PER_SEC2 * gravityScale * dt
+
+  const prevVx = p.vx
+  const prevVy = p.vy
   p.x += p.vx * dt
   p.y += p.vy * dt
 
   const scale = getDuelPlayerScale(p)
   const radius = DUEL_PLAYER_RADIUS_PX * Math.min(1.3, scale)
 
-  // Arena bounds clamping with slight rubbery bounce.
+  // Stage bounds clamping with rubbery cardboard wall-boing & landing bounce!
   const wallResult = clampToDuelArena(p.x, p.y, radius, p.vx, p.vy)
   p.x = wallResult.x
   p.y = wallResult.y
   p.vx = wallResult.vx
   p.vy = wallResult.vy
 
-  // Three bouncy Rough.js paper pillars deflect players unless phasing as a ghost!
-  if (p.foodEffect !== 'ghost') {
-    const pillarResult = resolveDuelPillarCollision(p.x, p.y, radius, p.vx, p.vy)
-    p.x = pillarResult.x
-    p.y = pillarResult.y
-    p.vx = pillarResult.vx
-    p.vy = pillarResult.vy
-    if (pillarResult.hitPillarId) {
-      duel.pillarPulseSec[pillarResult.hitPillarId] = 0.28
-      p.hopHeight = Math.max(p.hopHeight, 18)
-      duel.shakeIntensity = Math.max(duel.shakeIntensity, 3.5)
-      playSound('bouncyHop')
-      const hitPillar = DUEL_PILLARS.find((item) => item.id === pillarResult.hitPillarId)
-      if (hitPillar) {
-        spawnFxRing(duel, hitPillar.x, hitPillar.y, hitPillar.fillColor, hitPillar.radius + 14)
-      }
-    }
+  if (wallResult.hitWall && Math.abs(prevVx) > 220) {
+    duel.shakeIntensity = Math.max(duel.shakeIntensity, 6)
+    playSound('bouncyHop')
+    spawnStars(duel, p.x, p.y - 28, 6)
+    spawnFxRing(duel, p.x, p.y - 24, '#f5c423', 44)
+    spawnHitWord(duel, p.x, p.y - 56, 'BOING !', '#29a3d6')
+  }
+  if (wallResult.hitFloor && prevVy > 360) {
+    duel.shakeIntensity = Math.max(duel.shakeIntensity, 4)
+    playSound('bouncyHop')
+    spawnStars(duel, p.x, DUEL_FLOOR_Y - 6, 4)
   }
 
   p.lastValidX = p.x
   p.lastValidY = p.y
 
-  // Playful Paper Mario walking hop wobble.
-  const speed = Math.hypot(p.vx, p.vy)
-  if (speed > 24 && canMove) {
+  // Playful Paper Mario walking hop wobble when grounded.
+  const groundedNow = p.y >= DUEL_FLOOR_Y - 2
+  const speed = Math.abs(p.vx)
+  if (groundedNow && speed > 28 && canMove) {
     const hopRate = p.foodEffect === 'turbo' ? 17 : p.foodEffect === 'bouncy' ? 14 : 12
     const prevSin = Math.sin(p.walkPhase)
     p.walkPhase += dt * hopRate
     const nextSin = Math.sin(p.walkPhase)
-    const hopPeak = p.foodEffect === 'bouncy' ? 32 : 14
+    const hopPeak = p.foodEffect === 'bouncy' ? 24 : 12
     p.hopHeight = Math.max(p.hopHeight * Math.pow(0.05, dt), Math.abs(nextSin) * hopPeak)
     if (prevSin < 0 && nextSin >= 0) {
       playSound(p.foodEffect === 'bouncy' ? 'bouncyHop' : 'stepHop')
     }
   } else {
-    p.hopHeight = Math.max(0, p.hopHeight - dt * 95)
+    p.hopHeight = Math.max(0, p.hopHeight - dt * 110)
   }
 
   // Fire breath auto-burps fireballs during active fight or waiting practice.
@@ -869,22 +883,21 @@ function updateLocalPlayer(
     }
   }
 
-  // Easy mode auto-attack against opponent players within range.
+  // Easy mode auto-attack against opponent players within melee reach.
   if (duel.easyMode && canFight && p.swingCooldownSec <= 0) {
     const target = findNearestVulnerableOpponent(duel, remotePlayers, nowMs)
     if (target) {
-      const reach =
-        p.weapon?.kind === 'shooting' ? DUEL_EASY_SHOOT_RANGE_PX : getDuelLocalWeaponReach(p) + 18
+      const reach = getDuelLocalWeaponReach(p) + 22
       const dist = Math.hypot(target.x - p.x, target.y - p.y)
       if (dist <= reach) {
-        p.facingAngle = Math.atan2(target.y - p.y, target.x - p.x)
         p.facingX = target.x < p.x ? -1 : 1
+        p.facingAngle = p.facingX === 1 ? 0 : Math.PI
         triggerLocalAttack(duel)
       }
     }
   }
 
-  // Explicit Space / Tap attack button swing or shot.
+  // Explicit Space / Tap attack button swing.
   if (input.swingQueued) {
     input.swingQueued = false
     if ((canFight || duel.phase === 'waiting') && p.swingCooldownSec <= 0) {
@@ -894,7 +907,7 @@ function updateLocalPlayer(
 
   if (p.swingTimerSec > 0) {
     p.swingTimerSec = Math.max(0, p.swingTimerSec - dt)
-    if (canFight && (p.weapon === null || p.weapon.kind === 'blunt')) {
+    if (canFight) {
       checkLocalMeleeHits(duel, remotePlayers, nowMs)
     }
   }
@@ -902,50 +915,19 @@ function updateLocalPlayer(
 
 function triggerLocalAttack(duel: DuelSimulation): void {
   const p = duel.localPlayer
-  if (p.weapon?.kind === 'shooting') {
-    p.swingTimerSec = 0.16
-    p.swingCooldownSec = DUEL_SHOOT_COOLDOWN_SEC
-    p.swingAngle = p.facingAngle
-    const speed = DUEL_PROJECTILE_SPEED_PX
-    const vx = Math.cos(p.facingAngle) * speed
-    const vy = Math.sin(p.facingAngle) * speed
-    const spawnX = p.x + Math.cos(p.facingAngle) * 30
-    const spawnY = p.y - 24 + Math.sin(p.facingAngle) * 20
-    const assetId = p.weapon.ammoAssetId ?? p.weapon.assetId
-    pushProjectile(duel, {
-      assetId,
-      bouncesLeft: 2,
-      id: `proj-l-${String(++duel.projectileCounter)}`,
-      kind: 'weapon',
-      lifeSec: 2.2,
-      ownerClientId: p.clientId,
-      powerCharged: p.foodEffect === 'giant' || p.foodEffect === 'rainbow',
-      spinAngle: 0,
-      spinSpeed: 13,
-      variantIndex: duel.projectileCounter % 3,
-      vx,
-      vy,
-      x: spawnX,
-      y: spawnY
-    })
-    duel.callbacks.onLocalProjectile?.(spawnX, spawnY, vx, vy, 'weapon', assetId)
-    playSound('shootPop')
-    return
-  }
-
   p.swingTimerSec = DUEL_SWING_DURATION_SEC
   p.swingCooldownSec = DUEL_SWING_COOLDOWN_SEC
-  p.swingAngle = p.facingAngle
+  p.swingAngle = p.facingX === 1 ? 0 : Math.PI
   p.swingHitIds.clear()
   playSound('weaponSwing')
 }
 
 function fireDuelFireball(duel: DuelSimulation): void {
   const p = duel.localPlayer
-  const vx = Math.cos(p.facingAngle) * DUEL_FIREBALL_SPEED_PX
-  const vy = Math.sin(p.facingAngle) * DUEL_FIREBALL_SPEED_PX
-  const spawnX = p.x + Math.cos(p.facingAngle) * 28
-  const spawnY = p.y - 26 + Math.sin(p.facingAngle) * 18
+  const vx = p.facingX * DUEL_FIREBALL_SPEED_PX
+  const vy = 0
+  const spawnX = p.x + p.facingX * 32
+  const spawnY = p.y - 30
   pushProjectile(duel, {
     assetId: null,
     bouncesLeft: 2,
@@ -1009,24 +991,22 @@ function emitLocalHit(
   opponent: RemotePlayerState,
   damage: number,
   nowMs: number,
-  dirXOverride?: number,
-  dirYOverride?: number
+  dirXOverride?: number
 ): void {
   const p = duel.localPlayer
   const rawDx = dirXOverride ?? opponent.x - p.x
-  const rawDy = dirYOverride ?? opponent.y - p.y
-  const len = Math.hypot(rawDx, rawDy)
-  const nx = len > 0.001 ? rawDx / len : p.facingX
-  const ny = len > 0.001 ? rawDy / len : 0
-  const knockMag = damage >= 2 ? DUEL_KNOCKBACK_SPEED_PX * 1.25 : DUEL_KNOCKBACK_SPEED_PX
-  const knockX = nx * knockMag
-  const knockY = ny * knockMag
+  const dirX = Math.abs(rawDx) > 0.001 ? Math.sign(rawDx) : p.facingX
+  const mult = damage >= 2 ? 1.28 : 1
+  const knockX = dirX * DUEL_KNOCKBACK_SPEED_PX * mult
+  const knockY = DUEL_KNOCKBACK_UP_PX * mult
 
   duel.hitCooldownByTargetMs.set(opponent.clientId, nowMs + DUEL_INVULN_MS)
-  duel.shakeIntensity = Math.max(duel.shakeIntensity, damage >= 2 ? 10 : 6.5)
+  duel.shakeIntensity = Math.max(duel.shakeIntensity, damage >= 2 ? 11 : 7.5)
   playSound('enemyHit')
-  spawnStars(duel, opponent.x, opponent.y - 32, damage >= 2 ? 10 : 7)
-  spawnFxRing(duel, opponent.x, opponent.y - 24, p.color, 44)
+  spawnStars(duel, opponent.x, opponent.y - 34, damage >= 2 ? 12 : 8)
+  spawnConfettiBurst(duel, opponent.x, opponent.y - 28, 10)
+  spawnFxRing(duel, opponent.x, opponent.y - 24, p.color, 52)
+  spawnHitWord(duel, opponent.x, opponent.y - 68)
   duel.callbacks.onLocalHit?.(opponent.clientId, damage, knockX, knockY)
 }
 
@@ -1078,8 +1058,8 @@ function updateProjectiles(
     proj.y += proj.vy * dt
     proj.spinAngle += proj.spinSpeed * dt
 
-    // Bounce projectiles cleanly off arena walls.
-    const wall = clampToDuelArena(proj.x, proj.y, DUEL_PROJECTILE_RADIUS_PX, proj.vx, proj.vy, 0.96)
+    // Bounce projectiles cleanly off stage walls.
+    const wall = clampToDuelArena(proj.x, proj.y, DUEL_PROJECTILE_RADIUS_PX, proj.vx, proj.vy, 0.92)
     proj.x = wall.x
     proj.y = wall.y
     proj.vx = wall.vx
@@ -1087,30 +1067,6 @@ function updateProjectiles(
     if (wall.hitWall) {
       proj.bouncesLeft -= 1
       spawnStars(duel, proj.x, proj.y, 2)
-      if (proj.bouncesLeft < 0) {
-        duel.projectiles.splice(i, 1)
-        continue
-      }
-    }
-
-    // Bounce projectiles cleanly off the 3 bouncy paper pillars!
-    const pillar = resolveDuelPillarCollision(
-      proj.x,
-      proj.y,
-      DUEL_PROJECTILE_RADIUS_PX,
-      proj.vx,
-      proj.vy,
-      Math.hypot(proj.vx, proj.vy)
-    )
-    proj.x = pillar.x
-    proj.y = pillar.y
-    proj.vx = pillar.vx
-    proj.vy = pillar.vy
-    if (pillar.hitPillarId) {
-      duel.pillarPulseSec[pillar.hitPillarId] = 0.22
-      proj.bouncesLeft -= 1
-      playSound('bouncyHop')
-      spawnStars(duel, proj.x, proj.y, 3)
       if (proj.bouncesLeft < 0) {
         duel.projectiles.splice(i, 1)
         continue
@@ -1126,7 +1082,7 @@ function updateProjectiles(
         const hitDist = Math.hypot(opponent.x - proj.x, opponent.y - 24 - proj.y)
         if (hitDist <= DUEL_PLAYER_RADIUS_PX + DUEL_PROJECTILE_RADIUS_PX) {
           const damage = proj.kind === 'fireball' ? 1 : proj.powerCharged ? 2 : 1
-          emitLocalHit(duel, opponent, damage, nowMs, proj.vx, proj.vy)
+          emitLocalHit(duel, opponent, damage, nowMs, proj.vx)
           consumed = true
           break
         }
@@ -1138,44 +1094,42 @@ function updateProjectiles(
   }
 }
 
-function updatePickups(duel: DuelSimulation): void {
+function updatePickups(duel: DuelSimulation, dt: number): void {
   const p = duel.localPlayer
-  const grabRadius = DUEL_PICKUP_RADIUS_PX + DUEL_PLAYER_RADIUS_PX * 0.5
+  const grabRadius = DUEL_PICKUP_RADIUS_PX + DUEL_PLAYER_RADIUS_PX * 0.55
   for (const pickup of duel.pickups) {
     if (pickup.opened) continue
-    const dist = Math.hypot(pickup.x - p.x, pickup.y - p.y)
+    const currentY = duel.pickupVisualY.get(pickup.id) ?? pickup.y
+    const nextY = Math.min(DUEL_FLOOR_Y, currentY + DUEL_FOOD_FALL_SPEED_PX * dt)
+    duel.pickupVisualY.set(pickup.id, nextY)
+
+    const dist = Math.hypot(pickup.x - p.x, nextY - p.y)
     if (dist > grabRadius) continue
 
     pickup.opened = true
     duel.callbacks.onLocalPickup?.(pickup.id)
 
-    if (pickup.kind === 'chest') {
-      const nextWeapon = pickRandomWeapon(duel.catalog, p.weapon?.assetId ?? null)
-      p.weapon = nextWeapon
-      playSound('powerUp')
-      spawnConfettiBurst(duel, pickup.x, pickup.y - 24, 18)
-      spawnStars(duel, pickup.x, pickup.y - 28, 6)
-    } else {
-      const effect: FoodEffect =
-        pickup.foodEffect ??
-        FOOD_EFFECTS[Math.floor(Math.random() * FOOD_EFFECTS.length)] ??
-        'turbo'
-      p.foodEffect = effect
-      p.foodEffectDurationSec = DUEL_FOOD_EFFECT_DURATION_SEC
-      p.foodEffectTimerSec = DUEL_FOOD_EFFECT_DURATION_SEC
-      p.fireCooldownSec = 0.25
-      playSound(FOOD_EFFECT_SOUNDS[effect])
-      duel.eatPopup = {
-        effect,
-        label: FR.labels.foodEffect[effect],
-        remainingSec: 1.25,
-        totalSec: 1.25,
-        x: p.x,
-        y: p.y - 68
-      }
-      spawnFxRing(duel, p.x, p.y - 24, FOOD_EFFECT_COLORS[effect], 54)
-      spawnStars(duel, p.x, p.y - 30, 8)
+    const foodAsset = resolveDuelFoodAsset(duel.catalog, pickup)
+    const effect: FoodEffect =
+      foodAsset?.meta.foodEffect ??
+      pickup.foodEffect ??
+      FOOD_EFFECTS[Math.floor(Math.random() * FOOD_EFFECTS.length)] ??
+      'turbo'
+    p.foodEffect = effect
+    p.foodEffectDurationSec = DUEL_FOOD_EFFECT_DURATION_SEC
+    p.foodEffectTimerSec = DUEL_FOOD_EFFECT_DURATION_SEC
+    p.fireCooldownSec = 0.25
+    playSound(FOOD_EFFECT_SOUNDS[effect])
+    duel.eatPopup = {
+      effect,
+      label: FR.labels.foodEffect[effect],
+      remainingSec: 1.25,
+      totalSec: 1.25,
+      x: p.x,
+      y: p.y - 68
     }
+    spawnFxRing(duel, p.x, p.y - 24, FOOD_EFFECT_COLORS[effect], 54)
+    spawnStars(duel, p.x, p.y - 30, 8)
   }
 }
 
@@ -1204,86 +1158,62 @@ function resetLocalPlayerForRound(duel: DuelSimulation): void {
   duel.eatPopup = null
 }
 
-function createStarterWeapon(catalog: AssetCatalog): EquippedWeapon {
-  const weaponAsset = catalog.weapons[0]
-  if (weaponAsset) {
-    const isShooting = weaponAsset.meta.weaponKind === 'shooting'
-    return {
-      ammoAssetId: weaponAsset.meta.ammoAssetId ?? null,
-      assetId: weaponAsset.id,
-      kind: isShooting ? 'shooting' : 'blunt',
-      reachPx: weaponAsset.meta.weaponReachPx ?? (isShooting ? 70 : DUEL_DEFAULT_MELEE_REACH_PX),
-      variantIndex: 0
-    }
-  }
-  return {
-    ammoAssetId: null,
-    assetId: null,
-    kind: 'blunt',
-    reachPx: DUEL_DEFAULT_MELEE_REACH_PX,
-    variantIndex: 0
-  }
-}
-
-function pickRandomWeapon(catalog: AssetCatalog, currentAssetId: string | null): EquippedWeapon {
-  const pool = catalog.weapons
-  if (pool.length === 0) {
-    const isShooting = Math.random() < 0.35
-    return {
-      ammoAssetId: null,
-      assetId: null,
-      kind: isShooting ? 'shooting' : 'blunt',
-      reachPx: isShooting ? 70 : DUEL_DEFAULT_MELEE_REACH_PX + 10,
-      variantIndex: Math.floor(Math.random() * 3)
-    }
-  }
-  const filtered = pool.filter((a) => a.id !== currentAssetId)
-  const chosenPool = filtered.length > 0 ? filtered : pool
-  const asset = chosenPool[Math.floor(Math.random() * chosenPool.length)] ?? pool[0]
-  if (!asset) return createStarterWeapon(catalog)
-  const isShooting = asset.meta.weaponKind === 'shooting'
-  return {
-    ammoAssetId: asset.meta.ammoAssetId ?? null,
-    assetId: asset.id,
-    kind: isShooting ? 'shooting' : 'blunt',
-    reachPx: asset.meta.weaponReachPx ?? (isShooting ? 70 : DUEL_DEFAULT_MELEE_REACH_PX + 10),
-    variantIndex: pool.indexOf(asset)
-  }
-}
-
 function createPracticePickups(catalog: AssetCatalog): DuelPickup[] {
-  const chestAssetId = catalog.stories.find((a) => a.meta.storyRole === 'chest')?.id ?? null
-  const foodAssetId = catalog.foods[0]?.id ?? null
-  const foodEffect: FoodEffect = catalog.foods[0]?.meta.foodEffect ?? 'turbo'
+  const foodAsset0 = catalog.foods[0]
+  const foodAsset1 = catalog.foods[1] ?? foodAsset0
   return [
     {
-      assetId: chestAssetId,
-      foodEffect: null,
-      id: 'practice-chest-center',
-      kind: 'chest',
-      opened: false,
-      x: 0,
-      y: -15
-    },
-    {
-      assetId: foodAssetId,
-      foodEffect,
+      assetId: foodAsset0?.id ?? null,
+      foodEffect: foodAsset0?.meta.foodEffect ?? 'turbo',
       id: 'practice-food-left',
       kind: 'food',
       opened: false,
-      x: -230,
-      y: 155
+      x: -200,
+      y: -240
     },
     {
-      assetId: catalog.foods[1]?.id ?? foodAssetId,
-      foodEffect: catalog.foods[1]?.meta.foodEffect ?? 'bouncy',
+      assetId: foodAsset1?.id ?? null,
+      foodEffect: foodAsset1?.meta.foodEffect ?? 'bouncy',
       id: 'practice-food-right',
       kind: 'food',
       opened: false,
-      x: 230,
-      y: 155
+      x: 200,
+      y: -180
     }
   ]
+}
+
+function spawnHitWord(
+  duel: DuelSimulation,
+  x: number,
+  y: number,
+  textOverride?: string,
+  colorOverride?: string
+): void {
+  const idx = Math.floor(Math.random() * COMIC_HIT_WORDS.length)
+  duel.hitWords.push({
+    color: colorOverride ?? COMIC_HIT_COLORS[idx] ?? '#f5c423',
+    lifeSec: 0.72,
+    maxLifeSec: 0.72,
+    text: textOverride ?? COMIC_HIT_WORDS[idx] ?? 'BONK !',
+    x,
+    y
+  })
+  if (duel.hitWords.length > 10) {
+    duel.hitWords.splice(0, duel.hitWords.length - 10)
+  }
+}
+
+function updateHitWords(duel: DuelSimulation, dt: number): void {
+  for (let i = duel.hitWords.length - 1; i >= 0; i--) {
+    const word = duel.hitWords[i]
+    if (!word) continue
+    word.lifeSec -= dt
+    word.y -= 42 * dt
+    if (word.lifeSec <= 0) {
+      duel.hitWords.splice(i, 1)
+    }
+  }
 }
 
 function updateFx(duel: DuelSimulation, dt: number): void {

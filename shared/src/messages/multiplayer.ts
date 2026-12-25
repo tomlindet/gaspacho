@@ -4,6 +4,8 @@ export const MULTIPLAYER_MESSAGES = {
   connectedCount: (count: number): string =>
     count === 1 ? '1 joueur' : `${String(count)} joueurs`,
   connectionLost: 'Connexion perdue… reconnexion !',
+  duelBrawlOver: 'FIN DU COMBAT !',
+  duelBrawlSubtitle: 'Bravo tout le monde !',
   duelButton: 'Duel 2D !',
   duelCountdownGo: 'BASTON !',
   duelMatchWin: (name: string): string => `${name} remporte le Duel !`,

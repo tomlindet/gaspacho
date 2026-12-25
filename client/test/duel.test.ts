@@ -18,13 +18,13 @@ import {
   clampToDuelArena,
   computeDuelArenaZoom,
   createDuelSimulation,
-  DUEL_ARENA_HALF_H,
   DUEL_ARENA_HALF_W,
+  DUEL_CEILING_Y,
+  DUEL_FLOOR_Y,
   DUEL_INVULN_SEC,
-  DUEL_PILLARS,
   DUEL_PLAYER_RADIUS_PX,
   isMatchActive,
-  resolveDuelPillarCollision,
+  pickSharedMeleeWeapon,
   stepDuelSimulation
 } from '../src/game/duel-simulation.ts'
 import { createInputState } from '../src/game/simulation.ts'
@@ -57,6 +57,7 @@ function createRemoteOpponent(overrides?: Partial<RemotePlayerState>): RemotePla
 function createSnapshot(overrides?: Partial<DuelSnapshot>): DuelSnapshot {
   return {
     countdownSec: 0,
+    endsAtMs: null,
     matchWinnerId: null,
     pickups: [],
     phase: 'waiting',
@@ -80,6 +81,7 @@ function createSnapshot(overrides?: Partial<DuelSnapshot>): DuelSnapshot {
         roundsWon: 0
       }
     ],
+    weaponSeed: 42,
     ...overrides
   }
 }
@@ -118,37 +120,30 @@ describe('computeDuelArenaZoom', () => {
   })
 })
 
-describe('arena bounds and bouncy pillars', () => {
-  it('clamps players inside the arena bounds and reflects wall velocity', () => {
+describe('side-view stage bounds and shared hitting weapon', () => {
+  it('clamps players inside the side-view stage walls, ceiling, and ground floor', () => {
     const rightWall = clampToDuelArena(DUEL_ARENA_HALF_W + 40, 0, DUEL_PLAYER_RADIUS_PX, 260, 10)
     expect(rightWall.hitWall).toBe(true)
     expect(rightWall.x).toBe(DUEL_ARENA_HALF_W - DUEL_PLAYER_RADIUS_PX)
     expect(rightWall.vx).toBeLessThan(0)
 
-    const topWall = clampToDuelArena(0, -DUEL_ARENA_HALF_H - 25, DUEL_PLAYER_RADIUS_PX, 0, -220)
-    expect(topWall.hitWall).toBe(true)
-    expect(topWall.y).toBe(-DUEL_ARENA_HALF_H + DUEL_PLAYER_RADIUS_PX)
-    expect(topWall.vy).toBeGreaterThan(0)
+    const ceiling = clampToDuelArena(0, DUEL_CEILING_Y - 25, DUEL_PLAYER_RADIUS_PX, 0, -220)
+    expect(ceiling.hitWall).toBe(true)
+    expect(ceiling.y).toBe(DUEL_CEILING_Y + DUEL_PLAYER_RADIUS_PX)
+    expect(ceiling.vy).toBeGreaterThan(0)
+
+    const floor = clampToDuelArena(0, DUEL_FLOOR_Y + 20, DUEL_PLAYER_RADIUS_PX, 0, 420)
+    expect(floor.hitFloor).toBe(true)
+    expect(floor.y).toBe(DUEL_FLOOR_Y)
+    expect(floor.vy).toBeLessThan(0)
   })
 
-  it('deflects colliding players and projectiles away from the 3 bouncy paper pillars', () => {
-    expect(DUEL_PILLARS).toHaveLength(3)
-    const pillar = DUEL_PILLARS[0]
-    expect(pillar).toBeDefined()
-    if (!pillar) return
-
-    const res = resolveDuelPillarCollision(
-      pillar.x - pillar.radius - 5,
-      pillar.y,
-      DUEL_PLAYER_RADIUS_PX,
-      300,
-      0
-    )
-    expect(res.hitPillarId).toBe(pillar.id)
-    expect(Math.hypot(res.x - pillar.x, res.y - pillar.y)).toBeGreaterThanOrEqual(
-      pillar.radius + DUEL_PLAYER_RADIUS_PX - 0.001
-    )
-    expect(res.vx).toBeLessThan(0)
+  it('picks the exact same melee hitting weapon deterministically from weaponSeed', () => {
+    const catalog = partitionAssetCatalog([])
+    const w1 = pickSharedMeleeWeapon(catalog, 777)
+    const w2 = pickSharedMeleeWeapon(catalog, 777)
+    expect(w1).toEqual(w2)
+    expect(w1.kind).toBe('blunt')
   })
 })
 
@@ -245,36 +240,32 @@ describe('DuelSnapshot transitions, overtime flag, and knockback', () => {
     expect(duel.phase).toBe('waiting')
     expect(isMatchActive(duel)).toBe(false)
 
-    // Countdown resets local player to slot spawn and activates overtime guard.
+    // Countdown resets local player to side-view floor spawn and activates overtime guard.
     duel.localPlayer.x = 123
     applyDuelSnapshot(duel, createSnapshot({ countdownSec: 3, phase: 'countdown' }))
     expect(duel.phase).toBe('countdown')
     expect(isMatchActive(duel)).toBe(true)
-    expect(duel.localPlayer.x).toBe(-410)
+    expect(duel.localPlayer.x).toBe(-240)
+    expect(duel.localPlayer.y).toBe(DUEL_FLOOR_Y)
 
-    // Fighting applies incoming knockback and sets 0.6s i-frames.
+    // Fighting applies incoming knockback arc and sets i-frames.
     applyDuelSnapshot(duel, createSnapshot({ countdownSec: 0, phase: 'fighting' }), {
       attackerId: 'opp-1',
-      knockX: -320,
-      knockY: 80,
+      knockX: -520,
+      knockY: -460,
       targetId: 'local-1'
     })
     expect(duel.phase).toBe('fighting')
     expect(isMatchActive(duel)).toBe(true)
-    expect(duel.localPlayer.vx).toBe(-320)
-    expect(duel.localPlayer.vy).toBe(80)
+    expect(duel.localPlayer.vx).toBe(-520)
+    expect(duel.localPlayer.vy).toBeLessThan(-300)
     expect(duel.localPlayer.invulnSec).toBeCloseTo(DUEL_INVULN_SEC, 4)
 
-    // Round over keeps overtime guard active until match concludes.
-    applyDuelSnapshot(duel, createSnapshot({ phase: 'round_over', roundWinnerId: 'local-1' }))
-    expect(duel.phase).toBe('round_over')
-    expect(isMatchActive(duel)).toBe(true)
-
-    // Match over grants crown to winner and clears overtime guard.
-    applyDuelSnapshot(duel, createSnapshot({ matchWinnerId: 'local-1', phase: 'match_over' }))
+    // Match over ends with no winner and clears overtime guard.
+    applyDuelSnapshot(duel, createSnapshot({ matchWinnerId: null, phase: 'match_over' }))
     expect(duel.phase).toBe('match_over')
     expect(isMatchActive(duel)).toBe(false)
-    expect(duel.localPlayer.hasCrown).toBe(true)
+    expect(duel.localPlayer.hasCrown).toBe(false)
   })
 })
 

@@ -3,8 +3,8 @@ import {
   type ActiveRoomSummary,
   activeRoomSummarySchema,
   adminStatsResponseSchema,
+  DUEL_BRAWL_DURATION_MS,
   DUEL_HEARTS_MAX,
-  DUEL_ROUNDS_TO_WIN,
   type DuelPickup,
   PLAYER_SLOT_COLORS,
   PLAYERS_PER_ROOM_MAX,
@@ -615,7 +615,7 @@ describe('Slot allocation and authoritative duel transitions', () => {
     expect(allocateLowestSlot(new Set([0, 1, 2, 3]))).toBeNull()
   })
 
-  it('enforces duel i-frames, round wins, match wins, and rematch reset', () => {
+  it('enforces brawl i-frames, shared weaponSeed, and 25s timer ending with no winner', () => {
     let duel = createInitialDuelState()
     duel = addDuelPlayer(duel, 'p1', 'Léo', PLAYER_SLOT_COLORS[0])
     duel = addDuelPlayer(duel, 'p2', 'Mina', PLAYER_SLOT_COLORS[1])
@@ -629,6 +629,7 @@ describe('Slot allocation and authoritative duel transitions', () => {
     const started = startDuelCountdown(duel, 1_000)
     expect(started.duel.phase).toBe('countdown')
     expect(started.duel.countdownSec).toBe(3)
+    expect(started.duel.weaponSeed).toBeGreaterThan(0)
 
     const tick1 = advanceDuelAlarm(started.duel, started.countdownEndsAtMs, 2_000, () => [])
     expect(tick1.duel.phase).toBe('countdown')
@@ -638,59 +639,45 @@ describe('Slot allocation and authoritative duel transitions', () => {
       Array.from({ length: count }, (_, idx) => makePickup(`pk-${String(idx)}`))
     )
     expect(fight.duel.phase).toBe('fighting')
-    expect(fight.duel.pickups).toHaveLength(2)
+    expect(fight.duel.endsAtMs).toBe(4_000 + DUEL_BRAWL_DURATION_MS)
+    expect(fight.duel.pickups).toHaveLength(1)
 
     duel = fight.duel
 
     // Self-hit rejected.
     expect(applyDuelHit(duel, 'p1', 'p1', 1, 10, 0, 5_000).accepted).toBe(false)
 
-    // Valid hit decrements hearts and activates 600 ms i-frames.
-    const hit1 = applyDuelHit(duel, 'p1', 'p2', 2, 120, -40, 5_000)
+    // Valid hit relays knockback and activates i-frames without reducing hearts or ending the brawl.
+    const hit1 = applyDuelHit(duel, 'p1', 'p2', 2, 520, -440, 5_000)
     expect(hit1.accepted).toBe(true)
-    expect(hit1.duel.scores.find((s) => s.clientId === 'p2')?.hearts).toBe(DUEL_HEARTS_MAX - 2)
-    expect(hit1.lastHit).toEqual({ attackerId: 'p1', targetId: 'p2', knockX: 120, knockY: -40 })
+    expect(hit1.duel.phase).toBe('fighting')
+    expect(hit1.duel.scores.find((s) => s.clientId === 'p2')?.hearts).toBe(DUEL_HEARTS_MAX)
+    expect(hit1.lastHit).toEqual({ attackerId: 'p1', targetId: 'p2', knockX: 520, knockY: -440 })
 
     // Hit during i-frames is rejected.
-    const blockedHit = applyDuelHit(hit1.duel, 'p1', 'p2', 2, 120, -40, 5_000 + DUEL_INVULN_MS - 1)
+    const blockedHit = applyDuelHit(hit1.duel, 'p1', 'p2', 2, 520, -440, 5_000 + DUEL_INVULN_MS - 1)
     expect(blockedHit.accepted).toBe(false)
 
-    // Follow-up hits after i-frames knock out p2 and award round 1 win.
-    const hit2 = applyDuelHit(hit1.duel, 'p1', 'p2', 2, 120, -40, 5_000 + DUEL_INVULN_MS)
+    // Follow-up hit after i-frames is accepted and still never KOs anyone.
+    const hit2 = applyDuelHit(hit1.duel, 'p1', 'p2', 2, 520, -440, 5_000 + DUEL_INVULN_MS)
     expect(hit2.accepted).toBe(true)
-    const hit3 = applyDuelHit(hit2.duel, 'p1', 'p2', 1, 120, -40, 5_000 + DUEL_INVULN_MS * 2)
-    expect(hit3.accepted).toBe(true)
-    expect(hit3.duel.phase).toBe('round_over')
-    expect(hit3.duel.roundWinnerId).toBe('p1')
-    expect(hit3.duel.scores.find((s) => s.clientId === 'p1')?.roundsWon).toBe(1)
+    expect(hit2.duel.phase).toBe('fighting')
 
-    // Round-over alarm moves to round 2 countdown, then fighting.
-    const r2Countdown = advanceDuelAlarm(hit3.duel, null, 10_000, () => [])
-    expect(r2Countdown.duel.phase).toBe('countdown')
-    expect(r2Countdown.duel.roundNumber).toBe(2)
-
-    const r2Fight = advanceDuelAlarm(
-      r2Countdown.duel,
-      r2Countdown.countdownEndsAtMs,
-      13_000,
-      () => []
+    // Mid-brawl alarm spawns a food pickup and schedules next alarm before endsAtMs.
+    const midDrop = advanceDuelAlarm(hit2.duel, null, 10_000, (count) =>
+      Array.from({ length: count }, (_, idx) => makePickup(`drop-${String(idx)}`))
     )
-    expect(r2Fight.duel.phase).toBe('fighting')
-    expect(r2Fight.duel.scores.find((s) => s.clientId === 'p2')?.hearts).toBe(DUEL_HEARTS_MAX)
+    expect(midDrop.duel.phase).toBe('fighting')
+    expect(midDrop.duel.pickups).toHaveLength(2)
 
-    // Win round 2 -> match_over!
-    let r2 = r2Fight.duel
-    r2 = applyDuelHit(r2, 'p1', 'p2', 2, 10, 0, 14_000).duel
-    r2 = applyDuelHit(r2, 'p1', 'p2', 2, 10, 0, 15_000).duel
-    const matchEnd = applyDuelHit(r2, 'p1', 'p2', 1, 10, 0, 16_000)
-    expect(matchEnd.duel.phase).toBe('match_over')
-    expect(matchEnd.duel.matchWinnerId).toBe('p1')
-    expect(matchEnd.duel.scores.find((s) => s.clientId === 'p1')?.roundsWon).toBe(
-      DUEL_ROUNDS_TO_WIN
-    )
+    // When endsAtMs is reached, brawl ends with no winner.
+    const ended = advanceDuelAlarm(midDrop.duel, null, 4_000 + DUEL_BRAWL_DURATION_MS, () => [])
+    expect(ended.duel.phase).toBe('match_over')
+    expect(ended.duel.matchWinnerId).toBeNull()
+    expect(ended.duel.roundWinnerId).toBeNull()
 
-    // Rematch resets rounds and hearts and starts countdown.
-    const rematch = applyDuelRematch(matchEnd.duel, 20_000)
+    // Rematch starts a fresh countdown with no winner.
+    const rematch = applyDuelRematch(ended.duel, 40_000)
     expect(rematch.duel.phase).toBe('countdown')
     expect(rematch.duel.roundNumber).toBe(1)
     expect(rematch.duel.matchWinnerId).toBeNull()

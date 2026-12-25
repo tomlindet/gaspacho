@@ -269,7 +269,7 @@ export function createArcadeUi(options: {
         mode: 'coop',
         player: null,
         session: null,
-        showPlayerBadges: false
+        showPlayerBadges: true
       })
       return
     }

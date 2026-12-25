@@ -12,8 +12,8 @@ Built 100% on **Cloudflare primitives** (Workers, Static Assets, D1, R2, and Dur
 
 - **Paper-to-Sprite Scanner (`/scan/`)**: Snap a photo of a drawing on paper, crop & cut out the background right in the browser (magic wand, brush, eraser), pick a category & gameplay traits, and upload straight to R2 + D1.
 - **Living Infinite Sandbox (`/`)**: Deterministic chunk-based infinite world with biomes, weather events, weapon chests, magical foods (Giant, Turbo, Bouncy, Rainbow, Tiny, Fire Breath, Freeze, Ghost), rideable mounts, animal families, Fairy & Magician boons, a Crystal Geode mini-dungeon, and a locked-arena Giga-Boss fight.
-- **2–4 Player Multiplayer & 2D Paper Duel Arena**: Real-time Co-op exploration and a bounded 2D Paper Duel Arena (best-of-3, 5 hearts, bouncy pillars, chests & foods) powered by Cloudflare Durable Objects.
-- **Family Arcade & Admin (`/admin/`, `/admin/stats/`)**: Up to 4 player slots with virtual coins, per-player session timers (with overtime extension during Boss fights & Duels), Easy Mode (auto-attack), gameplay stats, and coin history.
+- **2–4 Player Multiplayer & Side-View Brawl**: Every family game is hosted in a Cloudflare Durable Object room so another player can join the ongoing world (spawning elsewhere on the map to explore before meeting). When two players meet in the overworld, a **25-second side-view Street Fighter-style brawl** launches (once per player pair per game) with the same random melee hitting weapon for everyone, bouncy knockback arcs, sky-dropped foods with real effects, and no winner/loser before returning seamlessly to the co-op adventure.
+- **Public Guest Mode & Family Arcade (`/admin/`, `/admin/stats/`)**: Public visitors can jump straight into a 3-minute browser-only **Visiteur** solo session (no coins, no multiplayer, no tracking). Unlocking the **Espace famille** with `ADMIN_PASSCODE` sets a 1-year signed cookie to reveal up to 4 family player slots with virtual coins, per-player session timers (with overtime extension during Boss fights & Brawls), **Mode facile** (auto-attack), **Boussoles & indices de quête** (toggle off for harder exploration-driven play), gameplay stats, and coin history.
 - **Desktop & Mobile**: Mouse/trackpad deadzone steering + keyboard arrows on desktop; floating Rough.js ghost joystick + Geode 4-way D-pad + PWA home-screen support on mobile.
 
 ---
@@ -74,7 +74,7 @@ pnpm deploy
 
 ## How to add drawings & assets
 
-1. **Create players**: Open `/admin/`, unlock with your `ADMIN_PASSCODE`, add up to 4 player slots, give them a few coins, and optionally toggle **Mode facile** (auto-attack) or **Badges autres joueurs**.
+1. **Create players**: Open `/admin/`, unlock with your `ADMIN_PASSCODE`, add up to 4 player slots, give them a few coins, and optionally toggle **Mode facile** (auto-attack) or **Boussoles & indices de quête** (turn off for exploration mode without quest/player compasses).
 2. **Scan drawings**: Open `/scan/` (on a phone or desktop), take/upload a photo of a drawing on white paper (you can even photograph a whole sheet with multiple drawings!), crop each element, refine the cutout if needed, and pick its category:
    - **Personnage**: playable hero
    - **Monstre**: enemies (optional HP, **Blob** splitting, **Explosif**, **Grand / Haut**)

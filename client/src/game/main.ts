@@ -2,6 +2,7 @@
 import {
   type ActiveRoomSummary,
   type Asset,
+  CHUNK_SIZE_PX,
   FR,
   partitionAssetCatalog,
   PUBLIC_GUEST_SESSION_MINUTES,
@@ -716,12 +717,24 @@ function bootArcade(
       }
     } else {
       const { viewH, viewW } = getWorldViewportSize()
+      // Spawn joining players away from the origin so two players starting together don't collide immediately.
+      const joinSpawn = payload.joinRoom
+        ? (() => {
+            const joinAngle = Math.random() * Math.PI * 2
+            const joinDist = 700 + Math.random() * 220
+            return {
+              startX: Math.round(CHUNK_SIZE_PX / 2 + Math.cos(joinAngle) * joinDist),
+              startY: Math.round(CHUNK_SIZE_PX / 2 + Math.sin(joinAngle) * joinDist)
+            }
+          })()
+        : null
       activeSim = createGameSimulation({
         assets: loadedAssets,
         catalog,
         easyMode,
         heroAssetId: payload.hero.assetId,
         heroFallbackKey: payload.hero.fallbackKey,
+        ...(joinSpawn ?? {}),
         viewH,
         viewW,
         worldSeed

@@ -38,8 +38,9 @@ export const ADMIN_MESSAGES = {
   easyModeBadge: 'Mode facile',
   easyModeHint: 'L’arme tape ou tire toute seule dès qu’un ennemi s’approche',
   easyModeLabel: 'Mode facile (attaque automatique)',
-  playerBadgesHint: 'Affiche des badges au bord de l’écran pour retrouver les autres joueurs',
-  playerBadgesLabel: 'Badges autres joueurs',
+  playerBadgesHint:
+    'Affiche les boussoles de quête (Fée, Magicien, Grotte, Piédestal) et les autres joueurs ; désactiver pour un mode exploration',
+  playerBadgesLabel: 'Boussoles & indices de quête',
   editAsset: 'Modifier',
   editCutout: 'Détourage',
   emptyFilteredAssets: 'Aucun dessin dans cette catégorie.',
