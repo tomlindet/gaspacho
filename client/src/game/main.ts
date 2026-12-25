@@ -498,6 +498,7 @@ function bootArcade(
     })
     duel.localPlayer.color = localSlotColor
     activeDuel = duel
+    timerHud.hide()
     resetTouchInputs()
     playSound('eventFanfare')
     return duel
@@ -529,6 +530,9 @@ function bootArcade(
         }
         activeDuel = null
         duelMeetCooldownSec = DUEL_POST_MATCH_COOLDOWN_SEC
+        if (!finaleTriggered && !farewellShown) {
+          timerHud.show()
+        }
         resetTouchInputs()
       },
       onDuelSnapshot: (message) => {
@@ -767,7 +771,9 @@ function bootArcade(
         : null
     resetReportedStats()
 
-    timerHud.show()
+    if (!activeDuel) {
+      timerHud.show()
+    }
     arcadeUi.hide()
     music.setMode('world')
   }
@@ -965,6 +971,7 @@ function bootArcade(
         const pt = getCanvasPoint(event)
         const { viewH, viewW } = getViewportSize()
         if (
+          !activeDuel.online &&
           activeDuel.phase === 'match_over' &&
           hitTestDuelRematchButton(pt.x, pt.y, viewW, viewH)
         ) {

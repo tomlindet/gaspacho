@@ -1117,9 +1117,9 @@ function drawScorecardsHud(
   const leftCards = cards.filter((_, idx) => idx % 2 === 0)
   const rightCards = cards.filter((_, idx) => idx % 2 === 1)
   const maxPillW = Math.max(
-    86,
+    96,
     Math.min(
-      isNarrow ? 124 : 168,
+      isNarrow ? 138 : 220,
       Math.floor((viewW / 2 - clockRadius - 24) / Math.max(1, leftCards.length))
     )
   )
@@ -1169,8 +1169,11 @@ function drawBrawlerNamePill(
   w: number,
   h: number
 ): void {
+  const maxChars = w < 140 ? 10 : 16
   const safeName =
-    score.playerName.length > 10 ? `${score.playerName.slice(0, 9)}…` : score.playerName
+    score.playerName.length > maxChars
+      ? `${score.playerName.slice(0, maxChars - 1)}…`
+      : score.playerName
 
   ctx.save()
   ctx.translate(x, y)

@@ -42,6 +42,7 @@ const ARENA_PADDING_PX = 100
 const ROOM_META_STORAGE_KEY = 'meta'
 const DUEL_STORAGE_KEY = 'duel'
 const DUEL_COUNTDOWN_END_STORAGE_KEY = 'countdownEndsAtMs'
+const COMPLETED_DUEL_PAIRS_STORAGE_KEY = 'completedDuelPairs'
 const TEXT_ENCODER = new TextEncoder()
 
 export const roomInitPayloadSchema = z.object({
@@ -793,6 +794,10 @@ export class GameRoomDO {
       }
       this.duel = null
       this.countdownEndsAtMs = null
+      await this.ctx.storage.put(
+        COMPLETED_DUEL_PAIRS_STORAGE_KEY,
+        Array.from(this.completedDuelPairs)
+      )
       await this.persistDuelState()
       this.broadcast({
         type: 'duel_ended',
@@ -825,6 +830,15 @@ export class GameRoomDO {
     this.duel = (await this.ctx.storage.get<DuelSnapshot>(DUEL_STORAGE_KEY)) ?? null
     this.countdownEndsAtMs =
       (await this.ctx.storage.get<number>(DUEL_COUNTDOWN_END_STORAGE_KEY)) ?? null
+    const storedPairs = await this.ctx.storage.get<string[]>(COMPLETED_DUEL_PAIRS_STORAGE_KEY)
+    this.completedDuelPairs.clear()
+    if (Array.isArray(storedPairs)) {
+      for (const pair of storedPairs) {
+        if (typeof pair === 'string' && pair.length > 0) {
+          this.completedDuelPairs.add(pair)
+        }
+      }
+    }
 
     this.clients.clear()
     this.hostClientId = null
@@ -1157,7 +1171,7 @@ export class GameRoomDO {
   }
 
   private async handleDuelRematch(): Promise<void> {
-    if (!this.duel) {
+    if (!this.duel || this.meta?.mode === 'coop') {
       return
     }
     if (this.duel.phase !== 'match_over' && this.duel.phase !== 'round_over') {
@@ -1256,6 +1270,8 @@ export class GameRoomDO {
   private async persistDuelState(): Promise<void> {
     if (this.duel) {
       await this.ctx.storage.put(DUEL_STORAGE_KEY, this.duel)
+    } else {
+      await this.ctx.storage.delete(DUEL_STORAGE_KEY)
     }
     if (this.countdownEndsAtMs !== null) {
       await this.ctx.storage.put(DUEL_COUNTDOWN_END_STORAGE_KEY, this.countdownEndsAtMs)
