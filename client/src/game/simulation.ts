@@ -554,6 +554,8 @@ export const BOSS_CAMERA_OFFSET_Y = -40
 export const BOSS_ARENA_PAD_X = 56
 export const BOSS_ARENA_PAD_TOP = 135
 export const BOSS_ARENA_PAD_BOTTOM = 64
+export const BOSS_CHEST_ARENA_MARGIN_PX = 40
+export const BOSS_CHEST_SPAWN_ID = 'story:giga-boss-chest'
 export const ENEMY_TALL_SCALE = 1.45
 export const MOUNT_SIZE_MULTIPLIER = 1.2
 export const CHEST_OPEN_RADIUS_PX = 50
@@ -579,6 +581,78 @@ export function getBossArenaBounds(sim: GameSimulation): BossArenaBounds {
     minX: centerX - halfW,
     minY: centerY - topOffset
   }
+}
+
+function isInsideBossArenaChestZone(x: number, y: number, bounds: BossArenaBounds): boolean {
+  const minX = bounds.minX + BOSS_CHEST_ARENA_MARGIN_PX
+  const maxX = bounds.maxX - BOSS_CHEST_ARENA_MARGIN_PX
+  const minY = bounds.minY + BOSS_CHEST_ARENA_MARGIN_PX
+  const maxY = bounds.maxY - BOSS_CHEST_ARENA_MARGIN_PX
+  return x >= minX && x <= maxX && y >= minY && y <= maxY
+}
+
+export function pickBossArenaChestPosition(options: {
+  bounds: BossArenaBounds
+  pedestalX: number
+  pedestalY: number
+  playerX: number
+  bossX: number
+  bossY: number
+  decors: readonly { x: number; y: number; solid: boolean; scale: number; wide: boolean }[]
+}): { x: number; y: number } {
+  const minX = options.bounds.minX + BOSS_CHEST_ARENA_MARGIN_PX
+  const maxX = options.bounds.maxX - BOSS_CHEST_ARENA_MARGIN_PX
+  const minY = options.bounds.minY + BOSS_CHEST_ARENA_MARGIN_PX
+  const maxY = options.bounds.maxY - BOSS_CHEST_ARENA_MARGIN_PX
+  const clamp = (value: number, lo: number, hi: number) => Math.max(lo, Math.min(hi, value))
+
+  // Prefer the side opposite the player so the chest stays visible and doesn't pop instantly.
+  const firstSide = options.playerX >= options.pedestalX ? -1 : 1
+  const lowerY = clamp(options.pedestalY + 52, minY, maxY)
+  const midY = clamp(options.pedestalY + 8, minY, maxY)
+  const upperY = clamp(options.pedestalY - 36, minY, maxY)
+  const spreadX = Math.min(130, (maxX - minX) / 2)
+
+  const candidates = [
+    { x: clamp(options.pedestalX + firstSide * spreadX, minX, maxX), y: lowerY },
+    { x: clamp(options.pedestalX - firstSide * spreadX, minX, maxX), y: lowerY },
+    { x: clamp(options.pedestalX + firstSide * spreadX, minX, maxX), y: midY },
+    { x: clamp(options.pedestalX - firstSide * spreadX, minX, maxX), y: midY },
+    { x: clamp(options.pedestalX, minX, maxX), y: maxY },
+    { x: clamp(options.pedestalX + firstSide * spreadX, minX, maxX), y: upperY },
+    { x: clamp(options.pedestalX - firstSide * spreadX, minX, maxX), y: upperY }
+  ]
+
+  const overlapsSolidDecor = (x: number, y: number): boolean => {
+    for (const decor of options.decors) {
+      if (!decor.solid) continue
+      const clearRadius = Math.max(46, 36 * decor.scale * (decor.wide ? 1.45 : 1))
+      if (Math.hypot(x - decor.x, y - decor.y) < clearRadius) {
+        return true
+      }
+    }
+    return false
+  }
+
+  for (const candidate of candidates) {
+    if (overlapsSolidDecor(candidate.x, candidate.y)) continue
+    if (Math.hypot(candidate.x - options.bossX, candidate.y - options.bossY) < 70) continue
+    return candidate
+  }
+
+  // Fallback: pick the candidate furthest from the boss that isn't blocked by a solid decor.
+  const clearCandidates = candidates.filter((c) => !overlapsSolidDecor(c.x, c.y))
+  const pool = clearCandidates.length > 0 ? clearCandidates : candidates
+  let best = pool[0] ?? { x: clamp(options.pedestalX, minX, maxX), y: maxY }
+  let bestDist = -1
+  for (const candidate of pool) {
+    const dist = Math.hypot(candidate.x - options.bossX, candidate.y - options.bossY)
+    if (dist > bestDist) {
+      bestDist = dist
+      best = candidate
+    }
+  }
+  return best
 }
 
 export function createGameSimulation(options: {
@@ -1794,6 +1868,35 @@ function updateStoryElements(sim: GameSimulation, dt: number): void {
       x: pedestal.x,
       y: spawnY
     })
+
+    // Guarantee at least one reachable chest inside the locked Giga-Boss arena.
+    const hasArenaChest = sim.chests.some((chest) =>
+      isInsideBossArenaChestZone(chest.x, chest.y, bounds)
+    )
+    if (!hasArenaChest) {
+      const chestAssets = sim.catalog.stories.filter(
+        (asset) => asset.deletedAt === null && asset.meta.storyRole === 'chest'
+      )
+      const chestAsset = pickAsset(chestAssets, bossRng)
+      const chestPos = pickBossArenaChestPosition({
+        bossX: pedestal.x,
+        bossY: spawnY,
+        bounds,
+        decors: sim.decors,
+        pedestalX: pedestal.x,
+        pedestalY: pedestal.y,
+        playerX: p.x
+      })
+      sim.chests.push({
+        assetId: chestAsset?.id ?? null,
+        bobPhase: bossRng() * Math.PI * 2,
+        scale: 1,
+        spawnId: BOSS_CHEST_SPAWN_ID,
+        variantIndex: Math.floor(bossRng() * 3),
+        x: chestPos.x,
+        y: chestPos.y
+      })
+    }
 
     sim.activeEvent = {
       icon: 'bolt',
