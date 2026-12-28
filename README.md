@@ -2,7 +2,7 @@
 
 **English** | [Français](./README.fr.md)
 
-[![Le monde de Gaspacho](docs/homepage.png)](https://gaspacho.lindet.fr)
+[![Le monde de Gaspacho](.github/homepage.png)](https://gaspacho.lindet.fr)
 
 A **paper-to-world 2D sandbox & duel arena** where kids' hand-drawn paper sketches become playable heroes, monsters, animals, mounts, weapons, magical foods, and world decor.
 

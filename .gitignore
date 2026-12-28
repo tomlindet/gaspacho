@@ -25,9 +25,9 @@ client/cloudflare.config.ts
 .vscode/*
 !.vscode/settings.json
 
-# Raw local phone photo scans & uncompressed music originals (processed assets live in client/public or R2)
-doc/gaspacho/
-doc/sound/
+# Local working notes, raw scans, and scratch docs
+doc/
+docs/
 
 # Local AI agent instructions
 AGENTS.md

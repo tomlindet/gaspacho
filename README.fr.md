@@ -2,7 +2,7 @@
 
 [English](./README.md) | **Français**
 
-[![Le monde de Gaspacho](docs/homepage.png)](https://gaspacho.lindet.fr)
+[![Le monde de Gaspacho](.github/homepage.png)](https://gaspacho.lindet.fr)
 
 Un **bac à sable 2D et arène de duel « du papier à l’écran »** où les dessins sur papier des enfants deviennent des personnages jouables, monstres, animaux, montures, armes, nourritures magiques et décors vivants.
 
