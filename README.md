@@ -1,6 +1,12 @@
 # Le monde de Gaspacho
 
+**English** | [Français](./README.fr.md)
+
+[![Le monde de Gaspacho](docs/homepage.png)](https://gaspacho.lindet.fr)
+
 A **paper-to-world 2D sandbox & duel arena** where kids' hand-drawn paper sketches become playable heroes, monsters, animals, mounts, weapons, magical foods, and world decor.
+
+**Try it live:** [gaspacho.lindet.fr](https://gaspacho.lindet.fr) — the live family instance, open to the public via the **Visiteur** profile (unlimited 3-minute solo discovery sessions exploring real hand-drawn paper creatures and items, with no sign-up, no multiplayer, and no tracking).
 
 Built 100% on **Cloudflare primitives** (Workers, Static Assets, D1, R2, and Durable Objects with Hibernatable WebSockets) with a plain TypeScript + HTML5 `<canvas>` + [Rough.js](https://roughjs.com/) client and procedural Web Audio.
 
