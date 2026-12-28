@@ -10,3 +10,7 @@ minimumReleaseAge: 10080
 allowBuilds:
   esbuild: true
   workerd: true
+
+# Override transitive vulnerable esbuild pinned by @esbuild-kit/core-utils (via drizzle-kit).
+overrides:
+  '@esbuild-kit/core-utils>esbuild': '0.25.12'
