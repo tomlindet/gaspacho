@@ -6,7 +6,7 @@
 
 A **paper-to-world 2D sandbox & duel arena** where kids' hand-drawn paper sketches become playable heroes, monsters, animals, mounts, weapons, magical foods, and world decor.
 
-**Try it live:** [gaspacho.lindet.fr](https://gaspacho.lindet.fr) — the live family instance, open to the public via the **Visiteur** profile (unlimited 3-minute solo discovery sessions exploring real hand-drawn paper creatures and items, with no sign-up, no multiplayer, and no tracking).
+**Try it live:** [gaspacho.lindet.fr](https://gaspacho.lindet.fr) — the live family instance, open to the public via the **Visiteur** profile (unlimited 3-minute solo discovery sessions exploring real hand-drawn paper creatures and items, with no sign-up, no multiplayer, and cookieless first-party analytics via [umami-relay](https://github.com/tomlindet/umami-relay)).
 
 Built 100% on **Cloudflare primitives** (Workers, Static Assets, D1, R2, and Durable Objects with Hibernatable WebSockets) with a plain TypeScript + HTML5 `<canvas>` + [Rough.js](https://roughjs.com/) client and procedural Web Audio.
 
@@ -19,7 +19,7 @@ Built 100% on **Cloudflare primitives** (Workers, Static Assets, D1, R2, and Dur
 - **Paper-to-Sprite Scanner (`/scan/`)**: Snap a photo of a drawing on paper, crop & cut out the background right in the browser (magic wand, brush, eraser), pick a category & gameplay traits, and upload straight to R2 + D1.
 - **Living Infinite Sandbox (`/`)**: Deterministic chunk-based infinite world with biomes, weather events, weapon chests, magical foods (Giant, Turbo, Bouncy, Rainbow, Tiny, Fire Breath, Freeze, Ghost), rideable mounts, animal families, Fairy & Magician boons, a Crystal Geode mini-dungeon, and a locked-arena Giga-Boss fight.
 - **2–4 Player Multiplayer & Side-View Brawl**: Every family game is hosted in a Cloudflare Durable Object room so another player can join the ongoing world (spawning elsewhere on the map to explore before meeting). When two players meet in the overworld, a **25-second side-view Street Fighter-style brawl** launches (once per player pair per game) with the same random melee hitting weapon for everyone, bouncy knockback arcs, sky-dropped foods with real effects, and no winner/loser before returning seamlessly to the co-op adventure.
-- **Public Guest Mode & Family Arcade (`/admin/`, `/admin/stats/`)**: Public visitors can jump straight into a 3-minute browser-only **Visiteur** solo session (no coins, no multiplayer, no tracking). Unlocking the **Espace famille** with `ADMIN_PASSCODE` sets a 1-year signed cookie to reveal up to 4 family player slots with virtual coins, per-player session timers (with overtime extension during Boss fights & Brawls), **Mode facile** (auto-attack), **Boussoles & indices de quête** (toggle off for harder exploration-driven play), gameplay stats, and coin history.
+- **Public Guest Mode & Family Arcade (`/admin/`, `/admin/stats/`)**: Public visitors can jump straight into a 3-minute browser-only **Visiteur** solo session (no coins, no multiplayer, no tracking by default — optional cookieless analytics via [umami-relay](https://github.com/tomlindet/umami-relay)). Unlocking the **Espace famille** with `ADMIN_PASSCODE` sets a 1-year signed cookie to reveal up to 4 family player slots with virtual coins, per-player session timers (with overtime extension during Boss fights & Brawls), **Mode facile** (auto-attack), **Boussoles & indices de quête** (toggle off for harder exploration-driven play), gameplay stats, and coin history.
 - **Desktop & Mobile**: Mouse/trackpad deadzone steering + keyboard arrows on desktop; floating Rough.js ghost joystick + Geode 4-way D-pad + PWA home-screen support on mobile.
 
 ---
@@ -75,6 +75,12 @@ pnpm dev
 pnpm verify
 pnpm deploy
 ```
+
+### Optional: Cookieless analytics (`umami-relay`)
+Analytics are completely off by default. To enable cookieless, first-party analytics with [umami-relay](https://github.com/tomlindet/umami-relay):
+1. Copy Umami's tracker script to `client/public/_e/s.js` (gitignored).
+2. Set `VITE_UMAMI_WEBSITE_ID` and `VITE_UMAMI_DOMAINS` in `.env.local` (injects the tracker into all HTML pages and displays a cookieless analytics notice on the public home screen).
+3. In `worker/wrangler.jsonc`, add `"/_e/api/*"` to `assets.run_worker_first`, `"vars": { "UMAMI_WEBSITE_ID": "<uuid>" }`, and `"services": [{ "binding": "ANALYTICS", "service": "umami-relay" }]`.
 
 ---
 

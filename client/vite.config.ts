@@ -26,6 +26,48 @@ function tailnetUrl(): Plugin {
   }
 }
 
+// Injects the optional first-party Umami tracker snippet into every HTML entry when
+// VITE_UMAMI_WEBSITE_ID is set in .env.local; stays a no-op for default OSS builds.
+function umamiAnalytics(): Plugin {
+  let websiteId = ''
+  let domains = ''
+  let hostUrl = ''
+
+  return {
+    configResolved(config) {
+      websiteId =
+        typeof config.env.VITE_UMAMI_WEBSITE_ID === 'string'
+          ? config.env.VITE_UMAMI_WEBSITE_ID.trim()
+          : ''
+      domains =
+        typeof config.env.VITE_UMAMI_DOMAINS === 'string'
+          ? config.env.VITE_UMAMI_DOMAINS.trim()
+          : ''
+      const explicitHost =
+        typeof config.env.VITE_UMAMI_HOST_URL === 'string'
+          ? config.env.VITE_UMAMI_HOST_URL.trim()
+          : ''
+      const primaryDomain = domains
+        .split(',')
+        .map((entry) => entry.trim())
+        .find((entry) => entry.length > 0)
+      hostUrl = explicitHost || (primaryDomain ? `https://${primaryDomain}/_e` : '/_e')
+    },
+    name: 'gaspacho:umami-analytics',
+    transformIndexHtml() {
+      if (!websiteId) return []
+      const attrs: Record<string, string | boolean> = {
+        'data-host-url': hostUrl,
+        'data-website-id': websiteId,
+        defer: true,
+        src: '/_e/s.js'
+      }
+      if (domains) attrs['data-domains'] = domains
+      return [{ attrs, injectTo: 'head', tag: 'script' }]
+    }
+  }
+}
+
 export default defineConfig({
   envDir: '..',
   environments: {
@@ -48,6 +90,7 @@ export default defineConfig({
     cloudflare({
       persistState: { path: '../.wrangler/state' }
     }),
+    umamiAnalytics(),
     tailnetUrl()
   ],
   server: {

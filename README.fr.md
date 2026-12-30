@@ -6,7 +6,7 @@
 
 Un **bac à sable 2D et arène de duel « du papier à l’écran »** où les dessins sur papier des enfants deviennent des personnages jouables, monstres, animaux, montures, armes, nourritures magiques et décors vivants.
 
-**Essayer en ligne :** [gaspacho.lindet.fr](https://gaspacho.lindet.fr) — notre instance familiale en ligne, ouverte au public via le profil **Visiteur** (parties solo découverte illimitées de 3 minutes pour explorer de vrais dessins sur papier, sans inscription, sans multijoueur et sans suivi).
+**Essayer en ligne :** [gaspacho.lindet.fr](https://gaspacho.lindet.fr) — notre instance familiale en ligne, ouverte au public via le profil **Visiteur** (parties solo découverte illimitées de 3 minutes pour explorer de vrais dessins sur papier, sans inscription, sans multijoueur et avec une mesure d’audience sans cookies via [umami-relay](https://github.com/tomlindet/umami-relay)).
 
 Construit à 100 % sur les **primitives Cloudflare** (Workers, Static Assets, D1, R2 et Durable Objects avec WebSockets hibernables), avec un client en TypeScript pur + HTML5 `<canvas>` + [Rough.js](https://roughjs.com/) et de l’audio procédural Web Audio.
 
@@ -19,7 +19,7 @@ Construit à 100 % sur les **primitives Cloudflare** (Workers, Static Assets, D1
 - **Studio de scan papier -> sprite (`/scan/`)** : Prenez en photo un dessin sur papier, recadrez et détourez le fond directement dans le navigateur (baguette magique, pinceau, gomme), choisissez une catégorie et des traits de gameplay, puis envoyez directement vers R2 + D1.
 - **Monde infini vivant (`/`)** : Monde infini déterministe généré par chunks avec biomes, météo, coffres d’armes, nourritures magiques (Géant, Turbo, Rebondissant, Arc-en-ciel, Minuscule, Souffle de feu, Gel, Fantôme), montures chevauchables, familles d’animaux, bénédictions de la Fée et du Magicien, mini-donjon de la Grotte de cristal et combat de Giga-Boss en arène fermée.
 - **Multijoueur 2–4 joueurs & Bagarre de côté** : Chaque partie familiale est hébergée dans un Durable Object Cloudflare afin qu’un autre joueur puisse rejoindre le monde en cours (en apparaissant ailleurs sur la carte pour explorer avant de se retrouver). Lorsque deux joueurs se croisent, une **bagarre vue de côté façon Street Fighter de 25 secondes** se lance (une fois par paire de joueurs et par partie) avec la même arme de mêlée tirée au sort pour tous, des projections rebondissantes, des nourritures qui tombent du ciel avec leurs vrais effets, et aucun gagnant ni perdant avant de reprendre l’aventure coopérative.
-- **Mode Visiteur public & Arcade familiale (`/admin/`, `/admin/stats/`)** : Les visiteurs publics peuvent lancer immédiatement une partie solo **Visiteur** de 3 minutes dans le navigateur (sans pièces, sans multijoueur, sans suivi). Débloquer l’**Espace famille** avec `ADMIN_PASSCODE` pose un cookie signé d’un an qui révèle jusqu’à 4 profils familiaux avec pièces virtuelles, minuteurs de session (avec prolongations automatiques pendant les combats de Boss et les bagarres), **Mode facile** (attaque auto), **Boussoles & indices de quête** (désactivables pour un mode exploration plus libre), statistiques de jeu et historique des pièces.
+- **Mode Visiteur public & Arcade familiale (`/admin/`, `/admin/stats/`)** : Les visiteurs publics peuvent lancer immédiatement une partie solo **Visiteur** de 3 minutes dans le navigateur (sans pièces, sans multijoueur, sans suivi par défaut — mesure d’audience sans cookies optionnelle via [umami-relay](https://github.com/tomlindet/umami-relay)). Débloquer l’**Espace famille** avec `ADMIN_PASSCODE` pose un cookie signé d’un an qui révèle jusqu’à 4 profils familiaux avec pièces virtuelles, minuteurs de session (avec prolongations automatiques pendant les combats de Boss et les bagarres), **Mode facile** (attaque auto), **Boussoles & indices de quête** (désactivables pour un mode exploration plus libre), statistiques de jeu et historique des pièces.
 - **Ordinateur & Mobile** : Déplacement à la souris/trackpad avec zone morte + flèches du clavier sur ordinateur ; joystick fantôme Rough.js flottant + croix directionnelle dans la Grotte + installation PWA sur l’écran d’accueil sur mobile.
 
 ---
@@ -75,6 +75,12 @@ pnpm dev
 pnpm verify
 pnpm deploy
 ```
+
+### Optionnel : Mesure d’audience sans cookies (`umami-relay`)
+Le suivi est totalement désactivé par défaut. Pour activer une mesure d’audience first-party sans cookies via [umami-relay](https://github.com/tomlindet/umami-relay) :
+1. Copiez le script tracker d’Umami dans `client/public/_e/s.js` (ignoré par git).
+2. Définissez `VITE_UMAMI_WEBSITE_ID` et `VITE_UMAMI_DOMAINS` dans `.env.local` (injecte le script dans toutes les pages HTML et affiche une mention de mesure d’audience sans cookies sur l’accueil public).
+3. Dans `worker/wrangler.jsonc`, ajoutez `"/_e/api/*"` à `assets.run_worker_first`, `"vars": { "UMAMI_WEBSITE_ID": "<uuid>" }` et `"services": [{ "binding": "ANALYTICS", "service": "umami-relay" }]`.
 
 ---
 

@@ -13,6 +13,7 @@ dist/
 .env.local
 worker/wrangler.jsonc
 client/cloudflare.config.ts
+client/public/_e/
 
 # Logs, caches, temporary files
 *.log

@@ -7,6 +7,8 @@ export type WorkerBindings = {
   LOGIN_RATE_LIMITER?: RateLimit
   GAME_ROOMS?: DurableObjectNamespace
   ROOM_LOBBY?: DurableObjectNamespace
+  ANALYTICS?: Fetcher
+  UMAMI_WEBSITE_ID?: string
 }
 
 export type AppEnv = {

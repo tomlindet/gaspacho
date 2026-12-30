@@ -77,6 +77,8 @@ const workerConfigSchema = z.object({
       ])
     )
     .default([]),
+  services: z.array(z.object({ binding: z.string(), service: z.string() })).default([]),
+  vars: z.record(z.string(), z.unknown()).default({}),
   workers_dev: z.boolean().optional()
 })
 
@@ -179,6 +181,13 @@ function getCustomDomainHost(config: WorkerConfig): string | null {
   return null
 }
 
+function getAnalyticsWebsiteId(config: WorkerConfig): string | null {
+  const raw = config.vars.UMAMI_WEBSITE_ID
+  if (typeof raw !== 'string') return null
+  const trimmed = raw.trim()
+  return trimmed.length > 0 ? trimmed : null
+}
+
 function checkConfiguration(config: WorkerConfig): void {
   const problems: string[] = []
   const customDomain = getCustomDomainHost(config)
@@ -206,13 +215,28 @@ function checkConfiguration(config: WorkerConfig): void {
   if (!Array.isArray(runFirst) || !runFirst.includes('/api/*') || !runFirst.includes('/media/*')) {
     problems.push('assets.run_worker_first must include "/api/*" and "/media/*"')
   }
+  if (getAnalyticsWebsiteId(config)) {
+    const hasBinding = config.services.some((service) => service.binding === 'ANALYTICS')
+    if (!hasBinding) {
+      problems.push(
+        'vars.UMAMI_WEBSITE_ID is set, so services must include the ANALYTICS binding in worker/wrangler.jsonc'
+      )
+    }
+    if (!Array.isArray(runFirst) || !runFirst.includes('/_e/api/*')) {
+      problems.push(
+        'vars.UMAMI_WEBSITE_ID is set, so assets.run_worker_first must include "/_e/api/*"'
+      )
+    }
+  }
   if (problems.length > 0) {
     throw new GateError(problems.join('\n'))
   }
 }
 
-function checkBuiltAssets(): void {
-  const missing = REQUIRED_ASSET_FILES.filter((relPath) => !existsSync(join(ASSETS_DIR, relPath)))
+function checkBuiltAssets(config: WorkerConfig): void {
+  const required: string[] = [...REQUIRED_ASSET_FILES]
+  if (getAnalyticsWebsiteId(config)) required.push('_e/s.js')
+  const missing = required.filter((relPath) => !existsSync(join(ASSETS_DIR, relPath)))
   if (missing.length > 0) {
     throw new GateError(`Missing built static assets in ${ASSETS_DIR}: ${missing.join(', ')}`)
   }
@@ -297,7 +321,7 @@ async function main(): Promise<void> {
     runStream('pnpm', ['verify'])
   })
   await gate('Built static assets exist', () => {
-    checkBuiltAssets()
+    checkBuiltAssets(config)
   })
 
   const wranglerEnv = config.account_id ? { CLOUDFLARE_ACCOUNT_ID: config.account_id } : undefined

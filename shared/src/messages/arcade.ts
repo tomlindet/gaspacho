@@ -7,10 +7,21 @@ function readGuardianName(): string {
   return typeof raw === 'string' && raw.trim().length > 0 ? raw.trim() : 'un adulte'
 }
 
+function readAnalyticsEnabled(): boolean {
+  const env = (import.meta as unknown as { env?: Record<string, unknown> }).env
+  const raw = env?.VITE_UMAMI_WEBSITE_ID
+  return typeof raw === 'string' && raw.trim().length > 0
+}
+
 const GUARDIAN_NAME = readGuardianName()
+const ANALYTICS_ENABLED = readAnalyticsEnabled()
 
 export const ARCADE_MESSAGES = {
   adminLink: 'Admin',
+  analyticsEnabled: ANALYTICS_ENABLED,
+  analyticsNoticeLinkLabel: 'umami-relay',
+  analyticsNoticePrefix: 'Mesure d’audience sans cookies via ',
+  analyticsNoticeUrl: 'https://github.com/tomlindet/umami-relay',
   backToArcade: 'Retour',
   chaosKeyHint: 'Bêtise',
   checkingSession: 'Vérification…',

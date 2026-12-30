@@ -694,6 +694,18 @@ export function createArcadeUi(options: {
       credit.append(FR.arcade.musicCreditPrefix, creditLink, FR.arcade.musicCreditSuffix)
       card.append(credit)
 
+      if (FR.arcade.analyticsEnabled) {
+        const analyticsNote = document.createElement('p')
+        analyticsNote.className = 'arcade-music-credit'
+        const analyticsLink = document.createElement('a')
+        analyticsLink.href = FR.arcade.analyticsNoticeUrl
+        analyticsLink.target = '_blank'
+        analyticsLink.rel = 'noopener noreferrer'
+        analyticsLink.textContent = FR.arcade.analyticsNoticeLinkLabel
+        analyticsNote.append(FR.arcade.analyticsNoticePrefix, analyticsLink)
+        card.append(analyticsNote)
+      }
+
       container.append(card)
       return
     }

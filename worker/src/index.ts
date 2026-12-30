@@ -15,6 +15,15 @@ export { GameRoomDO, RoomLobbyDO } from './durable-objects/game-room.ts'
 
 export const app = new Hono<AppEnv>()
 
+// Optional first-party analytics relay (umami-relay service binding); 404 when unconfigured.
+app.post('/_e/api/send', (c) => {
+  const websiteId = c.env.UMAMI_WEBSITE_ID?.trim()
+  if (!websiteId || !c.env.ANALYTICS) return c.body(null, 404)
+  const forwarded = new Request(c.req.raw)
+  forwarded.headers.set('x-umami-relay-website', websiteId)
+  return c.env.ANALYTICS.fetch(forwarded)
+})
+
 app.get('/api/health', (c) => {
   return c.json({ ok: true, service: 'gaspacho' })
 })
