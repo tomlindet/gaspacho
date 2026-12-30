@@ -15,6 +15,7 @@ export default [
       '**/.cloudflare/',
       '**/migrations/',
       '**/worker-env.d.ts',
+      'client/public/',
       'doc/'
     ]
   },
